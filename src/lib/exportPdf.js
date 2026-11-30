@@ -20,6 +20,7 @@ import { renderPdfBytesToImages } from './pdfPreview.js';
 import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm,
 } from './contour/colorBleed.js';
+import { tagBackPlacements } from './tagSheets.js';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -488,12 +489,45 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
 
     const tagArt = await tagArtForFace();
     if (tagArt) {
-      page.drawPage(tagArt, {
-        x: offsetXpt,
-        y: offsetYpt,
-        width: templateWpt,
-        height: templateHpt,
-      });
+      // Borde de abajo del arte con la MISMA cuenta que usan las celdas (así el
+      // "Ajuste de dorso" mueve el arte y los logos juntos, nunca uno contra otro).
+      const artY = pageH - offsetYpt - templateHpt;
+      // Dorso dibujado en el mismo lugar que el frente: se pinta por tag, cada
+      // uno corrido al lugar que ocupa al dar vuelta la hoja (sin espejar su
+      // contenido). Un dibujo por columna (todos los de una columna comparten
+      // corrimiento), recortado a las cajas de esos tags.
+      const giros = (esDorsoTags && template.tags.backLayout === 'same')
+        ? tagBackPlacements(template.tags.cortesBase, template.pageWidthMm)
+        : [];
+      if (giros.length > 0) {
+        for (const g of giros) {
+          const ops = [pushGraphicsState()];
+          for (const r of g.rects) {
+            ops.push(rectangle(
+              r.x * MM_TO_PT + offsetXpt,
+              pageH - offsetYpt - (r.y + r.h) * MM_TO_PT,
+              r.w * MM_TO_PT,
+              r.h * MM_TO_PT,
+            ));
+          }
+          ops.push(clip(), endPath());
+          page.pushOperators(...ops);
+          page.drawPage(tagArt, {
+            x: offsetXpt + g.dxMm * MM_TO_PT,
+            y: artY,
+            width: templateWpt,
+            height: templateHpt,
+          });
+          page.pushOperators(popGraphicsState());
+        }
+      } else {
+        page.drawPage(tagArt, {
+          x: offsetXpt,
+          y: artY,
+          width: templateWpt,
+          height: templateHpt,
+        });
+      }
     }
 
     // ¿Dibujar marcas de registro propias? Solo para plantillas SIN fondo propio

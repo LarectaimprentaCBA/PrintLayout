@@ -84,7 +84,10 @@ import {
   cutIdForPage,
   cutPageCount,
 } from './lib/templates.js';
-import { isTagSheet, buildTagCuts, checkTagSheet, tagSheetInfo, normTagHole } from './lib/tagSheets.js';
+import {
+  isTagSheet, buildTagCuts, checkTagSheet, tagSheetInfo, normTagHole,
+  upgradeTagSheet, withBackLayout,
+} from './lib/tagSheets.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
 import { contourCutsByAssignments } from './lib/stickerContour.js';
@@ -1799,7 +1802,9 @@ export default function App() {
     setGridModalOpen(false);
   };
 
-  const submitPdfUpload = async ({ margin: rawMargin, doubleSided, tags = false, name, categoria }) => {
+  const submitPdfUpload = async ({
+    margin: rawMargin, doubleSided, tags = false, tagsBackLayout = 'same', name, categoria,
+  }) => {
     const file = pdfUpload?.file;
     setPdfUpload(null);
     if (!file) return;
@@ -1815,6 +1820,7 @@ export default function App() {
         markMarginMm: margin,
         doubleSided,
         tags,
+        tagsBackLayout,
         name,
         categoria,
       });
@@ -1825,7 +1831,8 @@ export default function App() {
         const info = tagSheetInfo(saved.tags.cortesBase);
         const avisos = checkTagSheet({
           cortesBase: saved.tags.cortesBase,
-          celdasDorso: saved.celdasDorso,
+          cajas: saved.tags.cajas,
+          backLayout: saved.tags.backLayout,
           pageWidthMm: saved.pageWidthMm,
           pageHeightMm: saved.pageHeightMm,
           markMarginMm: saved.markMarginMm,
@@ -1834,7 +1841,13 @@ export default function App() {
           + `${saved.celdasDorso.length} lugar${saved.celdasDorso.length === 1 ? '' : 'es'} para el logo, `
           + (info.holes > 0
             ? `${info.withHole} con agujero dibujado.`
-            : 'sin agujero dibujado (lo podés agregar desde "Agujero").');
+            : 'sin agujero dibujado (lo podés agregar desde "Agujero").')
+          // Si el dorso solo calza de la otra manera, se cargó así y se avisa.
+          + (saved.tags.backLayout !== (tagsBackLayout === 'printed' ? 'printed' : 'same')
+            ? (saved.tags.backLayout === 'same'
+              ? ' Vi que el dorso está dibujado en el mismo lugar que el frente, así que lo doy vuelta yo.'
+              : ' Vi que el dorso ya está espejado, así que lo dejo como está.')
+            : '');
         setToast(avisos.length
           ? { kind: 'error', text: `${resumen} ⚠ ${avisos.join(' ⚠ ')}` }
           : { kind: 'success', text: `${resumen} Cargá el logo desde el panel de la derecha.` });
@@ -3962,6 +3975,23 @@ export default function App() {
     return true;
   };
 
+  // Cómo está dibujado el dorso de la plancha (ver tagSheets.js): cambia dónde
+  // se pinta el dorso de cada tag y dónde cae su logo. No toca el corte.
+  const handleSetTagBackLayout = (backLayout) => {
+    updateActiveTab((tab) => (tab.template && isTagSheet(tab.template)
+      ? { template: withBackLayout(tab.template, backLayout), isDirty: true }
+      : {}));
+  };
+
+  // Planchas de tags cargadas con la versión anterior (sin `backLayout`): se
+  // corrigen solas al abrirlas si el dorso estaba dibujado como el frente.
+  useEffect(() => {
+    if (!selected || !isTagSheet(selected) || selected.tags.backLayout) return;
+    updateActiveTab((tab) => (tab.template && isTagSheet(tab.template) && !tab.template.tags.backLayout
+      ? { template: upgradeTagSheet(tab.template) }
+      : {}));
+  }, [selected, updateActiveTab]);
+
   // El agujero se decide por TRABAJO: cortarlo o no, lo traiga dibujado la
   // plancha o no. Cambia solo el corte (y el .plt del QR se actualiza solo).
   const handleSetTagHole = (patch) => {
@@ -5055,6 +5085,7 @@ export default function App() {
             onPublishMazo={handlePublishMazo}
             onToggleDoubleSided={isTagSheet(selected) ? undefined : handleToggleDoubleSided}
             onSetTagHole={handleSetTagHole}
+            onSetTagBackLayout={handleSetTagBackLayout}
             onChangeWhiteBorder={(v) => handlePatchActiveTemplate({ cellWhiteBorderMm: v })}
             onChangeBorderLine={(v) => handlePatchActiveTemplate({ cellBorderLineMm: v })}
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}

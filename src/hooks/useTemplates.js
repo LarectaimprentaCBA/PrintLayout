@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { buildTagCuts, mirrorCellsX, tagHoleDefaults } from '../lib/tagSheets.js';
+import {
+  buildTagCuts, mirrorCellsX, tagHoleDefaults, detectBackLayout, backCellsFor,
+} from '../lib/tagSheets.js';
 
 export function useTemplates() {
   const [templates, setTemplates] = useState([]);
@@ -30,7 +32,10 @@ export function useTemplates() {
   // Subir un PDF -> parsearlo en el backend Python -> guardar plantilla.
   const createFromPdf = useCallback(async (
     file,
-    { markMarginMm = 10, doubleSided = false, tags = false, name: customName, categoria } = {},
+    {
+      markMarginMm = 10, doubleSided = false, tags = false, tagsBackLayout = 'same',
+      name: customName, categoria,
+    } = {},
   ) => {
     if (!file) throw new Error('Archivo no provisto.');
     const buf = await file.arrayBuffer();
@@ -59,6 +64,13 @@ export function useTemplates() {
       }
       const cortesBase = parsed.cortes ?? [];
       const hole = tagHoleDefaults(cortesBase);
+      // ¿Cómo está dibujado el dorso? Si los recuadros del logo solo calzan de
+      // una manera, manda eso (aunque se haya elegido la otra). Si calzan de las
+      // dos (plancha simétrica) o de ninguna, vale lo elegido al cargar.
+      const pedido = tagsBackLayout === 'printed' ? 'printed' : 'same';
+      const detectado = detectBackLayout(cortesBase, cajas, parsed.pageWidthMm);
+      const backLayout = (detectado === 'same' || detectado === 'printed') ? detectado : pedido;
+      const celdasDorso = backCellsFor(cajas, parsed.pageWidthMm, backLayout);
       const tagsTpl = {
         name,
         pdfBase64: null,
@@ -71,15 +83,15 @@ export function useTemplates() {
         backRotate180: false,
         // El logo va en el DORSO. Las celdas del frente son solo el "lugar que
         // cae detrás" de cada logo: no se muestran ni se imprimen.
-        celdas: mirrorCellsX(cajas, parsed.pageWidthMm),
-        celdasDorso: cajas,
+        celdas: mirrorCellsX(celdasDorso, parsed.pageWidthMm),
+        celdasDorso,
         cortes: buildTagCuts(cortesBase, hole),
         cutMarginMm: 0,
         cutShape: 'rect',
         markMarginMm,
         conQr: true,
         fitMode: 'contain',
-        tags: { pdfBase64, cortesBase, hole },
+        tags: { pdfBase64, cortesBase, hole, cajas, backLayout },
         categoria: (categoria || '').trim() || undefined,
       };
       const savedTags = await window.printlayout.templates.save(tagsTpl);

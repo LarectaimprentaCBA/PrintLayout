@@ -13,7 +13,7 @@ import { safeZoneCuts } from '../lib/safeZone.js';
 import { cellsToCircleCuts } from '../lib/grid.js';
 import { coverObjectPosition, coverCropRect, focalPoint } from '../lib/faceDetection.js';
 import { renderPdfPage1Preview, renderTagArtPreview } from '../lib/pdfPreview.js';
-import { mirrorCutsX, classifyTagCuts, normTagHole } from '../lib/tagSheets.js';
+import { mirrorCutsX, classifyTagCuts, normTagHole, tagBackPlacements } from '../lib/tagSheets.js';
 import { qrMatrix, qrPlacementMm } from '../lib/exportPdf.js';
 import CellSlot from './CellSlot.jsx';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
@@ -353,6 +353,13 @@ export default function LayoutCanvas({
     return classifyTagCuts(base).filter((p) => p.holes.length === 0).map((p) => p.box);
   }, [template?.tags?.cortesBase]);
   const tagHole = isTags ? normTagHole(template.tags.hole) : null;
+  // Dorso dibujado en el mismo lugar que el frente: en pantalla se ve como va a
+  // salir impreso, con el dorso de cada tag llevado al lugar que le toca al dar
+  // vuelta la hoja (misma cuenta que la impresión).
+  const tagBackGiros = useMemo(() => {
+    if (!template?.tags?.pdfBase64 || template.tags.backLayout !== 'same') return null;
+    return tagBackPlacements(template.tags.cortesBase, template.pageWidthMm);
+  }, [template?.tags?.pdfBase64, template?.tags?.backLayout, template?.tags?.cortesBase, template?.pageWidthMm]);
 
   useEffect(() => {
     let cancelled = false;
@@ -451,14 +458,36 @@ export default function LayoutCanvas({
             className="relative bg-white shadow-2xl"
             style={{ width: sheetW, height: sheetH }}
           >
-            {(showBackground || isTags) && previewUrl && (
-              <img
-                src={previewUrl}
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full select-none"
-              />
-            )}
+            {isTags && face === 'back' && tagBackGiros && previewUrl
+              ? tagBackGiros.map((g, gi) => g.rects.map((r, ri) => (
+                <div
+                  key={`giro-${gi}-${ri}`}
+                  className="pointer-events-none absolute overflow-hidden"
+                  style={{ left: r.x * pxPerMm, top: r.y * pxPerMm, width: r.w * pxPerMm, height: r.h * pxPerMm }}
+                >
+                  <img
+                    src={previewUrl}
+                    alt=""
+                    draggable={false}
+                    className="absolute select-none"
+                    style={{
+                      left: (g.dxMm - r.x) * pxPerMm,
+                      top: -r.y * pxPerMm,
+                      width: sheetW,
+                      height: sheetH,
+                      maxWidth: 'none',
+                    }}
+                  />
+                </div>
+              )))
+              : (showBackground || isTags) && previewUrl && (
+                <img
+                  src={previewUrl}
+                  alt=""
+                  draggable={false}
+                  className="pointer-events-none absolute inset-0 h-full w-full select-none"
+                />
+              )}
             {/* Tags: en el frente no se posa nada (el logo va en el dorso), así
                 que no se dibujan casilleros encima del arte. */}
             {(isTags && face !== 'back' ? [] : cells).map((cell, i) => {

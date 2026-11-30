@@ -15,6 +15,9 @@ export default function PdfUploadModal({
   // 'tags'  = plancha de tags (frente + dorso + lugar del logo + corte; las
   //           marcas y el QR los pone la app).
   const [tipo, setTipo] = useState('comun');
+  // Tags: cómo está dibujado el dorso. 'same' = en el mismo lugar que el frente
+  // (la app lo da vuelta); 'printed' = ya espejado, tal cual se imprime.
+  const [dorso, setDorso] = useState('same');
   const [name, setName] = useState('');
   const [categoria, setCategoria] = useState('');
   const inputRef = useRef(null);
@@ -24,6 +27,7 @@ export default function PdfUploadModal({
       setMargin(String(defaultMargin));
       setDoubleSided(defaultDoubleSided);
       setTipo('comun');
+      setDorso('same');
       // Default: nombre del archivo sin .pdf
       const baseName = (fileName || '').replace(/\.pdf$/i, '').trim();
       setName(baseName);
@@ -40,6 +44,7 @@ export default function PdfUploadModal({
       margin,
       doubleSided: tipo === 'tags' ? false : doubleSided,
       tags: tipo === 'tags',
+      tagsBackLayout: dorso,
       name: name.trim(),
       categoria: categoria.trim(),
     });
@@ -88,11 +93,33 @@ export default function PdfUploadModal({
             El PDF tiene que traer <b>4 páginas del mismo tamaño</b> (el de la hoja):
             <ol className="ml-4 mt-1 list-decimal space-y-0.5">
               <li>Frente: los tags ya acomodados, sin marcas.</li>
-              <li>Dorso: tal como se imprime.</li>
+              <li>Dorso: cada uno en el mismo lugar que su tag del frente.</li>
               <li>Un rectángulo donde va el logo de cada tag.</li>
               <li>El corte: la silueta de cada tag (y el agujero, si lo lleva).</li>
             </ol>
             <p className="mt-1 text-ink-400">Las marcas y el QR los pone la app.</p>
+            <div className="mt-2 border-t border-ink-700 pt-2" data-campo="dorsoTags">
+              <div className="mb-1 text-ink-300">¿Cómo dibujaste el dorso?</div>
+              {[
+                ['same', 'En el mismo lugar que el frente', 'La app lo da vuelta sola para que caiga detrás de cada tag.'],
+                ['printed', 'Ya espejado', 'Tal cual se imprime; la app no lo toca.'],
+              ].map(([val, lbl, ayuda]) => (
+                <label key={val} className="flex cursor-pointer items-start gap-1.5 py-0.5">
+                  <input
+                    type="radio"
+                    name="dorsoTags"
+                    value={val}
+                    checked={dorso === val}
+                    onChange={() => setDorso(val)}
+                    className="mt-0.5 accent-accent-500"
+                  />
+                  <span>
+                    <span className="text-ink-100">{lbl}</span>
+                    <span className="block text-[10px] text-ink-500">{ayuda}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
         )}
 

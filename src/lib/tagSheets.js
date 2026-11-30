@@ -3,8 +3,15 @@
 //
 // El PDF trae 4 páginas del MISMO tamaño (= la hoja):
 //   1. frente  (el arte de los tags, sin marcas)
-//   2. dorso   (el arte fijo del dorso, tal como se imprime)
+//   2. dorso   (el arte fijo del dorso)
 //   3. logos   (un rectángulo por cada lugar donde va el logo, sobre el dorso)
+//
+// El dorso (páginas 2 y 3) se puede dibujar de dos maneras (`tags.backLayout`):
+//   'same'    → EN EL MISMO LUGAR que el frente (lo natural: copiar los tags y
+//               cambiarles el contenido). La app da vuelta la hoja: lleva el
+//               dorso de cada tag al lugar que le toca al girarla, sin espejar
+//               su contenido.
+//   'printed' → ya espejado, tal cual se imprime. La app no lo toca.
 //   4. corte   (la silueta de cada tag y, si lo lleva, su agujero)
 //
 // Acá vive todo lo que es PURO (sin DOM ni pdf): qué corte es silueta y cuál es
@@ -163,9 +170,86 @@ export function mirrorCellsX(cells, pageWidthMm) {
   }));
 }
 
+// Lugar que ocupa cada recuadro del logo EN EL DORSO IMPRESO, según cómo se
+// dibujó el dorso. `cajas` = los recuadros tal como vienen en el PDF.
+export function backCellsFor(cajas, pageWidthMm, backLayout) {
+  const list = (cajas || []).map((c, i) => ({ id: c.id ?? i, x: c.x, y: c.y, w: c.w, h: c.h }));
+  return backLayout === 'same' ? mirrorCellsX(list, pageWidthMm) : list;
+}
+
+export function tagBackLayout(template) {
+  return template?.tags?.backLayout === 'same' ? 'same' : 'printed';
+}
+
+// Los recuadros del logo tal como vinieron en el PDF. Las planchas viejas no los
+// guardaban aparte: ahí son las celdas del dorso (que se cargaban sin tocar).
+export function tagRawBoxes(template) {
+  const guardadas = template?.tags?.cajas;
+  if (Array.isArray(guardadas) && guardadas.length > 0) return guardadas;
+  return template?.celdasDorso || [];
+}
+
+function boxInside(inner, outer, tol = 0.3) {
+  return inner.x >= outer.x - tol && inner.y >= outer.y - tol
+    && inner.x + inner.w <= outer.x + outer.w + tol
+    && inner.y + inner.h <= outer.y + outer.h + tol;
+}
+
+// Mira los recuadros del logo contra las siluetas y dice cómo está dibujado el
+// dorso: 'same' (cada recuadro cae adentro de un tag tal como está el frente),
+// 'printed' (cae adentro de un tag con la hoja ya dada vuelta), 'both' (plancha
+// simétrica: da lo mismo) o 'none' (no calza de ninguna de las dos maneras).
+export function detectBackLayout(cortesBase, cajas, pageWidthMm) {
+  const pieces = classifyTagCuts(cortesBase).map((p) => p.box);
+  const list = cajas || [];
+  if (pieces.length === 0 || list.length === 0) return 'none';
+  const espejadas = pieces.map((b) => ({ ...b, x: pageWidthMm - b.x - b.w }));
+  const todas = (boxes) => list.every((c) => boxes.some((b) => boxInside(c, b)));
+  const same = todas(pieces);
+  const printed = todas(espejadas);
+  if (same && printed) return 'both';
+  if (same) return 'same';
+  if (printed) return 'printed';
+  return 'none';
+}
+
+// Dorso dibujado "en el mismo lugar que el frente": para imprimirlo hay que
+// llevar el dorso de cada tag al lugar que ocupa al dar vuelta la hoja (giro tipo
+// libro). Devuelve, agrupado por corrimiento, qué zonas de la hoja se pintan con
+// la página del dorso corrida `dxMm`:
+//   [{ dxMm, rects: [{ x, y, w, h }] }]   (rects = zona DESTINO, en mm)
+// Cada zona es la caja del tag agrandada hasta la mitad del espacio que lo
+// separa del vecino (tope 3 mm), así la demasía del dorso no se pierde.
+export function tagBackPlacements(cortesBase, pageWidthMm) {
+  const boxes = classifyTagCuts(cortesBase).map((p) => p.box);
+  if (boxes.length === 0) return [];
+  let minGap = Infinity;
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]; const b = boxes[j];
+      const gx = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+      const gy = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+      // Separación entre dos cajas: la del eje en el que NO se pisan.
+      const gap = Math.max(gx, gy);
+      if (gap < minGap) minGap = gap;
+    }
+  }
+  const e = Math.max(0, Math.min(3, (Number.isFinite(minGap) ? minGap : 6) / 2));
+  const groups = new Map();
+  for (const b of boxes) {
+    const destX = pageWidthMm - b.x - b.w;
+    const dx = Math.round((destX - b.x) * 100) / 100;
+    if (!groups.has(dx)) groups.set(dx, { dxMm: destX - b.x, rects: [] });
+    groups.get(dx).rects.push({ x: destX - e, y: b.y - e, w: b.w + 2 * e, h: b.h + 2 * e });
+  }
+  return [...groups.values()];
+}
+
 // Avisos de una plancha recién cargada (no bloquean: se muestran una vez).
+// `cajas` = recuadros del logo tal como vienen en el PDF; `backLayout` = cómo
+// está dibujado el dorso ('same' | 'printed').
 export function checkTagSheet({
-  cortesBase, celdasDorso, pageWidthMm, pageHeightMm, markMarginMm,
+  cortesBase, cajas, backLayout = 'printed', pageWidthMm, pageHeightMm, markMarginMm,
 }) {
   const warnings = [];
   const pieces = classifyTagCuts(cortesBase);
@@ -192,7 +276,7 @@ export function checkTagSheet({
     }
     if (fuera > 0) {
       warnings.push(
-        `${fuera} tag${fuera === 1 ? ' queda' : 's quedan'} a menos de ${m} mm del borde de la hoja: ahí van las marcas y el plotter no corta. Corré los tags hacia adentro o imprimí en una hoja más grande ("Tamaño de hoja").`,
+        `${fuera} tag${fuera === 1 ? ' queda' : 's quedan'} a menos de ${m} mm del borde de la hoja: ahí van las marcas. Achicá el "Margen marcas" (panel de la derecha), corré los tags hacia adentro o imprimí en una hoja más grande.`,
       );
     }
     if (enMarca > 0) {
@@ -202,24 +286,51 @@ export function checkTagSheet({
     }
   }
 
-  // 2) Cada recuadro de logo tiene que caer detrás de un tag. El corte está
-  //    dibujado mirando el frente; visto desde el dorso queda espejado.
-  const cajas = celdasDorso || [];
-  if (cajas.length > 0 && pieces.length > 0) {
+  // 2) Cada recuadro de logo tiene que caer detrás de un tag.
+  const list = cajas || [];
+  if (list.length > 0 && pieces.length > 0) {
     const dentro = (box, c) => {
       const cx = c.x + c.w / 2; const cy = c.y + c.h / 2;
       return cx >= box.x && cx <= box.x + box.w && cy >= box.y && cy <= box.y + box.h;
     };
-    const espejadas = pieces.map((p) => ({ ...p.box, x: W - p.box.x - p.box.w }));
-    const sueltas = cajas.filter((c) => !espejadas.some((b) => dentro(b, c))).length;
+    // Dónde espera la app cada tag en las páginas del dorso del PDF.
+    const esperadas = backLayout === 'same'
+      ? pieces.map((p) => p.box)
+      : pieces.map((p) => ({ ...p.box, x: W - p.box.x - p.box.w }));
+    const sueltas = list.filter((c) => !esperadas.some((b) => dentro(b, c))).length;
     if (sueltas > 0) {
-      const sinEspejar = cajas.filter((c) => !pieces.some((p) => dentro(p.box, c))).length;
       warnings.push(
-        sinEspejar === 0
-          ? 'El dorso parece armado SIN espejar: los recuadros del logo coinciden con los tags del frente, pero al dar vuelta la hoja caen del otro lado. En Corel, espejá el dorso entero (los tags de la izquierda pasan a la derecha) dejando los textos derechos.'
-          : `${sueltas} recuadro${sueltas === 1 ? '' : 's'} de logo no cae${sueltas === 1 ? '' : 'n'} detrás de ningún tag. Revisá la página 3 del PDF.`,
+        `${sueltas} recuadro${sueltas === 1 ? '' : 's'} de logo no cae${sueltas === 1 ? '' : 'n'} detrás de ningún tag. Revisá la página 3 del PDF.`,
       );
     }
   }
   return warnings;
+}
+
+// Planchas cargadas antes de que existiera `backLayout`: se cargaban siempre
+// como "ya espejado". Si en realidad el dorso está dibujado en el mismo lugar
+// que el frente (se nota porque los recuadros del logo caen adentro de los tags
+// SIN dar vuelta la hoja, y no al darla vuelta), se corrige sola. Devuelve la
+// misma plantilla si no hay nada que hacer.
+export function upgradeTagSheet(template) {
+  if (!isTagSheet(template) || template.tags.backLayout) return template;
+  const W = template.pageWidthMm;
+  const cajas = tagRawBoxes(template);
+  const backLayout = detectBackLayout(template.tags.cortesBase, cajas, W) === 'same' ? 'same' : 'printed';
+  return withBackLayout({ ...template, tags: { ...template.tags, cajas } }, backLayout);
+}
+
+// Cambia cómo se interpreta el dorso y reubica los recuadros del logo.
+export function withBackLayout(template, backLayout) {
+  if (!isTagSheet(template)) return template;
+  const layout = backLayout === 'same' ? 'same' : 'printed';
+  const W = template.pageWidthMm;
+  const cajas = tagRawBoxes(template);
+  const celdasDorso = backCellsFor(cajas, W, layout);
+  return {
+    ...template,
+    celdas: mirrorCellsX(celdasDorso, W),
+    celdasDorso,
+    tags: { ...template.tags, cajas, backLayout: layout },
+  };
 }

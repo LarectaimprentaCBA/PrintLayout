@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cropRectFromDataUrl,
   cropPolygonFromDataUrl,
@@ -6,6 +6,7 @@ import {
   detectUniformBorder,
 } from '../lib/imageCropTools.js';
 import { computeStickerContour, contoursToPixelPolys } from '../lib/stickerContour.js';
+import { resizeCropRect, nudgeCropRect, setCropSize } from '../lib/cropResize.js';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
 
 // Modal de recorte manual de una imagen del sidebar. Modos:
@@ -32,8 +33,8 @@ function contourClipPolys(contours, W, H, { offsetPx, includeHoles }) {
 
 const CONTOUR_TOL_DEFAULT = 32;
 
-// Solo las esquinas tienen handles visibles (resize 2D). Los lados se
-// agarran desde cualquier punto del borde via barras invisibles (resize 1D).
+// Ocho tiradores visibles, como en Corel: cuatro esquinas (proporcional) y
+// cuatro lados. Los lados además se agarran desde cualquier punto del borde.
 const CORNER_KEYS = ['nw', 'ne', 'se', 'sw'];
 const SIDE_KEYS = ['n', 's', 'e', 'w'];
 
@@ -74,6 +75,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
 
+  // Cuántos píxeles de PANTALLA ocupa un píxel de la imagen (con el zoom). Con
+  // esto la línea de corte y los tiradores se dibujan SIEMPRE del mismo tamaño en
+  // pantalla (1 px la línea), sin engordar al acercar.
+  const [pxScale, setPxScale] = useState(1);
+
   const svgRef = useRef(null);
   const viewportRef = useRef(null);
   // Estado de drag in-flight para handles/move/vertices.
@@ -104,6 +110,30 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, [open, image?.id, W, H]);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const medir = () => {
+      const svg = svgRef.current;
+      if (!svg || !(W > 0)) return;
+      const ancho = svg.getBoundingClientRect().width; // incluye el zoom
+      if (!(ancho > 0)) return;
+      const esc = ancho / W;
+      setPxScale((prev) => (Math.abs(prev - esc) / esc > 0.01 ? esc : prev));
+    };
+    medir();
+    const svg = svgRef.current;
+    let ro = null;
+    if (svg && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(medir);
+      ro.observe(svg);
+    }
+    window.addEventListener('resize', medir);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', medir);
+    };
+  }, [open, image?.id, W, zoom, mode]);
 
   // Modo Contorno: trazar la silueta (potrace) al abrir / cambiar tolerancia.
   // Debounced: el trazado es lo caro; el offset/huecos NO re-traza (re-mapea).
@@ -272,85 +302,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
       const ny = clamp(d.startRect.y + dy, 0, H - d.startRect.h);
       setRect({ x: nx, y: ny, w: d.startRect.w, h: d.startRect.h });
     } else if (d.type === 'rectResize') {
-      const r = { ...d.startRect };
-      const minSize = 4;
-      const isCorner = d.handle.length === 2; // 'nw','ne','se','sw'
-      if (e.altKey) {
-        // Alt: redimensionar DESDE EL CENTRO (simétrico hacia los 4 lados). El
-        // centro queda fijo en el de la selección inicial. Con Shift en una
-        // esquina, además mantiene el aspecto (círculo perfecto y centrado).
-        const cx = r.x + r.w / 2;
-        const cy = r.y + r.h / 2;
-        const ctrlH = d.handle.includes('w') || d.handle.includes('e');
-        const ctrlV = d.handle.includes('n') || d.handle.includes('s');
-        let halfW = ctrlH ? Math.abs(p.x - cx) : r.w / 2;
-        let halfH = ctrlV ? Math.abs(p.y - cy) : r.h / 2;
-        const proportional = e.shiftKey && isCorner;
-        if (proportional) {
-          const aspect = r.w / r.h || 1;
-          if (halfW / aspect >= halfH) halfH = halfW / aspect;
-          else halfW = halfH * aspect;
-        }
-        // Limitar a la imagen (el medio-ancho/alto no puede pasar del borde más
-        // cercano al centro), manteniendo el aspecto si corresponde.
-        const maxHalfW = Math.min(cx, W - cx);
-        const maxHalfH = Math.min(cy, H - cy);
-        if (proportional) {
-          const fit = Math.min(1, maxHalfW / halfW, maxHalfH / halfH);
-          if (Number.isFinite(fit) && fit > 0 && fit < 1) { halfW *= fit; halfH *= fit; }
-        } else {
-          halfW = Math.min(halfW, maxHalfW);
-          halfH = Math.min(halfH, maxHalfH);
-        }
-        const minHalf = minSize / 2;
-        if (proportional && (halfW < minHalf || halfH < minHalf)) {
-          const grow = Math.max(minHalf / halfW, minHalf / halfH);
-          halfW *= grow; halfH *= grow;
-        } else if (!proportional) {
-          halfW = Math.max(halfW, minHalf);
-          halfH = Math.max(halfH, minHalf);
-        }
-        setRect({ x: cx - halfW, y: cy - halfH, w: halfW * 2, h: halfH * 2 });
-      } else if (e.shiftKey && isCorner) {
-        // Shift en una esquina: escala PROPORCIONAL (mantiene el aspecto) desde
-        // la esquina opuesta como ancla.
-        const aspect = r.w / r.h || 1;
-        const anchorX = d.handle.includes('w') ? r.x + r.w : r.x;
-        const anchorY = d.handle.includes('n') ? r.y + r.h : r.y;
-        const desiredW = Math.abs(p.x - anchorX);
-        const desiredH = Math.abs(p.y - anchorY);
-        // El eje dominante manda; el otro se deriva del aspecto.
-        let newW;
-        let newH;
-        if (desiredW / aspect >= desiredH) {
-          newW = desiredW; newH = newW / aspect;
-        } else {
-          newH = desiredH; newW = newH * aspect;
-        }
-        // Limitar a la imagen sin romper el aspecto.
-        const maxW = d.handle.includes('w') ? anchorX : W - anchorX;
-        const maxH = d.handle.includes('n') ? anchorY : H - anchorY;
-        const fit = Math.min(1, maxW / newW, maxH / newH);
-        if (Number.isFinite(fit) && fit > 0 && fit < 1) { newW *= fit; newH *= fit; }
-        // Tamaño mínimo manteniendo aspecto.
-        if (newW < minSize || newH < minSize) {
-          const grow = Math.max(minSize / newW, minSize / newH);
-          newW *= grow; newH *= grow;
-        }
-        const newX = d.handle.includes('w') ? anchorX - newW : anchorX;
-        const newY = d.handle.includes('n') ? anchorY - newH : anchorY;
-        setRect({ x: newX, y: newY, w: newW, h: newH });
-      } else {
-        let x1 = r.x;
-        let y1 = r.y;
-        let x2 = r.x + r.w;
-        let y2 = r.y + r.h;
-        if (d.handle.includes('w')) x1 = clamp(p.x, 0, x2 - minSize);
-        if (d.handle.includes('e')) x2 = clamp(p.x, x1 + minSize, W);
-        if (d.handle.includes('n')) y1 = clamp(p.y, 0, y2 - minSize);
-        if (d.handle.includes('s')) y2 = clamp(p.y, y1 + minSize, H);
-        setRect({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
-      }
+      // Reglas tipo Corel (ver cropResize.js): lado = ese lado; esquina =
+      // proporcional; Alt = esquina libre; Shift = desde el centro.
+      setRect(resizeCropRect(d.startRect, d.handle, p, {
+        W, H, shift: e.shiftKey, alt: e.altKey,
+      }));
     } else if (d.type === 'polyVertex') {
       const nx = clamp(p.x, 0, W);
       const ny = clamp(p.y, 0, H);
@@ -651,17 +607,34 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
 
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { onClose?.(); return; }
+      // Flechas: mueven el recuadro de a 1 px (con Shift, de a 10). No cuando se
+      // está escribiendo en un casillero.
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (mode !== 'rect' && mode !== 'circle') return;
+      const paso = e.shiftKey ? 10 : 1;
+      const mov = {
+        ArrowLeft: [-paso, 0], ArrowRight: [paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso],
+      }[e.key];
+      if (!mov) return;
+      e.preventDefault();
+      setRect((r) => (r ? nudgeCropRect(r, mov[0], mov[1], W, H) : r));
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, mode, W, H]);
 
   if (!open || !image) return null;
 
-  // Estilo del rect overlay (con mascara "hueco" via clipPath/fill-rule).
-  const handleSize = Math.max(8, Math.min(W, H) * 0.012);
-  const strokeWidth = Math.max(1.5, Math.min(W, H) * 0.0025);
-  const vertexR = Math.max(6, Math.min(W, H) * 0.01);
+  // Todo lo que se dibuja encima de la imagen se mide en píxeles de PANTALLA:
+  // `u` = 1 px de pantalla expresado en px de la imagen (el SVG usa px de imagen).
+  const u = 1 / (pxScale > 0 ? pxScale : 1);
+  const handleSize = 9 * u;   // tirador de 9 px
+  const strokeWidth = u;      // línea de corte de 1 px
+  const vertexR = 5 * u;
+  const dash = `${5 * u} ${5 * u}`;
 
   return (
     <div
@@ -758,11 +731,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                     No se detectó un borde claro. Ajustalo a mano.
                   </span>
                 )}
-                <span className="text-ink-500">· <b>Shift</b> = proporcional · <b>Alt</b> = desde el centro</span>
+                <span className="text-ink-500">· Esquinas = proporcional · <b>Alt</b> = esquina libre · <b>Shift</b> = desde el centro (los dos lados juntos) · Flechas = mover 1 px</span>
               </>
             ) : mode === 'circle' ? (
               <span className="text-ink-400">
-                Arrastrá y redimensioná. Cuadrado = círculo perfecto; rectángulo = óvalo. <b>Shift</b> = proporcional · <b>Alt</b> = desde el centro. Lo de afuera queda transparente.
+                Las esquinas lo agrandan o achican sin deformarlo; los lados lo estiran a óvalo. <b>Alt</b> = esquina libre · <b>Shift</b> = desde el centro · Flechas = mover 1 px. Lo de afuera queda transparente.
               </span>
             ) : mode === 'poly' ? (
               <>
@@ -954,7 +927,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                     y="0"
                     width={W}
                     height={H}
-                    fill="rgba(0,0,0,0.55)"
+                    fill="rgba(0,0,0,0.68)"
                     mask="url(#cropMask)"
                     style={{ pointerEvents: 'none' }}
                   />
@@ -962,46 +935,33 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
 
                 {/* Modo rectangulo / circulo (mismo bbox con handles) */}
                 {(mode === 'rect' || mode === 'circle') && rect && (() => {
-                  // Las barras de resize 1D cubren cada lado completo. Para
-                  // que las esquinas hagan resize 2D, dejamos un gap de
-                  // corner = max(handleSize, ~min(w,h)*0.06) en los extremos
-                  // de cada barra; ese gap lo cubren los handles de esquina.
-                  const corner = Math.max(handleSize * 1.2, Math.min(rect.w, rect.h) * 0.06);
-                  const hitThickness = Math.max(handleSize * 1.4, strokeWidth * 4);
+                  // Las barras de resize 1D cubren cada lado completo, salvo
+                  // un tramo de `corner` en cada punta, que es de la esquina.
+                  const corner = 12 * u;
+                  const hitThickness = 10 * u;
                   const barW = Math.max(0, rect.w - 2 * corner);
                   const barH = Math.max(0, rect.h - 2 * corner);
                   return (
                   <g>
-                    {/* Contorno decorativo (no captura): elipse en circulo;
-                        rect + guias de tercios en rectangulo. */}
+                    {/* Línea de corte (no captura): 1 px de pantalla, negra con
+                        rayas blancas encima, así se ve sobre cualquier foto. El
+                        corte pasa exacto por el medio de esa línea. */}
                     {mode === 'circle' ? (
-                      <ellipse
-                        cx={rect.x + rect.w / 2}
-                        cy={rect.y + rect.h / 2}
-                        rx={rect.w / 2}
-                        ry={rect.h / 2}
-                        fill="none"
-                        stroke="#7dd3fc"
-                        strokeWidth={strokeWidth}
-                        style={{ pointerEvents: 'none' }}
-                      />
+                      <g fill="none" strokeWidth={strokeWidth} style={{ pointerEvents: 'none' }} data-linea="corte">
+                        <ellipse cx={rect.x + rect.w / 2} cy={rect.y + rect.h / 2} rx={rect.w / 2} ry={rect.h / 2} stroke="#000000" />
+                        <ellipse cx={rect.x + rect.w / 2} cy={rect.y + rect.h / 2} rx={rect.w / 2} ry={rect.h / 2} stroke="#ffffff" strokeDasharray={dash} />
+                      </g>
                     ) : (
                       <>
-                        <rect
-                          x={rect.x}
-                          y={rect.y}
-                          width={rect.w}
-                          height={rect.h}
-                          fill="none"
-                          stroke="#7dd3fc"
-                          strokeWidth={strokeWidth}
-                          style={{ pointerEvents: 'none' }}
-                        />
-                        <g stroke="rgba(125,211,252,0.4)" strokeWidth={strokeWidth * 0.5} style={{ pointerEvents: 'none' }}>
+                        <g stroke="rgba(255,255,255,0.28)" strokeWidth={strokeWidth} style={{ pointerEvents: 'none' }}>
                           <line x1={rect.x + rect.w / 3} y1={rect.y} x2={rect.x + rect.w / 3} y2={rect.y + rect.h} />
                           <line x1={rect.x + (rect.w * 2) / 3} y1={rect.y} x2={rect.x + (rect.w * 2) / 3} y2={rect.y + rect.h} />
                           <line x1={rect.x} y1={rect.y + rect.h / 3} x2={rect.x + rect.w} y2={rect.y + rect.h / 3} />
                           <line x1={rect.x} y1={rect.y + (rect.h * 2) / 3} x2={rect.x + rect.w} y2={rect.y + (rect.h * 2) / 3} />
+                        </g>
+                        <g fill="none" strokeWidth={strokeWidth} style={{ pointerEvents: 'none' }} data-linea="corte">
+                          <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} stroke="#000000" />
+                          <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} stroke="#ffffff" strokeDasharray={dash} />
                         </g>
                       </>
                     )}
@@ -1057,25 +1017,57 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                         />
                       );
                     })}
-                    {/* Handles de esquina (visibles, resize 2D) */}
+                    {/* Tiradores de los LADOS (visibles, en el medio de cada lado) */}
+                    {SIDE_KEYS.map((side) => {
+                      const hx = side === 'w' ? rect.x : side === 'e' ? rect.x + rect.w : rect.x + rect.w / 2;
+                      const hy = side === 'n' ? rect.y : side === 's' ? rect.y + rect.h : rect.y + rect.h / 2;
+                      return (
+                        <rect
+                          key={`t-${side}`}
+                          data-tirador={side}
+                          x={hx - handleSize / 2}
+                          y={hy - handleSize / 2}
+                          width={handleSize}
+                          height={handleSize}
+                          fill="#ffffff"
+                          stroke="#0b1220"
+                          strokeWidth={strokeWidth}
+                          style={{ cursor: side === 'n' || side === 's' ? 'ns-resize' : 'ew-resize', pointerEvents: 'all' }}
+                          onPointerDown={(e) => startResizeRect(e, side)}
+                        />
+                      );
+                    })}
+                    {/* Tiradores de las ESQUINAS: zona de agarre amplia e
+                        invisible + cuadradito visible encima. */}
                     {CORNER_KEYS.map((h) => {
                       const hx = h.includes('w') ? rect.x : rect.x + rect.w;
                       const hy = h.includes('n') ? rect.y : rect.y + rect.h;
                       const cursor =
                         h === 'nw' || h === 'se' ? 'nwse-resize' : 'nesw-resize';
+                      const agarre = 18 * u;
                       return (
-                        <rect
-                          key={h}
-                          x={hx - handleSize / 2}
-                          y={hy - handleSize / 2}
-                          width={handleSize}
-                          height={handleSize}
-                          fill="#7dd3fc"
-                          stroke="#0c4a6e"
-                          strokeWidth={strokeWidth * 0.6}
-                          style={{ cursor, pointerEvents: 'all' }}
-                          onPointerDown={(e) => startResizeRect(e, h)}
-                        />
+                        <g key={h}>
+                          <rect
+                            x={hx - agarre / 2}
+                            y={hy - agarre / 2}
+                            width={agarre}
+                            height={agarre}
+                            fill="transparent"
+                            style={{ cursor, pointerEvents: 'all' }}
+                            onPointerDown={(e) => startResizeRect(e, h)}
+                          />
+                          <rect
+                            data-tirador={h}
+                            x={hx - handleSize / 2}
+                            y={hy - handleSize / 2}
+                            width={handleSize}
+                            height={handleSize}
+                            fill="#ffffff"
+                            stroke="#0b1220"
+                            strokeWidth={strokeWidth}
+                            style={{ pointerEvents: 'none' }}
+                          />
+                        </g>
                       );
                     })}
                   </g>
@@ -1150,11 +1142,24 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-ink-700 bg-ink-900 px-4 py-3 text-sm">
           <div className="text-xs text-ink-400">
-            {mode === 'rect' && rect && (
-              <>Recorte: {Math.round(rect.w)}×{Math.round(rect.h)}px (de {W}×{H})</>
-            )}
-            {mode === 'circle' && rect && (
-              <>Círculo: {Math.round(rect.w)}×{Math.round(rect.h)}px (de {W}×{H})</>
+            {(mode === 'rect' || mode === 'circle') && rect && (
+              <span className="inline-flex items-center gap-1.5" data-campo="medidaRecorte">
+                {mode === 'rect' ? 'Recorte:' : 'Círculo:'}
+                <CropNumber
+                  name="recorteAncho"
+                  title="Ancho del recorte en píxeles. Escribí el número y Enter."
+                  value={rect.w}
+                  onCommit={(v) => setRect((r) => (r ? setCropSize(r, { w: v }, W, H) : r))}
+                />
+                ×
+                <CropNumber
+                  name="recorteAlto"
+                  title="Alto del recorte en píxeles. Escribí el número y Enter."
+                  value={rect.h}
+                  onCommit={(v) => setRect((r) => (r ? setCropSize(r, { h: v }, W, H) : r))}
+                />
+                px <span className="text-ink-500">(de {W}×{H})</span>
+              </span>
             )}
             {mode === 'poly' && (
               <>Polígono: {poly.length} {poly.length === 1 ? 'punto' : 'puntos'}{polyClosed ? ' (cerrado)' : ' (abierto)'}</>
@@ -1210,5 +1215,31 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         </div>
       </div>
     </div>
+  );
+}
+
+// Casillero para escribir una medida del recorte (px). Aplica al salir o con
+// Enter; un valor inválido vuelve al que estaba.
+function CropNumber({ value, onCommit, name, title }) {
+  const shown = String(Math.round(value));
+  const [text, setText] = useState(shown);
+  useEffect(() => { setText(shown); }, [shown]);
+  const commit = () => {
+    const n = parseFloat(String(text).replace(',', '.'));
+    if (Number.isFinite(n) && n > 0 && Math.round(n) !== Math.round(value)) onCommit(n);
+    else setText(shown);
+  };
+  return (
+    <input
+      name={name}
+      type="text"
+      inputMode="numeric"
+      value={text}
+      title={title}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+      className="w-16 rounded border border-ink-700 bg-ink-950 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+    />
   );
 }

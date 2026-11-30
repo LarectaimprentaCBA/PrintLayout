@@ -9,7 +9,7 @@ import {
   formatMm,
 } from '../lib/templates.js';
 import { readImageFiles } from '../lib/images.js';
-import { isTagSheet, tagSheetInfo, normTagHole } from '../lib/tagSheets.js';
+import { isTagSheet, tagSheetInfo, normTagHole, tagBackLayout } from '../lib/tagSheets.js';
 import SidebarImageItem from './SidebarImageItem.jsx';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
@@ -112,6 +112,7 @@ export default function PropertiesSidebar({
   onChangeBorderColor,
   onToggleDoubleSided,
   onSetTagHole,
+  onSetTagBackLayout,
   onUpdateTemporal,
   onApplyContour,
   contourDirty = false,
@@ -847,7 +848,7 @@ export default function PropertiesSidebar({
               </dd>
             </div>
             {isTagSheet(template) && onSetTagHole && (
-              <TagHoleControls template={template} onChange={onSetTagHole} />
+              <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
             )}
             {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && (
               <>
@@ -1126,7 +1127,8 @@ function TroquelControls({ template, onUpdate }) {
 // Plancha de tags: el agujero se decide por trabajo. Si la plancha lo trae
 // dibujado, alcanza con el interruptor; a los tags que no lo traen la app les
 // agrega uno redondo (tamaño y posición configurables, como en las grillas).
-function TagHoleControls({ template, onChange }) {
+function TagHoleControls({ template, onChange, onSetBackLayout }) {
+  const dorso = tagBackLayout(template);
   const info = tagSheetInfo(template.tags?.cortesBase);
   const h = normTagHole(template.tags?.hole);
   const faltan = info.withoutHole; // tags sin agujero dibujado
@@ -1153,6 +1155,31 @@ function TagHoleControls({ template, onChange }) {
             : `${info.withHole} tag${info.withHole === 1 ? ' trae' : 's traen'} el agujero dibujado; a los otros ${faltan} se lo agrega la app.`}
         {h.cut ? ' Se corta primero el agujero y después la silueta.' : ' Ahora se corta solo la silueta.'}
       </p>
+      {onSetBackLayout && (
+        <div className="border-t border-ink-700 pt-2" data-campo="dorsoTags">
+          <div className="mb-1 text-ink-200">El dorso está dibujado</div>
+          <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
+            {[
+              ['same', 'Como el frente', 'Cada dorso está en el mismo lugar que su tag del frente: la app lo da vuelta sola'],
+              ['printed', 'Ya espejado', 'El dorso ya está armado tal cual se imprime: la app no lo toca'],
+            ].map(([val, lbl, tip]) => (
+              <button
+                key={val}
+                type="button"
+                title={tip}
+                data-dorso={val}
+                onClick={() => { if (dorso !== val) onSetBackLayout(val); }}
+                className={`flex-1 rounded px-1.5 py-0.5 text-[10px] ${dorso === val ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-[10px] leading-snug text-ink-500">
+            Mirá el dorso con el corte prendido: el texto y el logo tienen que quedar adentro de cada tag. Si quedan corridos, probá la otra opción.
+          </p>
+        </div>
+      )}
       {h.cut && faltan > 0 && (
         <>
           <div className="flex items-center justify-between">
