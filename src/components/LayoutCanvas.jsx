@@ -19,7 +19,7 @@ import CellSlot from './CellSlot.jsx';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
 import { isFixedShape } from '../lib/contour/fixedShape.js';
 import {
-  colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm,
+  colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from '../lib/contour/colorBleed.js';
 
 const PX_PER_MM_AT_100 = 3.78;
@@ -36,7 +36,7 @@ function ColorBleedOverlay({ image, params, cell, allow, pxPerMm }) {
       .then((r) => { if (!dead) setBl(r); })
       .catch((err) => { if (!dead) { setBl(null); console.warn('Sangrado de color:', err); } });
     return () => { dead = true; };
-  }, [image.id, image.dataUrl, params.tolerance, params.detectHoles, params.haloMm, cell.w, cell.h]);
+  }, [image.id, image.dataUrl, params.tolerance, params.detectHoles, params.haloMm, params.eraseMm, cell.w, cell.h]);
   if (!bl) return null;
   const pl = bleedPlacement(cell, bl.imgW, bl.imgH, bl.padFrac);
   const lim = (v) => Math.min(v, params.maxMm);
@@ -434,7 +434,7 @@ export default function LayoutCanvas({
   // la vecina (null si la hoja no lo usa). Sin hook: va después del return de
   // "sin plantilla" y es una cuenta barata.
   const haloMaxMm = maxHaloMm(template);
-  const bleedAllow = haloMaxMm > 0 ? bleedAllowances(cells, haloMaxMm) : null;
+  const bleedAllow = colorBleedActive(template) ? bleedAllowances(cells, haloMaxMm) : null;
 
   return (
     <main className="relative flex flex-1 flex-col overflow-hidden bg-ink-950">

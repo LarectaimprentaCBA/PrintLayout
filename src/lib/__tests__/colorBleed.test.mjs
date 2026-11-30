@@ -2,6 +2,7 @@
 // Corre con: npm run test:sangrado-color
 import {
   erodeAlpha, paintHalo, bleedAllowances, colorBleedFor, bleedPlacement, maxHaloMm,
+  eraseBorder, eraseBorderMm, colorBleedActive,
 } from '../contour/colorBleed.js';
 
 let pass = 0, fail = 0;
@@ -136,6 +137,69 @@ console.log('\n6) Dónde va en la celda');
   check('la franja agranda 2 mm de cada lado', Math.abs(pl.padMm - 2) < 1e-9, String(pl.padMm));
   check('posición y tamaño', Math.abs(pl.x - 8) < 1e-9 && Math.abs(pl.y - 43) < 1e-9
     && Math.abs(pl.w - 104) < 1e-9 && Math.abs(pl.h - 54) < 1e-9, JSON.stringify(pl));
+}
+
+console.log('\n7) Borrar la línea del borde');
+{
+  // Etiqueta blanca con una línea ROSA de 6 px alrededor (la que se copia para
+  // el corte) y un dibujo naranja en el medio.
+  const W = 200, H = 200, cx = 100, cy = 100;
+  const etiqueta = () => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, dist = Math.hypot(x - cx, y - cy);
+      if (dist > 60) continue;
+      if (dist > 54) { d[i] = 255; d[i + 1] = 0; d[i + 2] = 200; }        // línea rosa
+      else if (dist <= 20) { d[i] = 240; d[i + 1] = 130; d[i + 2] = 20; } // dibujo
+      else { d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; }               // blanco
+      d[i + 3] = 255;
+    }
+    return d;
+  };
+  const esRosa = (c) => c[3] > 0 && c[0] > 200 && c[1] < 120 && c[2] > 120;
+  const cuentaRosa = (d) => { let n = 0; for (let i = 0; i < W * H; i++) if (esRosa([d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3]])) n++; return n; };
+
+  const d = etiqueta();
+  check('antes hay línea rosa', cuentaRosa(d) > 1000, String(cuentaRosa(d)));
+  check('borra', eraseBorder(d, W, H, 8) === true);
+  check('lo borrado queda transparente', px(d, W, cx + 57, cy)[3] === 0 && px(d, W, cx, cy - 57)[3] === 0);
+  check('más adentro que lo pedido no se toca', px(d, W, cx + 50, cy)[3] === 255 && px(d, W, cx + 50, cy)[1] === 255);
+  check('el dibujo del medio no se toca', px(d, W, cx, cy).join() === '240,130,20,255');
+  // Rellenar: mismo radio (+2 de sobra) que usa la app.
+  paintHalo(d, W, H, { radiusPx: 8 + 2, insetPx: 2 });
+  check('después de rellenar no queda NADA de rosa', cuentaRosa(d) === 0, String(cuentaRosa(d)));
+  const dondeEstabaLaLinea = px(d, W, cx + 57, cy);
+  check('donde estaba la línea ahora hay blanco', dondeEstabaLaLinea.join() === '255,255,255,255', dondeEstabaLaLinea.join());
+  check('la forma sigue llegando hasta el borde original', px(d, W, cx + 60, cy)[3] === 255 && px(d, W, cx, cy + 60)[3] === 255);
+  check('y lejos afuera sigue sin nada', px(d, W, cx + 75, cy)[3] === 0);
+
+  // Borrar MENOS que el grosor deja rosa: el valor tiene que cubrir la línea.
+  const poco = etiqueta();
+  eraseBorder(poco, W, H, 3);
+  paintHalo(poco, W, H, { radiusPx: 5, insetPx: 2 });
+  check('con menos que el grosor todavía se ve (el valor manda)', cuentaRosa(poco) > 0);
+
+  const igual = etiqueta(); const copia = new Uint8ClampedArray(igual);
+  check('valor 0: no hace nada', eraseBorder(igual, W, H, 0) === false && igual.every((v, i) => v === copia[i]));
+  check('valor que se comería todo: no toca nada', eraseBorder(igual, W, H, 500) === false && igual.every((v, i) => v === copia[i]));
+  // Dibujo que llega al borde de la imagen: ese borde también cuenta como afuera.
+  const lleno = new Uint8ClampedArray(40 * 40 * 4).fill(255);
+  eraseBorder(lleno, 40, 40, 5);
+  check('el borde de la imagen cuenta como afuera', px(lleno, 40, 2, 20)[3] === 0 && px(lleno, 40, 20, 4)[3] === 0 && px(lleno, 40, 20, 20)[3] === 255);
+
+  const hoja = { cutShape: 'contour', contourEraseBorderMm: 1.2 };
+  check('solo "borrar línea": la hoja ya usa el retoque', colorBleedActive(hoja) === true && maxHaloMm(hoja) === 0);
+  const bp = colorBleedFor(hoja, 'a');
+  check('…y no pinta nada por afuera', !!bp && bp.eraseMm === 1.2 && bp.haloMm === 0 && bp.maxMm === 0, JSON.stringify(bp));
+  const ambos = colorBleedFor({ ...hoja, contourColorBleedMm: 2 }, 'a');
+  check('con "Extender color" también: las dos cosas', ambos.eraseMm === 1.2 && ambos.haloMm === 2);
+  check('sin el campo (hojas viejas): igual que antes', colorBleedFor({ cutShape: 'contour', contourColorBleedMm: 2 }, 'a').eraseMm === 0
+    && colorBleedActive({ cutShape: 'contour' }) === false);
+  check('hoja que no es por contorno: no va', eraseBorderMm({ cutShape: 'rect', contourEraseBorderMm: 2 }) === 0);
+  check('negativo o texto: apagado', eraseBorderMm({ cutShape: 'contour', contourEraseBorderMm: -1 }) === 0 && eraseBorderMm({ cutShape: 'contour', contourEraseBorderMm: 'x' }) === 0);
+  check('tope 10 mm', eraseBorderMm({ cutShape: 'contour', contourEraseBorderMm: 50 }) === 10);
+  check('imagen girada / rellenar / borde blanco: no va', colorBleedFor(hoja, 'a', { rotated: true }) === null
+    && colorBleedFor(hoja, 'a', { fitMode: 'cover' }) === null && colorBleedFor(hoja, 'a', { borderMm: 2 }) === null);
 }
 
 console.log(`\nRESULTADO: ${pass} OK, ${fail} FALLAS`);

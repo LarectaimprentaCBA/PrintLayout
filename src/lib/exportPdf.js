@@ -18,7 +18,7 @@ import { cropImageDataUrl } from './imageCrop.js';
 import { rotateImageDataUrl90CW } from './imageRotate.js';
 import { renderPdfBytesToImages } from './pdfPreview.js';
 import {
-  colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm,
+  colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from './contour/colorBleed.js';
 import { tagBackPlacements } from './tagSheets.js';
 
@@ -475,7 +475,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     // Sangrado de color (stickers por contorno): cuánto puede salirse la franja
     // de cada celda sin pisar a la vecina. Solo se calcula si la hoja lo usa.
     const haloMaxMm = maxHaloMm(template);
-    const bleedAllow = haloMaxMm > 0 ? bleedAllowances(cells, haloMaxMm) : null;
+    const bleedAllow = colorBleedActive(template) ? bleedAllowances(cells, haloMaxMm) : null;
 
     const bgPage = await backgroundForPage(p);
     if (bgPage) {

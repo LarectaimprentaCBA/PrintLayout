@@ -14,6 +14,7 @@
 import { solidBgRemoval } from './solidBgRemoval.js'
 import { nearestOpaqueSeeds } from '../imageBleed.js'
 import { isFixedShape } from './fixedShape.js'
+import { fillColorUnderAlpha, encodePngRgba } from '../pngEncode.js'
 
 const OPACO = 250
 
@@ -44,6 +45,48 @@ export function erodeAlpha(data, W, H) {
     }
   }
   return data
+}
+
+/**
+ * PURO. Borra la línea del borde: saca de la silueta (alfa 0), in place, todo
+ * lo que está a `erasePx` o menos del afuera. Después `paintHalo` vuelve a
+ * llenar ese lugar con el color de lo que quedó adentro, y la línea que traía
+ * el dibujo (la que se usó para copiar el contorno) deja de salir impresa.
+ *
+ * Lo de afuera de la imagen cuenta como "afuera". Si borrar se comería TODO el
+ * dibujo (sticker muy finito para ese valor) no toca nada y devuelve false.
+ */
+export function eraseBorder(data, W, H, erasePx, threshold = OPACO) {
+  const E = Math.max(0, Number(erasePx) || 0)
+  if (!(E > 0)) return false
+  const N = W * H
+  // "Semillas" = lo que NO es dibujo: así la distancia al más cercano es la
+  // profundidad de cada píxel adentro de la silueta.
+  const inv = new Uint8ClampedArray(N * 4)
+  let opacos = 0
+  for (let i = 0; i < N; i++) {
+    if (data[i * 4 + 3] >= threshold) opacos++
+    else inv[i * 4 + 3] = 255
+  }
+  if (!opacos) return false
+  const { seedX, seedY } = nearestOpaqueSeeds(inv, W, H, 128)
+  const borrar = new Uint8Array(N)
+  let quedan = 0
+  for (let i = 0; i < N; i++) {
+    if (data[i * 4 + 3] < threshold) continue
+    const x = i % W, y = (i / W) | 0
+    let d = Math.min(x + 1, y + 1, W - x, H - y) // hasta el borde de la imagen
+    const sx = seedX[i]
+    if (sx >= 0) {
+      const dx = sx - x, dy = seedY[i] - y
+      d = Math.min(d, Math.sqrt(dx * dx + dy * dy))
+    }
+    if (d <= E) borrar[i] = 1
+    else quedan++
+  }
+  if (!quedan) return false
+  for (let i = 0; i < N; i++) if (borrar[i]) data[i * 4 + 3] = 0
+  return true
 }
 
 /**
@@ -128,8 +171,9 @@ export function bleedAllowances(cells, maxMm) {
  */
 export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm = 0, rotated = false } = {}) {
   if (!template || template.cutShape !== 'contour') return null
-  const mm = Number(template.contourColorBleedMm) || 0
-  if (!(mm > 0)) return null
+  const mm = Math.max(0, Number(template.contourColorBleedMm) || 0)
+  const eraseMm = eraseBorderMm(template)
+  if (!(mm > 0) && !(eraseMm > 0)) return null
   if (fitMode === 'cover' || borderMm > 0 || rotated) return null
   const ov = (template.contourByImage && template.contourByImage[imgId]) || null
   if (ov && isFixedShape(ov.shape)) return null
@@ -143,9 +187,29 @@ export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm =
     detectHoles: includeHoles,
     // La franja se cuenta desde la LÍNEA DE CORTE: si el corte va por afuera del
     // dibujo (sangrado positivo), el color llega hasta el corte y sigue N mm más.
-    haloMm: Math.min(20, mm + Math.max(0, cutOffsetMm)),
-    maxMm: Math.min(20, mm + Math.max(0, cutOffsetMm)),
+    // Sin "Extender color" no se pinta nada por afuera del dibujo.
+    haloMm: mm > 0 ? Math.min(20, mm + Math.max(0, cutOffsetMm)) : 0,
+    maxMm: mm > 0 ? Math.min(20, mm + Math.max(0, cutOffsetMm)) : 0,
+    // Línea del borde a borrar (mm hacia adentro desde el borde del dibujo).
+    eraseMm,
   }
+}
+
+/**
+ * PURO. "Borrar línea del borde" de la hoja, en mm (0 = apagado, tope 10).
+ */
+export function eraseBorderMm(template) {
+  if (!template || template.cutShape !== 'contour') return 0
+  const v = Number(template.contourEraseBorderMm) || 0
+  return v > 0 ? Math.min(10, v) : 0
+}
+
+/**
+ * PURO. ¿La hoja dibuja los stickers "retocados" (franja de color y/o línea del
+ * borde borrada)? Es lo que decide si hay que calcular los recortes por celda.
+ */
+export function colorBleedActive(template) {
+  return maxHaloMm(template) > 0 || eraseBorderMm(template) > 0
 }
 
 /**
@@ -234,14 +298,24 @@ function siluetaDe(image, tolerance, detectHoles) {
   return pr
 }
 
-async function construir(image, { tolerance, detectHoles, haloMm }, cellW, cellH) {
+async function construir(image, { tolerance, detectHoles, haloMm, eraseMm = 0 }, cellW, cellH) {
   const { mask, original } = await siluetaDe(image, tolerance, detectHoles)
   const w = mask.width, h = mask.height
 
   // mm → px de trabajo: la imagen entra "entera" en la celda.
   const drawWmm = Math.min(cellW / w, cellH / h) * w
   const pxPorMm = w / drawWmm
-  const p = Math.max(1, Math.min(Math.round(haloMm * pxPorMm), Math.round(Math.max(w, h) * 0.6)))
+  const tope = Math.round(Math.max(w, h) * 0.6)
+  const haloPx = Math.min(Math.round(haloMm * pxPorMm), tope)
+  // Línea del borde a borrar. Como mucho un tercio del lado más corto: más que
+  // eso ya no es "la línea", es el dibujo.
+  const erasePx = eraseMm > 0
+    ? Math.max(1, Math.min(Math.round(eraseMm * pxPorMm), Math.floor(Math.min(w, h) / 3)))
+    : 0
+  // Al borrar, el relleno se pasa 2 px del borde del dibujo: tapa del todo la
+  // línea original (que en pantalla sigue dibujada abajo) sin dejarle un filo.
+  const SOBRA = 2
+  const p = erasePx > 0 ? Math.max(1, haloPx + SOBRA + 1) : Math.max(1, haloPx)
   const W = w + 2 * p, H = h + 2 * p
 
   // Franja + dibujo a resolución de trabajo.
@@ -251,11 +325,16 @@ async function construir(image, { tolerance, detectHoles, haloMm }, cellW, cellH
   xH.drawImage(mask, p, p)
   const id = xH.getImageData(0, 0, W, H)
   erodeAlpha(id.data, W, H)
+  const borro = erasePx > 0 && eraseBorder(id.data, W, H, erasePx)
   // Silueta achicada, para recortar el original después (antes de pintar la franja).
   const cM = document.createElement('canvas')
   cM.width = W; cM.height = H
   cM.getContext('2d').putImageData(id, 0, 0)
-  paintHalo(id.data, W, H, { radiusPx: p, insetPx: Math.max(2, Math.round(0.25 * pxPorMm)) })
+  paintHalo(id.data, W, H, {
+    // +1 por el píxel que sacó erodeAlpha.
+    radiusPx: borro ? haloPx + erasePx + SOBRA + 1 : p,
+    insetPx: Math.max(2, Math.round(0.25 * pxPorMm)),
+  })
   xH.putImageData(id, 0, 0)
 
   // Salida a la resolución del ORIGINAL (el dibujo no pierde definición).
@@ -296,28 +375,54 @@ async function construir(image, { tolerance, detectHoles, haloMm }, cellW, cellH
   const vista = pngAhora(cV)
   const url = URL.createObjectURL(new Blob([vista], { type: 'image/png' }))
 
-  // Lo que se IMPRIME va a resolución completa. Si la vista ya lo es, son los
-  // mismos bytes; si no, se codifica aparte (sin frenar la pantalla) y queda
-  // listo para cuando se exporte o imprima.
-  let bytesPr
+  // Lo que se IMPRIME va a resolución completa. Se guarda el PNG del canvas
+  // (compacto; si la vista ya es a resolución completa, son los mismos bytes) y
+  // recién al exportar o imprimir se rearma, una sola vez, con el color del
+  // borde estirado por debajo de lo transparente: el PNG del canvas trae negro
+  // ahí y en el PDF aparece un filo gris en el borde del sticker (pngEncode.js).
+  let delCanvas
   if (cV === cF) {
-    bytesPr = Promise.resolve(vista)
+    delCanvas = Promise.resolve(vista)
   } else {
-    bytesPr = new Promise((resolve, reject) => {
+    delCanvas = new Promise((resolve, reject) => {
       cF.toBlob((b) => {
         if (!b) { reject(new Error('no se pudo armar la franja de color')); return }
         b.arrayBuffer().then((ab) => resolve(new Uint8Array(ab)), reject)
       }, 'image/png')
     })
-    bytesPr.catch(() => {})
+    delCanvas.catch(() => {})
   }
-  return { url, getBytes: () => bytesPr, width: FW, height: FH, padFrac: p / w, imgW: w, imgH: h }
+  let bytesPr = null
+  const getBytes = () => {
+    if (!bytesPr) {
+      bytesPr = delCanvas.then(async (png) => {
+        try {
+          const bmp = await createImageBitmap(new Blob([png], { type: 'image/png' }))
+          const c = document.createElement('canvas')
+          c.width = bmp.width; c.height = bmp.height
+          const x = c.getContext('2d', { willReadFrequently: true })
+          x.drawImage(bmp, 0, 0)
+          bmp.close?.()
+          const im = x.getImageData(0, 0, c.width, c.height)
+          fillColorUnderAlpha(im.data, c.width, c.height, 3)
+          return await encodePngRgba(im.data, c.width, c.height)
+        } catch (err) {
+          // Si algo falla, el PNG de siempre (mejor un filo gris que nada).
+          console.warn('Sangrado de color: PNG de impresión por el camino viejo', err)
+          return png
+        }
+      })
+      bytesPr.catch(() => {})
+    }
+    return bytesPr
+  }
+  return { url, getBytes, width: FW, height: FH, padFrac: p / w, imgW: w, imgH: h }
 }
 
 /**
  * Imagen del sticker con su franja de color (PNG con transparencia), cacheada.
  * @param {{id:string, dataUrl:string}} image
- * @param {{tolerance:number, detectHoles:boolean, haloMm:number}} params - de colorBleedFor
+ * @param {{tolerance:number, detectHoles:boolean, haloMm:number, eraseMm?:number}} params - de colorBleedFor
  * @param {number} cellW - ancho de la celda (mm)
  * @param {number} cellH - alto de la celda (mm)
  * @returns {Promise<{url:string, getBytes:() => Promise<Uint8Array>, width:number,
@@ -326,7 +431,8 @@ async function construir(image, { tolerance, detectHoles, haloMm }, cellW, cellH
  */
 export function getColorBleedImage(image, params, cellW, cellH) {
   const key = [image.id, (image.dataUrl || '').length, params.tolerance, params.detectHoles ? 'H' : 'B',
-    Math.round(params.haloMm * 100), Math.round(cellW * 10), Math.round(cellH * 10)].join('|')
+    Math.round(params.haloMm * 100), Math.round((params.eraseMm || 0) * 100),
+    Math.round(cellW * 10), Math.round(cellH * 10)].join('|')
   let pr = cache.get(key)
   if (!pr) {
     pr = construir(image, params, cellW, cellH)

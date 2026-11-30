@@ -1282,6 +1282,12 @@ function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
       <p className="text-[10px] leading-snug text-ink-500">
         Pinta alrededor de cada sticker una franja con el color de su propio borde, para que el corte no deje filo blanco. No achica ni mueve el diseño, y el corte no cambia. Probá con <b>2</b>. <b>0</b> = apagado. Anda aunque la imagen tenga blanco alrededor; queda mejor si el borde es de color liso.
       </p>
+      <div data-campo="borrarBorde">
+        <CNum label="Borrar línea del borde" value={Number(template.contourEraseBorderMm) || 0} step={0.1} min={0} max={10} onChange={(v) => onUpdate({ contourEraseBorderMm: Math.min(10, Math.max(0, Number(v) || 0)) })} />
+      </div>
+      <p className="text-[10px] leading-snug text-ink-500">
+        Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea <b>no sale impresa</b> (se tapa con el color que tiene justo adentro), así no hace falta meter el corte para adentro. Poné el grosor de la línea o un poquito más. <b>0</b> = apagado. Queda bien si junto a la línea hay un color liso. No se aplica a imágenes en "Rellenar", con borde blanco o giradas por el casillero.
+      </p>
       <div className="flex items-center justify-between text-[10px] text-ink-500">
         <span>Puntos de corte</span>
         <span className="tabular-nums text-ink-300">{nCutPts}</span>
