@@ -7,7 +7,8 @@ import {
 } from '../lib/imageCropTools.js';
 import { computeStickerContour, contoursToPixelPolys } from '../lib/stickerContour.js';
 import { resizeCropRect, nudgeCropRect, setCropSize } from '../lib/cropResize.js';
-import ContourTolerancePreview from './ContourTolerancePreview.jsx';
+import { marginMmToPx, placementFor, polysBBox, mmPerPx } from '../lib/contourCrop.js';
+import ContourCropPreview from './ContourCropPreview.jsx';
 
 // Modal de recorte manual de una imagen del sidebar. Modos:
 //   - Rectangular: bbox con handles + boton "Detectar borde".
@@ -42,7 +43,7 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
-export default function ImageCropModal({ open, image, onApply, onApplyAll, sheetImages = [], samePdfImages = [], onClose }) {
+export default function ImageCropModal({ open, image, onApply, onApplyAll, sheetImages = [], samePdfImages = [], getPlacement, onClose }) {
   const W = image?.width ?? 0;
   const H = image?.height ?? 0;
   // Cantidad de imagenes en la hoja (para "aplicar a todas"). Incluye la actual.
@@ -58,12 +59,10 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   // Modo "Contorno": params del quita-fondo/silueta (mismos que el corte por contorno).
   const [contourTol, setContourTol] = useState(CONTOUR_TOL_DEFAULT); // 0..128
   const [contourHoles, setContourHoles] = useState(false); // incluir huecos (calado)
-  const [contourOffset, setContourOffset] = useState(0); // offset en px (+ afuera / − adentro)
-  // Silueta trazada (fracciones) para la tolerancia actual — se re-mapea al toque
-  // al mover offset/huecos (mergeContours), sin re-trazar (potrace es lo caro).
-  const [tracedContours, setTracedContours] = useState(null);
-  const [contourTracing, setContourTracing] = useState(false);
-  const [contourErr, setContourErr] = useState(null);
+  // Borde en MILÍMETROS, medido como queda la imagen en la hoja (+ afuera / − adentro).
+  const [contourMm, setContourMm] = useState(0);
+  // Lo que informa la vista rápida: caja de la silueta (px de la imagen) y avisos.
+  const [contourInfo, setContourInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [detectResult, setDetectResult] = useState(null); // 'ok' | 'fail' | null
   const [error, setError] = useState(null);
@@ -102,9 +101,8 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     setPolyClosed(true);
     setContourTol(CONTOUR_TOL_DEFAULT);
     setContourHoles(false);
-    setContourOffset(0);
-    setTracedContours(null);
-    setContourErr(null);
+    setContourMm(0);
+    setContourInfo(null);
     setDetectResult(null);
     setError(null);
     setZoom(1);
@@ -135,44 +133,31 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     };
   }, [open, image?.id, W, zoom, mode]);
 
-  // Modo Contorno: trazar la silueta (potrace) al abrir / cambiar tolerancia.
-  // Debounced: el trazado es lo caro; el offset/huecos NO re-traza (re-mapea).
-  useEffect(() => {
-    if (!open || !image || mode !== 'contour') return undefined;
-    let cancelled = false;
-    setContourTracing(true);
-    const timer = setTimeout(async () => {
-      try {
-        const blob = await dataUrlToBlob(image.dataUrl);
-        const sc = await computeStickerContour(blob, { tolerance: contourTol });
-        if (cancelled) return;
-        setTracedContours(sc.contours);
-        setContourErr(null);
-      } catch (err) {
-        if (cancelled) return;
-        console.error('Contorno (trazado) falló:', err);
-        setTracedContours(null);
-        setContourErr('No se pudo detectar la silueta.');
-      } finally {
-        if (!cancelled) setContourTracing(false);
-      }
-    }, 260);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [open, image?.id, mode, contourTol]);
+  // Modo Contorno. La vista (ContourCropPreview) es rápida y de baja resolución;
+  // el recorte fino se calcula recién al aplicar.
+  // Dónde va la imagen en la hoja → para medir el borde en mm.
+  const lugar = useMemo(
+    () => (image ? placementFor(image, getPlacement?.(image.id) ?? null) : null),
+    [image, getPlacement],
+  );
+  // Milímetros por píxel de la imagen tal como está hoy en la hoja: con esto
+  // se muestran en mm las medidas del recorte (rectángulo y círculo).
+  const mmPx = useMemo(() => (lugar ? mmPerPx(W, H, lugar) : 0) || 25.4 / 300, [lugar, W, H]);
+  // Borde pedido (mm en la hoja) → px de la imagen, para la vista.
+  const contourOffsetPx = useMemo(() => {
+    if (mode !== 'contour' || !contourMm || !contourInfo?.bbox || !lugar) return 0;
+    return marginMmToPx(contourMm, contourInfo.bbox, W, H, lugar);
+  }, [mode, contourMm, contourInfo, lugar, W, H]);
 
-  // Línea roja del corte = silueta trazada + offset/huecos (re-mapeo instantáneo).
-  const contourLines = useMemo(() => {
-    if (mode !== 'contour' || !tracedContours || W < 1 || H < 1) return [];
-    try {
-      return contoursToPixelPolys(tracedContours, W, H, { offsetPx: contourOffset, includeHoles: contourHoles });
-    } catch (err) {
-      console.error('Contorno (mapeo) falló:', err);
-      return [];
-    }
-  }, [mode, tracedContours, contourOffset, contourHoles, W, H]);
-
-  // Rango del slider de offset, proporcional al tamaño de la imagen.
-  const contourMaxOff = Math.max(8, Math.round(Math.min(W, H) * 0.12));
+  // La silueta fina de una imagen, con el borde en mm ya pasado a SUS píxeles.
+  async function contourPolysFor(img, sw, sh, { tolerance, includeHoles, marginMm }) {
+    const sc = await computeStickerContour(await dataUrlToBlob(img.dataUrl), { tolerance });
+    const base = contourClipPolys(sc.contours, sw, sh, { offsetPx: 0, includeHoles });
+    if (!base.length || !marginMm) return base;
+    const donde = placementFor(img, getPlacement?.(img.id) ?? null);
+    const off = marginMmToPx(marginMm, polysBBox(base), sw, sh, donde);
+    return contourClipPolys(sc.contours, sw, sh, { offsetPx: off, includeHoles });
+  }
 
   // Wheel = zoom centrado en el cursor. Limitamos zoom a [1, 8].
   // Con transform-origin: center, las formulas usan offsets relativos al
@@ -412,7 +397,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     } else if (mode === 'contour') {
       setContourTol(CONTOUR_TOL_DEFAULT);
       setContourHoles(false);
-      setContourOffset(0);
+      setContourMm(0);
     } else {
       setPoly([
         { x: 0, y: 0 },
@@ -451,12 +436,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         }
         result = await cropEllipseFromDataUrl(image.dataUrl, rect);
       } else if (mode === 'contour') {
-        // Reusar la silueta ya trazada si es la de la tolerancia actual; si no
-        // (p.ej. click antes de que termine el debounce), trazar fresco.
-        const contours = tracedContours || (await computeStickerContour(await dataUrlToBlob(image.dataUrl), { tolerance: contourTol })).contours;
-        const polys = contourClipPolys(contours, W, H, { offsetPx: contourOffset, includeHoles: contourHoles });
+        const polys = await contourPolysFor(image, W, H, {
+          tolerance: contourTol, includeHoles: contourHoles, marginMm: contourMm,
+        });
         if (polys.length === 0) {
-          throw new Error('No se detectó una silueta. Probá ajustando la tolerancia.');
+          throw new Error('No quedó nada para recortar. Probá sacando menos fondo.');
         }
         result = await cropPolygonFromDataUrl(image.dataUrl, polys, { evenOdd: true });
       } else {
@@ -516,12 +500,10 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         nx: rect.x / W, ny: rect.y / H, nw: rect.w / W, nh: rect.h / H,
       };
     } else if (mode === 'contour') {
-      // Cada imagen se recorta por SU PROPIA silueta con los mismos params
-      // (tolerancia + huecos + offset). En un lote de iguales da el mismo recorte.
-      // El offset se normaliza al tamaño de cada imagen (fracción del lado menor).
+      // Cada imagen se recorta por SU PROPIA silueta con los mismos ajustes. El
+      // borde va en mm: cada una lo pasa a sus píxeles según dónde está en la hoja.
       recipe = {
-        mode: 'contour', tolerance: contourTol, includeHoles: contourHoles,
-        offsetFrac: contourOffset / Math.max(1, Math.min(W, H)),
+        mode: 'contour', tolerance: contourTol, includeHoles: contourHoles, marginMm: contourMm,
       };
     } else {
       if (!polyClosed || poly.length < 3) {
@@ -554,10 +536,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
           const r = { x: recipe.nx * sw, y: recipe.ny * sh, w: recipe.nw * sw, h: recipe.nh * sh };
           result = await cropEllipseFromDataUrl(img.dataUrl, r);
         } else if (recipe.mode === 'contour') {
-          const blob = await dataUrlToBlob(img.dataUrl);
-          const sc = await computeStickerContour(blob, { tolerance: recipe.tolerance });
-          const offPx = (recipe.offsetFrac || 0) * Math.min(sw, sh);
-          const polys = contourClipPolys(sc.contours, sw, sh, { offsetPx: offPx, includeHoles: recipe.includeHoles });
+          const polys = await contourPolysFor(img, sw, sh, recipe);
           if (polys.length === 0) {
             setBulkProgress({ done: entries.length, total: targets.length });
             continue;
@@ -758,51 +737,55 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
               </>
             ) : (
               <>
-                <label className="flex items-center gap-2 text-ink-300">
-                  <span>Tolerancia</span>
+                <div className="flex items-center gap-1.5 text-ink-300" data-control="fondo">
+                  <span title="Qué tan parecido al fondo tiene que ser un color para sacarlo">Cuánto fondo sacar</span>
+                  <StepButton label="−" title="Sacar menos fondo" onStep={() => setContourTol((v) => clamp(v - 2, 0, 128))} />
                   <input
                     type="range"
+                    name="contornoFondo"
                     min="0"
                     max="128"
                     step="1"
                     value={contourTol}
                     onChange={(e) => setContourTol(Number(e.target.value))}
-                    className="h-1.5 w-40 cursor-pointer accent-accent-500"
+                    className="h-1.5 w-32 cursor-pointer accent-accent-500"
                   />
-                  <span className="w-8 tabular-nums text-ink-400">{contourTol}</span>
-                </label>
-                <label className="flex items-center gap-2 text-ink-300">
-                  <span>Margen</span>
+                  <StepButton label="+" title="Sacar más fondo" onStep={() => setContourTol((v) => clamp(v + 2, 0, 128))} />
+                  <span className="w-6 tabular-nums text-ink-400">{contourTol}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-ink-300" data-control="borde">
+                  <span title="Cuánto fondo dejar alrededor del dibujo (+) o cuánto comerse del borde (−)">Borde</span>
+                  <StepButton label="−" title="Más adentro (0,1 mm)" onStep={() => setContourMm((v) => redondeoMm(v - 0.1))} />
+                  <MmNumber name="contornoBorde" value={contourMm} onCommit={(v) => setContourMm(redondeoMm(v))} />
+                  <StepButton label="+" title="Más afuera (0,1 mm)" onStep={() => setContourMm((v) => redondeoMm(v + 0.1))} />
+                  <span className="text-ink-400">mm</span>
                   <input
                     type="range"
-                    min={-contourMaxOff}
-                    max={contourMaxOff}
-                    step="1"
-                    value={clamp(contourOffset, -contourMaxOff, contourMaxOff)}
-                    onChange={(e) => setContourOffset(Number(e.target.value))}
-                    className="h-1.5 w-40 cursor-pointer accent-accent-500"
+                    min="-5"
+                    max="5"
+                    step="0.1"
+                    value={clamp(contourMm, -5, 5)}
+                    onChange={(e) => setContourMm(redondeoMm(Number(e.target.value)))}
+                    className="h-1.5 w-28 cursor-pointer accent-accent-500"
+                    title="Hacia la izquierda: más adentro. Hacia la derecha: más afuera."
                   />
-                  <span className="w-16 tabular-nums text-ink-400">
-                    {contourOffset > 0 ? `+${contourOffset}` : contourOffset}px
-                  </span>
-                </label>
+                </div>
                 <label className="flex cursor-pointer items-center gap-1.5 text-ink-300">
                   <input
                     type="checkbox"
+                    name="contornoHuecos"
                     checked={contourHoles}
                     onChange={(e) => setContourHoles(e.target.checked)}
                     className="h-3.5 w-3.5 accent-accent-500"
                   />
-                  <span>Calado (huecos transparentes)</span>
+                  <span>Sacar también el fondo de adentro (huecos)</span>
                 </label>
-                {contourTracing ? (
-                  <span className="text-accent-300">Detectando silueta…</span>
-                ) : contourErr ? (
-                  <span className="text-red-300">{contourErr}</span>
+                {contourInfo?.vacia ? (
+                  <span className="text-red-300">Así no queda nada: sacá menos fondo.</span>
+                ) : contourInfo?.sinFondo ? (
+                  <span className="text-amber-300">No encuentro un fondo liso para sacar. Probá sacando más.</span>
                 ) : (
-                  <span className="text-ink-400">
-                    La línea roja es el corte. Tolerancia: silueta. Margen: − adentro / + afuera.
-                  </span>
+                  <span className="text-ink-400">Lo cuadriculado se saca.</span>
                 )}
               </>
             )}
@@ -877,12 +860,16 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                 className="block max-h-[calc(100vh-220px)] max-w-[calc(100vw-100px)] object-contain"
                 style={{ userSelect: 'none' }}
               />
-              {/* Preview en vivo de la silueta (modo Contorno) — rojo sobre lo que queda. */}
+              {/* Modo Contorno: lo que se saca queda cuadriculado, encima de la imagen. */}
               {mode === 'contour' && (
-                <ContourTolerancePreview
+                <ContourCropPreview
                   imageUrl={image.dataUrl}
+                  imgW={W}
                   tolerance={contourTol}
-                  includeHoles={contourHoles}
+                  holes={contourHoles}
+                  offsetPx={contourOffsetPx}
+                  pxScale={pxScale}
+                  onInfo={setContourInfo}
                   style={{ left: 0, top: 0, width: '100%', height: '100%' }}
                 />
               )}
@@ -1122,18 +1109,6 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                   </g>
                 )}
 
-                {/* Modo contorno: línea de corte roja (silueta + offset) */}
-                {mode === 'contour' && contourLines.map((poly, i) => (
-                  <polygon
-                    key={`ct-${i}`}
-                    points={poly.map(([x, y]) => `${x},${y}`).join(' ')}
-                    fill="none"
-                    stroke="#ef4444"
-                    strokeWidth={strokeWidth * 1.4}
-                    strokeLinejoin="round"
-                    style={{ pointerEvents: 'none' }}
-                  />
-                ))}
               </svg>
             </div>
           </div>
@@ -1145,27 +1120,41 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
             {(mode === 'rect' || mode === 'circle') && rect && (
               <span className="inline-flex items-center gap-1.5" data-campo="medidaRecorte">
                 {mode === 'rect' ? 'Recorte:' : 'Círculo:'}
-                <CropNumber
+                <CropMm
                   name="recorteAncho"
-                  title="Ancho del recorte en píxeles. Escribí el número y Enter."
-                  value={rect.w}
-                  onCommit={(v) => setRect((r) => (r ? setCropSize(r, { w: v }, W, H) : r))}
+                  title="Ancho del recorte en milímetros. Escribí el número y Enter."
+                  px={rect.w}
+                  mmPx={mmPx}
+                  onCommitPx={(v) => setRect((r) => (r ? setCropSize(r, { w: v }, W, H) : r))}
+                  onDeltaPx={(d) => setRect((r) => (r ? setCropSize(r, { w: r.w + d }, W, H) : r))}
                 />
                 ×
-                <CropNumber
+                <CropMm
                   name="recorteAlto"
-                  title="Alto del recorte en píxeles. Escribí el número y Enter."
-                  value={rect.h}
-                  onCommit={(v) => setRect((r) => (r ? setCropSize(r, { h: v }, W, H) : r))}
+                  title="Alto del recorte en milímetros. Escribí el número y Enter."
+                  px={rect.h}
+                  mmPx={mmPx}
+                  onCommitPx={(v) => setRect((r) => (r ? setCropSize(r, { h: v }, W, H) : r))}
+                  onDeltaPx={(d) => setRect((r) => (r ? setCropSize(r, { h: r.h + d }, W, H) : r))}
                 />
-                px <span className="text-ink-500">(de {W}×{H})</span>
+                mm{' '}
+                <span className="text-ink-500" data-campo="medidaEntera">
+                  (la imagen entera mide {fmtMm(W * mmPx)} × {fmtMm(H * mmPx)} mm
+                  {lugar?.origen === 'hoja' ? ' en la hoja' : lugar?.origen === 'fisico' ? '' : ' impresa a 300 ppp'})
+                </span>
               </span>
             )}
             {mode === 'poly' && (
               <>Polígono: {poly.length} {poly.length === 1 ? 'punto' : 'puntos'}{polyClosed ? ' (cerrado)' : ' (abierto)'}</>
             )}
             {mode === 'contour' && (
-              <>Contorno: recorta por la silueta · tolerancia {contourTol} · margen {contourOffset > 0 ? `+${contourOffset}` : contourOffset}px{contourHoles ? ' · calado' : ''}</>
+              <span data-pie="contorno">Recorta por la silueta del dibujo. Borde {contourMm > 0 ? '+' : ''}{contourMm.toFixed(1).replace('.', ',')} mm{' '}
+                <span className="text-ink-500">
+                  {lugar?.origen === 'hoja' ? '(medido como queda en la hoja)'
+                    : lugar?.origen === 'fisico' ? '(medido al tamaño real de la imagen)'
+                      : '(la imagen todavía no está en la hoja: medido como impresa a 300 ppp)'}
+                </span>
+              </span>
             )}
             {bulkProgress && (
               <span className="ml-3 text-accent-300">Aplicando a todas… {bulkProgress.done}/{bulkProgress.total}</span>
@@ -1218,28 +1207,112 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   );
 }
 
-// Casillero para escribir una medida del recorte (px). Aplica al salir o con
-// Enter; un valor inválido vuelve al que estaba.
-function CropNumber({ value, onCommit, name, title }) {
-  const shown = String(Math.round(value));
+function fmtMm(v) {
+  return (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+}
+
+// Casillero para escribir una medida del recorte en MILÍMETROS (como mide hoy
+// la imagen en la hoja), con botones para subir y bajar de a medio milímetro.
+// Aplica al salir o con Enter; un valor inválido vuelve al que estaba. Por
+// dentro el recorte sigue en píxeles de la imagen: `mmPx` hace la conversión.
+function CropMm({ px, mmPx, onCommitPx, onDeltaPx, name, title, step = 0.5 }) {
+  const mm = px * mmPx;
+  const shown = fmtMm(mm);
   const [text, setText] = useState(shown);
   useEffect(() => { setText(shown); }, [shown]);
   const commit = () => {
     const n = parseFloat(String(text).replace(',', '.'));
-    if (Number.isFinite(n) && n > 0 && Math.round(n) !== Math.round(value)) onCommit(n);
+    if (Number.isFinite(n) && n > 0 && Math.abs(n - mm) >= 0.05) onCommitPx(n / mmPx);
+    else setText(shown);
+  };
+  return (
+    <span className="inline-flex items-center gap-1">
+      <StepButton label="−" title={'Achicar ' + fmtMm(step) + ' mm'} onStep={() => onDeltaPx(-step / mmPx)} />
+      <input
+        name={name}
+        type="text"
+        inputMode="decimal"
+        value={text}
+        title={title}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); onDeltaPx(step / mmPx); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); onDeltaPx(-step / mmPx); }
+        }}
+        className="w-14 rounded border border-ink-700 bg-ink-950 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+      />
+      <StepButton label="+" title={'Agrandar ' + fmtMm(step) + ' mm'} onStep={() => onDeltaPx(step / mmPx)} />
+    </span>
+  );
+}
+
+// Borde en mm a un decimal, entre −20 y +20.
+function redondeoMm(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(clamp(n, -20, 20) * 10) / 10;
+}
+
+// Botón de subir/bajar de a un paso. Si se deja apretado, sigue.
+function StepButton({ label, title, onStep }) {
+  const timers = useRef({ t: null, i: null });
+  // Siempre el paso de AHORA: al dejarlo apretado no repite uno viejo.
+  const paso = useRef(onStep);
+  paso.current = onStep;
+  const soltar = () => {
+    clearTimeout(timers.current.t);
+    clearInterval(timers.current.i);
+    timers.current = { t: null, i: null };
+  };
+  useEffect(() => soltar, []);
+  return (
+    <button
+      type="button"
+      title={title}
+      data-paso={label === '+' ? 'mas' : 'menos'}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        soltar();
+        timers.current.t = setTimeout(() => { timers.current.i = setInterval(() => paso.current(), 70); }, 380);
+      }}
+      onPointerUp={soltar}
+      onPointerLeave={soltar}
+      onPointerCancel={soltar}
+      onClick={onStep}
+      className="h-5 w-5 rounded border border-ink-700 bg-ink-800 text-center text-xs leading-none text-ink-200 hover:border-accent-500 hover:text-white"
+    >
+      {label}
+    </button>
+  );
+}
+
+// Casillero para escribir el borde en mm (acepta coma o punto). Aplica al
+// salir o con Enter; flechas arriba/abajo = 0,1 mm.
+function MmNumber({ value, onCommit, name }) {
+  const shown = value.toFixed(1).replace('.', ',');
+  const [text, setText] = useState(shown);
+  useEffect(() => { setText(shown); }, [shown]);
+  const commit = () => {
+    const n = parseFloat(String(text).replace(',', '.'));
+    if (Number.isFinite(n)) onCommit(n);
     else setText(shown);
   };
   return (
     <input
       name={name}
       type="text"
-      inputMode="numeric"
+      inputMode="decimal"
       value={text}
-      title={title}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
-      className="w-16 rounded border border-ink-700 bg-ink-950 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); onCommit(value + 0.1); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); onCommit(value - 0.1); }
+      }}
+      className="w-12 rounded border border-ink-700 bg-ink-950 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
     />
   );
 }

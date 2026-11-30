@@ -78,6 +78,7 @@ import {
   cellForFlatIndex,
   cellsHomogeneous,
   hasMixedOrientations,
+  cellNeedsRotation,
   backMirrorAxis,
   backRotate180,
   cutsForPage,
@@ -5666,6 +5667,23 @@ export default function App() {
               samePdfImages={croppingImage.pdfGroup
                 ? layout.images.filter((i) => i.pdfGroup === croppingImage.pdfGroup && i.pdfRole === croppingImage.pdfRole)
                 : []}
+              // Dónde va cada imagen en la hoja (tamaño del casillero y encuadre):
+              // el recorte por contorno mide con eso su borde en milímetros. Si la
+              // imagen todavía no está puesta, se toma el primer casillero.
+              getPlacement={(id) => {
+                if (!selected) return null;
+                let face = 'front';
+                let idx = (layout.assignmentsFront || []).findIndex((x) => x === id);
+                if (idx < 0) { idx = (layout.assignmentsBack || []).findIndex((x) => x === id); face = 'back'; }
+                const cell = idx >= 0 ? cellForFlatIndex(selected, idx, face) : (selected.celdas?.[0] ?? null);
+                if (!cell || !(cell.w > 0) || !(cell.h > 0)) return null;
+                const img = layout.imageMap.get(id);
+                const borde = Math.max(0, Number(img?.frame?.whiteBorderMm ?? selected.cellWhiteBorderMm) || 0);
+                let wMm = Math.max(1, cell.w - 2 * borde);
+                let hMm = Math.max(1, cell.h - 2 * borde);
+                if (img && cellNeedsRotation(cell, img, hasMixedOrientations(selected))) [wMm, hMm] = [hMm, wMm];
+                return { wMm, hMm, fit: img?.fitOverride ?? layoutFitMode };
+              }}
               onApply={(updates) => layout.updateImage(croppingImageId, updates)}
               onApplyAll={(entries) => {
                 layout.updateImages(entries);
