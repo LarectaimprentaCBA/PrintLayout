@@ -11,7 +11,7 @@ import { useLabelFont } from './LabelTextLayer.jsx';
 //   · Abajo, la lista de hojas: cada una con SU texto y SU tamaño de letra.
 export default function LabelTextPanel({
   template, cell, pageCount, currentPage, onPageChange,
-  onChange, onAddSheet, onRemoveSheet, editingBox, onToggleEditBox,
+  onChange, onAddSheet, onRemoveSheet, editingBox, onToggleEditBox, embedded = false,
 }) {
   const lt = useMemo(() => normLabelText(template?.labelText, cell), [template?.labelText, cell]);
   const [fuentes, setFuentes] = useState(null); // { lib, windows, error? }
@@ -80,9 +80,9 @@ export default function LabelTextPanel({
   const fmtPt = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
 
   return (
-    <div className="space-y-2 rounded border border-accent-500/30 bg-accent-500/5 p-2 text-xs" data-panel="texto-etiqueta">
+    <div className={embedded ? 'space-y-2 text-xs' : 'space-y-2 rounded border border-accent-500/30 bg-accent-500/5 p-2 text-xs'} data-panel="texto-etiqueta">
       <label className="flex cursor-pointer items-center justify-between gap-2">
-        <span className="font-semibold text-ink-100">Texto en la etiqueta</span>
+        <span className={embedded ? 'text-ink-300' : 'font-semibold text-ink-100'}>{embedded ? 'Poner texto en cada etiqueta' : 'Texto en la etiqueta'}</span>
         <input
           type="checkbox"
           name="textoEtiquetaOn"

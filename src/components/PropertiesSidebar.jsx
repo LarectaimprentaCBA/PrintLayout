@@ -564,27 +564,56 @@ export default function PropertiesSidebar({
                 </dd>
               </div>
             )}
-            <div className="flex items-center justify-between">
-              <dt className="text-ink-400">Hoja</dt>
-              <dd className="flex items-center gap-1.5">
-                <span>{Math.round(template.pageWidthMm)} × {Math.round(template.pageHeightMm)} mm</span>
-                {onAdaptSheet && (
+            <p className="text-[11px] leading-snug text-ink-400" data-resumen="hoja">{resumenHoja(template)}</p>
+            {showHojasControl && (
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-400">Hojas</dt>
+                <dd className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={onAdaptSheet}
-                    title="Adaptar la plantilla a otra hoja (si el proveedor te cambió el tamaño). Crea una copia adaptada."
-                    className="rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-[10px] text-ink-200 hover:bg-ink-700"
+                    onClick={() => onChangeMinPages(Math.max(1, (minPages ?? 1) - 1))}
+                    disabled={(minPages ?? 1) <= 1}
+                    title="Quitar una hoja (solo se quitan vacías)"
+                    className="rounded border border-ink-700 px-1.5 py-0.5 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-40"
                   >
-                    Adaptar…
+                    −
+                  </button>
+                  <IntInput
+                    value={minPages ?? 1}
+                    onChange={onChangeMinPages}
+                    min={1}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onChangeMinPages((minPages ?? 1) + 1)}
+                    title="Agregar una hoja para posar a mano"
+                    className="rounded border border-ink-700 px-1.5 py-0.5 text-xs text-ink-200 hover:bg-ink-800"
+                  >
+                    +
+                  </button>
+                </dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <dt className="text-ink-400">Doble faz</dt>
+              <dd className="flex items-center gap-2">
+                <span className={template.doubleSided ? 'text-accent-400' : 'text-ink-500'}>
+                  {template.doubleSided ? 'Sí' : 'No'}
+                </span>
+                {onToggleDoubleSided && !template.pages && !template.dobble && (
+                  <button
+                    type="button"
+                    onClick={onToggleDoubleSided}
+                    title={template.doubleSided
+                      ? 'Quitar el dorso de esta plantilla'
+                      : 'Agregar un dorso (reverso) a esta plantilla'}
+                    className="rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-[10px] text-ink-100 hover:bg-ink-700"
+                  >
+                    {template.doubleSided ? 'Quitar' : 'Agregar'}
                   </button>
                 )}
               </dd>
             </div>
-            <div className="flex justify-between">
-              <dt className="text-ink-400">{isTagSheet(template) ? 'Lugares para el logo' : 'Celdas'}</dt>
-              <dd>{totalCells(template)}</dd>
-            </div>
-            <CellSizesRows template={template} />
             {template.dobble && (
               <div className="mt-1 space-y-2 rounded border border-accent-500/30 bg-accent-500/5 px-2 py-2">
                 <input
@@ -717,114 +746,19 @@ export default function PropertiesSidebar({
                 )}
               </div>
             )}
-            {onChangeWhiteBorder && !template.dobble && (
-              <div className="flex items-center justify-between">
-                <dt className="text-ink-400">Borde blanco</dt>
-                <dd>
-                  <NumberMmInput
-                    value={template.cellWhiteBorderMm ?? 0}
-                    onChange={onChangeWhiteBorder}
-                    title="Marco blanco parejo alrededor de cada foto. El tamaño del corte NO cambia: la foto se achica hacia adentro. 0 = sin borde."
-                  />
-                </dd>
-              </div>
-            )}
-            {onChangeBorderLine && !template.dobble && (
-              <div className="flex items-center justify-between">
-                <dt className="text-ink-400">Línea de marco</dt>
-                <dd className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={template.cellBorderColor || '#000000'}
-                    onChange={(e) => onChangeBorderColor?.(e.target.value)}
-                    title="Color de la línea del marco"
-                    className="h-5 w-6 cursor-pointer rounded border border-ink-700 bg-ink-800 p-0"
-                  />
-                  <NumberMmInput
-                    value={template.cellBorderLineMm ?? 0}
-                    onChange={onChangeBorderLine}
-                    title="Grosor de la línea dibujada en el borde de cada foto/tarjeta (mm). 0 = sin línea."
-                  />
-                </dd>
-              </div>
-            )}
-            {showHojasControl && (
-              <div className="flex items-center justify-between">
-                <dt className="text-ink-400">Hojas</dt>
-                <dd className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onChangeMinPages(Math.max(1, (minPages ?? 1) - 1))}
-                    disabled={(minPages ?? 1) <= 1}
-                    title="Quitar una hoja (solo se quitan vacías)"
-                    className="rounded border border-ink-700 px-1.5 py-0.5 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-40"
-                  >
-                    −
-                  </button>
-                  <IntInput
-                    value={minPages ?? 1}
-                    onChange={onChangeMinPages}
-                    min={1}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onChangeMinPages((minPages ?? 1) + 1)}
-                    title="Agregar una hoja para posar a mano"
-                    className="rounded border border-ink-700 px-1.5 py-0.5 text-xs text-ink-200 hover:bg-ink-800"
-                  >
-                    +
-                  </button>
-                </dd>
-              </div>
-            )}
+            <PanelSection id="corte" title="Corte" summary={resumenCorte(template)} defaultOpen>
             <div className="flex justify-between">
               <dt className="text-ink-400">Cortes</dt>
               <dd>
                 {hasCuts(template) ? (
                   <span className="text-accent-400">
-                    {template.cortes.length} polilínea
-                    {template.cortes.length === 1 ? '' : 's'}
+                    {template.cortes.length} {template.cortes.length === 1 ? 'línea de corte' : 'líneas de corte'}
                   </span>
                 ) : (
                   <span className="text-ink-500">sin corte</span>
                 )}
               </dd>
             </div>
-            {hasCuts(template) && onSetConQr && (
-              <div className="flex items-center justify-between">
-                <dt className="text-ink-400">Dibujar QR</dt>
-                <dd>
-                  <label
-                    className="flex cursor-pointer items-center gap-1.5"
-                    title="Prende o apaga el dibujo del QR de corte en la hoja. No modifica la plantilla ni mueve las celdas: sólo se ve/no se ve en pantalla y en la impresión. Apagalo en plantillas donde el QR pisaría."
-                  >
-                    <input
-                      type="checkbox"
-                      checked={template.conQr !== false}
-                      onChange={(e) => onSetConQr(e.target.checked)}
-                      className="accent-accent-600"
-                    />
-                    <span className="text-xs text-ink-300">
-                      {template.conQr !== false ? 'Sí' : 'No'}
-                    </span>
-                  </label>
-                </dd>
-              </div>
-            )}
-            {hasCuts(template) && onSetCutId && (
-              <div className="flex items-center justify-between">
-                <dt className="text-ink-400">Nombre del corte (QR)</dt>
-                <dd>
-                  <input
-                    value={template.cutId ?? ''}
-                    onChange={(e) => onSetCutId(e.target.value.replace(/[^A-Za-z0-9_-]/g, ''))}
-                    placeholder="autom."
-                    title="Texto del QR que se dibuja en la hoja y nombre del .plt. Sólo letras, números, guión y guión bajo."
-                    className="w-36 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
-                  />
-                </dd>
-              </div>
-            )}
             <div className="flex items-center justify-between">
               <dt className="text-ink-400">Margen marcas</dt>
               <dd className="flex items-center gap-2">
@@ -849,10 +783,6 @@ export default function PropertiesSidebar({
                 )}
               </dd>
             </div>
-            {isTagSheet(template) && onSetTagHole && (
-              <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
-            )}
-            {labelTextPanel && <LabelTextPanel template={template} {...labelTextPanel} />}
             {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && (
               <>
                 <div className="flex items-center justify-between">
@@ -866,7 +796,7 @@ export default function PropertiesSidebar({
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-ink-400">Forma corte</dt>
+                  <dt className="text-ink-400">Forma</dt>
                   <dd>
                     <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
                       <button
@@ -948,26 +878,117 @@ export default function PropertiesSidebar({
                 )}
               </>
             )}
+            {isTagSheet(template) && onSetTagHole && (
+              <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
+            )}
+            </PanelSection>
+            {hasCuts(template) && (onSetConQr || onSetCutId) && (
+              <PanelSection id="qr" title="QR de corte" summary={template.conQr !== false ? (template.cutId || 'automático') : 'no se dibuja'}>
+            {hasCuts(template) && onSetConQr && (
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-400">Dibujar QR</dt>
+                <dd>
+                  <label
+                    className="flex cursor-pointer items-center gap-1.5"
+                    title="Prende o apaga el dibujo del QR de corte en la hoja. No modifica la plantilla ni mueve las celdas: sólo se ve/no se ve en pantalla y en la impresión. Apagalo en plantillas donde el QR pisaría."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={template.conQr !== false}
+                      onChange={(e) => onSetConQr(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    <span className="text-xs text-ink-300">
+                      {template.conQr !== false ? 'Sí' : 'No'}
+                    </span>
+                  </label>
+                </dd>
+              </div>
+            )}
+            {hasCuts(template) && onSetCutId && (
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-400">Nombre</dt>
+                <dd>
+                  <input
+                    value={template.cutId ?? ''}
+                    onChange={(e) => onSetCutId(e.target.value.replace(/[^A-Za-z0-9_-]/g, ''))}
+                    placeholder="autom."
+                    title="Texto del QR que se dibuja en la hoja y nombre del .plt. Sólo letras, números, guión y guión bajo."
+                    className="w-36 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+                  />
+                </dd>
+              </div>
+            )}
+              </PanelSection>
+            )}
+            {(onChangeWhiteBorder || onChangeBorderLine) && !template.dobble && (
+              <PanelSection id="marco" title="Marco de las fotos" summary={resumenMarco(template)}>
+            {onChangeWhiteBorder && !template.dobble && (
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-400">Borde blanco</dt>
+                <dd>
+                  <NumberMmInput
+                    value={template.cellWhiteBorderMm ?? 0}
+                    onChange={onChangeWhiteBorder}
+                    title="Marco blanco parejo alrededor de cada foto. El tamaño del corte NO cambia: la foto se achica hacia adentro. 0 = sin borde."
+                  />
+                </dd>
+              </div>
+            )}
+            {onChangeBorderLine && !template.dobble && (
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-400">Línea de marco</dt>
+                <dd className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={template.cellBorderColor || '#000000'}
+                    onChange={(e) => onChangeBorderColor?.(e.target.value)}
+                    title="Color de la línea del marco"
+                    className="h-5 w-6 cursor-pointer rounded border border-ink-700 bg-ink-800 p-0"
+                  />
+                  <NumberMmInput
+                    value={template.cellBorderLineMm ?? 0}
+                    onChange={onChangeBorderLine}
+                    title="Grosor de la línea dibujada en el borde de cada foto/tarjeta (mm). 0 = sin línea."
+                  />
+                </dd>
+              </div>
+            )}
+              </PanelSection>
+            )}
+            {labelTextPanel && (
+              <PanelSection
+                id="texto"
+                title="Texto en la etiqueta"
+                summary={template.labelText?.on ? 'prendido' : 'apagado'}
+                defaultOpen={template.labelText?.on === true}
+              >
+            {labelTextPanel && <LabelTextPanel template={template} {...labelTextPanel} embedded />}
+              </PanelSection>
+            )}
+            <PanelSection id="medidas" title="Medidas de la hoja" summary={`${Math.round(template.pageWidthMm)} × ${Math.round(template.pageHeightMm)} mm`}>
             <div className="flex items-center justify-between">
-              <dt className="text-ink-400">Doble faz</dt>
-              <dd className="flex items-center gap-2">
-                <span className={template.doubleSided ? 'text-accent-400' : 'text-ink-500'}>
-                  {template.doubleSided ? 'Sí' : 'No'}
-                </span>
-                {onToggleDoubleSided && !template.pages && !template.dobble && (
+              <dt className="text-ink-400">Hoja</dt>
+              <dd className="flex items-center gap-1.5">
+                <span>{Math.round(template.pageWidthMm)} × {Math.round(template.pageHeightMm)} mm</span>
+                {onAdaptSheet && (
                   <button
                     type="button"
-                    onClick={onToggleDoubleSided}
-                    title={template.doubleSided
-                      ? 'Quitar el dorso de esta plantilla'
-                      : 'Agregar un dorso (reverso) a esta plantilla'}
-                    className="rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-[10px] text-ink-100 hover:bg-ink-700"
+                    onClick={onAdaptSheet}
+                    title="Adaptar la plantilla a otra hoja (si el proveedor te cambió el tamaño). Crea una copia adaptada."
+                    className="rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-[10px] text-ink-200 hover:bg-ink-700"
                   >
-                    {template.doubleSided ? 'Quitar' : 'Agregar'}
+                    Adaptar…
                   </button>
                 )}
               </dd>
             </div>
+            <div className="flex justify-between">
+              <dt className="text-ink-400">{isTagSheet(template) ? 'Lugares para el logo' : 'Celdas'}</dt>
+              <dd>{totalCells(template)}</dd>
+            </div>
+            <CellSizesRows template={template} />
+            </PanelSection>
             {(!template.temporal || template.sourceTemplateId) && (
               <>
                 <div className="flex items-center justify-between">
@@ -1583,4 +1604,67 @@ function ContourImageOverride({ template, imgId, onUpdate, onApply, dirty, compu
       <ApplyContourButton onApply={onApply} dirty={dirty} computing={computing} />
     </div>
   );
+}
+
+// ── Secciones del panel (como los paneles acoplables de Corel) ─────────────
+// Cada sección se abre y se cierra tocando su título y RECUERDA cómo quedó
+// (por PC). Cerrada muestra a la derecha un resumen de lo que tiene adentro.
+function PanelSection({ id, title, summary, defaultOpen = false, children }) {
+  const clave = `printlayout.panel.${id}`;
+  const [open, setOpen] = useState(() => {
+    try {
+      const v = window.localStorage.getItem(clave);
+      return v === null ? defaultOpen : v === '1';
+    } catch { return defaultOpen; }
+  });
+  const alternar = () => setOpen((o) => {
+    const n = !o;
+    try { window.localStorage.setItem(clave, n ? '1' : '0'); } catch { /* sin almacenamiento */ }
+    return n;
+  });
+  return (
+    <div className={`rounded border ${open ? 'border-ink-600 bg-ink-900/40' : 'border-ink-700'}`} data-seccion={id} data-abierta={open ? '1' : '0'}>
+      <button
+        type="button"
+        onClick={alternar}
+        className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left hover:bg-ink-800"
+      >
+        <span className="flex items-center gap-1.5">
+          <span className="w-2 text-[9px] text-ink-400">{open ? '▼' : '▶'}</span>
+          <span className="text-xs font-semibold text-ink-100">{title}</span>
+        </span>
+        {summary && <span className="truncate text-[11px] text-ink-400" data-resumen={id}>{summary}</span>}
+      </button>
+      {open && <div className="space-y-1.5 border-t border-ink-700 px-2 py-2">{children}</div>}
+    </div>
+  );
+}
+
+// "325 × 475 mm · 25 celdas de 54 × 89 mm"
+function resumenHoja(template) {
+  const hoja = `${Math.round(template.pageWidthMm)} × ${Math.round(template.pageHeightMm)} mm`;
+  const n = totalCells(template);
+  const que = isTagSheet(template) ? (n === 1 ? 'lugar para el logo' : 'lugares para el logo') : (n === 1 ? 'celda' : 'celdas');
+  const sizes = cellSizeSummary(template);
+  if (!n) return `${hoja} · sin celdas`;
+  if (sizes.length === 1) return `${hoja} · ${n} ${que} de ${formatMm(sizes[0].w)} × ${formatMm(sizes[0].h)} mm`;
+  return `${hoja} · ${n} ${que}${sizes.length > 1 ? ` de ${sizes.length} tamaños` : ''}`;
+}
+
+function resumenCorte(template) {
+  if (!hasCuts(template)) return 'sin corte';
+  const n = template.cortes.length;
+  const forma = isTagSheet(template) ? 'Tags'
+    : (template.celdas ?? []).some((c) => c.shape) ? 'Varias formas'
+      : ({ rect: 'Rectángulo', circle: 'Círculo', rounded: 'Redondeado', contour: 'Contorno' })[template.cutShape ?? 'rect'] || 'Rectángulo';
+  return `${forma} · ${n} ${n === 1 ? 'corte' : 'cortes'}`;
+}
+
+function resumenMarco(template) {
+  const b = Number(template.cellWhiteBorderMm) || 0;
+  const l = Number(template.cellBorderLineMm) || 0;
+  const partes = [];
+  if (b > 0) partes.push(`borde ${formatMm(b)} mm`);
+  if (l > 0) partes.push(`línea ${formatMm(l)} mm`);
+  return partes.length ? partes.join(' · ') : 'sin marco';
 }
