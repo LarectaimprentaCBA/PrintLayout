@@ -21,6 +21,10 @@ import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from './contour/colorBleed.js';
 import { tagBackPlacements } from './tagSheets.js';
+import {
+  hasLabelText, sheetOf, layoutLabel, placeLines, hexToRgb01, layoutBox, normRot, rotatePoint,
+} from './labelText.js';
+import { loadLabelFont, makeMeasure } from './labelTextFonts.js';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -333,6 +337,62 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
   // el print sale exacto sin transformaciones de rotación en el PDF.
   const mixedOrientations = hasMixedOrientations(template);
   if (!ctx.rotCache) ctx.rotCache = new Map();
+
+  // Texto en la etiqueta. La tipografía se incrusta UNA vez por documento. Si
+  // no se puede cargar (p. ej. se eligió en otra PC y acá no está instalada) el
+  // armado FALLA con un mensaje claro: peor sería imprimir las etiquetas sin texto.
+  async function labelFontForDoc() {
+    if (ctx.labelFont) return ctx.labelFont;
+    const lt = template.labelText;
+    const nombre = lt.font?.name || lt.font?.id || '(ninguna)';
+    let f;
+    try {
+      f = await loadLabelFont(lt.font);
+    } catch (err) {
+      throw new Error(`No se pudo cargar la tipografía "${nombre}" del texto de las etiquetas (${err.message}). Elegí otra en el panel "Texto en la etiqueta".`);
+    }
+    let emb;
+    try {
+      const { default: fontkit } = await import('@pdf-lib/fontkit');
+      doc.registerFontkit(fontkit);
+      try {
+        emb = await doc.embedFont(f.bytes, { subset: true });
+      } catch (_) {
+        emb = await doc.embedFont(f.bytes); // completa, por si esta fuente no se deja recortar
+      }
+    } catch (err) {
+      throw new Error(`La tipografía "${nombre}" no se puede usar en el PDF (${err.message}). Elegí otra en el panel "Texto en la etiqueta".`);
+    }
+    ctx.labelFont = { emb, f, measure: makeMeasure(f.family) };
+    return ctx.labelFont;
+  }
+  async function labelTextForPage(pageIdx) {
+    const lt = template.labelText;
+    const hoja = sheetOf(lt, pageIdx);
+    if (!hoja.text.trim()) return null; // hoja sin texto: no se dibuja nada
+    const { emb, f, measure } = await labelFontForDoc();
+    // Texto girado: se acomoda en el recuadro "acostado" y se gira alrededor
+    // del centro del recuadro (igual que la vista en pantalla).
+    const rot = normRot(lt.rot);
+    const vb = layoutBox(lt.box, rot);
+    const lay = layoutLabel({
+      text: hoja.text, sizePt: hoja.sizePt, boxWmm: vb.w, boxHmm: vb.h, measurePt: measure,
+    });
+    if (!lay.lines.length) return null;
+    const [r, g, b] = hexToRgb01(lt.color);
+    return {
+      font: emb,
+      sizePt: lay.fontSizePt,
+      color: rgb(r, g, b),
+      rot,
+      cx: lt.box.x + lt.box.w / 2,
+      cy: lt.box.y + lt.box.h / 2,
+      lines: placeLines({
+        lines: lay.lines, fontSizePt: lay.fontSizePt, box: vb, align: lt.align,
+        ascent: f.ascent, descent: f.descent,
+      }),
+    };
+  }
   async function rotatedVariant(image) {
     if (ctx.rotCache.has(image.id)) return ctx.rotCache.get(image.id);
     let variant = image;
@@ -476,6 +536,12 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     // de cada celda sin pisar a la vecina. Solo se calcula si la hoja lo usa.
     const haloMaxMm = maxHaloMm(template);
     const bleedAllow = colorBleedActive(template) ? bleedAllowances(cells, haloMaxMm) : null;
+
+    // Texto en la etiqueta: el de ESTA hoja, ya partido en renglones y con su
+    // tamaño (mismas cuentas que la vista en pantalla). Solo en el frente.
+    const labelDraw = hasLabelText(template) && !(template.doubleSided && face === 'back')
+      ? await labelTextForPage(p)
+      : null;
 
     const bgPage = await backgroundForPage(p);
     if (bgPage) {
@@ -713,6 +779,33 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
           borderColor: lineRgb,
           borderWidth: lwPt,
         });
+      }
+
+      // Texto de la etiqueta: letra de verdad (no imagen), encima del diseño.
+      if (labelDraw) {
+        const cxPt = cellXpt + cellWpt / 2;
+        const cyPt = cellBottomYpt + cellHpt / 2;
+        for (const ln of labelDraw.lines) {
+          const wPt = labelDraw.font.widthOfTextAtSize(ln.text, labelDraw.sizePt);
+          const corrMm = (ln.anchor === 'middle' ? wPt / 2 : ln.anchor === 'end' ? wPt : 0) / MM_TO_PT;
+          // Arranque del renglón (mm del casillero) ya girado alrededor del
+          // centro del recuadro. En el PDF la Y va hacia arriba, así que el
+          // giro horario de la pantalla es un ángulo negativo.
+          const pt0 = rotatePoint(ln.x - corrMm, ln.y, labelDraw.cx, labelDraw.cy, labelDraw.rot);
+          let tx = (cell.x + pt0.x) * MM_TO_PT + offsetXpt;
+          let ty = pageH - offsetYpt - (cell.y + pt0.y) * MM_TO_PT;
+          // Contenido girado 180° (dorso con volteo arriba-abajo): el punto de
+          // arranque se gira alrededor del centro del casillero, igual que la imagen.
+          if (rotate180) { tx = 2 * cxPt - tx; ty = 2 * cyPt - ty; }
+          page.drawText(ln.text, {
+            x: tx,
+            y: ty,
+            size: labelDraw.sizePt,
+            font: labelDraw.font,
+            color: labelDraw.color,
+            rotate: degrees((rotate180 ? 180 : 0) - labelDraw.rot),
+          });
+        }
       }
     }
 

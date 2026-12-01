@@ -939,6 +939,30 @@ function getFontkit() {
 
 ipcMain.handle('rotulos:fonts-list', () => rotulosStore.listFonts());
 
+// Tipografías instaladas en Windows (texto en la etiqueta). La lista se guarda
+// en userData para no releer cientos de archivos en cada arranque.
+const systemFonts = require('./system-fonts.cjs');
+ipcMain.handle('fonts:list-system', async () => {
+  try {
+    const fk = getFontkit();
+    if (!fk) return { ok: false, error: 'No se pudo cargar el lector de tipografías.' };
+    const fuentes = await systemFonts.listSystemFonts({
+      fontkit: fk,
+      cacheFile: path.join(app.getPath('userData'), 'system-fonts.json'),
+    });
+    return { ok: true, fuentes };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('fonts:read-system', (_evt, id) => {
+  try {
+    return systemFonts.readSystemFont(id);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 // Elige una fuente .ttf/.otf, la valida con fontkit, la copia a userData y la
 // registra. Devuelve la familia detectada para mostrarla en la lista.
 ipcMain.handle('rotulos:font-add', async () => {

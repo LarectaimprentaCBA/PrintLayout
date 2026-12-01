@@ -17,6 +17,11 @@ contextBridge.exposeInMainWorld('printlayout', {
     share: (template) => ipcRenderer.invoke('templates:share', template),
     deleteShared: (id) => ipcRenderer.invoke('templates:delete-shared', id),
   },
+  // Tipografías instaladas en Windows (texto en la etiqueta).
+  fonts: {
+    listSystem: () => ipcRenderer.invoke('fonts:list-system'),
+    readSystem: (id) => ipcRenderer.invoke('fonts:read-system', id),
+  },
   // Rótulos escolares (cargar tipografías + modelos).
   rotulos: {
     fontsList: () => ipcRenderer.invoke('rotulos:fonts-list'),

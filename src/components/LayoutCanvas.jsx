@@ -22,6 +22,9 @@ import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from '../lib/contour/colorBleed.js';
 
+import LabelTextLayer, { LabelBoxEditor } from './LabelTextLayer.jsx';
+import { hasLabelText } from '../lib/labelText.js';
+
 const PX_PER_MM_AT_100 = 3.78;
 
 // Sangrado de color (stickers por contorno): el sticker con su franja, dibujado
@@ -191,6 +194,8 @@ export default function LayoutCanvas({
   onCreateGridClick,
   onSetTroquelPos,
   onSetTagHolePos,
+  labelBoxEditing = false,
+  onSetLabelBox,
 }) {
   // QR de corte para la vista previa (SVG). Mismo texto/posición que la
   // impresión (qrMatrix + qrPlacementMm compartidos con exportPdf). Solo en el
@@ -610,6 +615,33 @@ export default function LayoutCanvas({
                 </Fragment>
               );
             })}
+            {/* Texto en la etiqueta: lo escrito para ESTA hoja, en cada etiqueta. */}
+            {hasLabelText(template) && (
+              <LabelTextLayer
+                template={template}
+                cells={cells}
+                assignments={assignments}
+                pageOffset={pageOffset}
+                pageIdx={currentPage ?? 0}
+                face={face}
+              />
+            )}
+            {labelBoxEditing && hasLabelText(template) && typeof onSetLabelBox === 'function'
+              && !(template.doubleSided && face === 'back') && (() => {
+              // Etiqueta de referencia para mover el recuadro: la elegida si está
+              // en esta hoja; si no, la primera que tenga imagen.
+              const local = Number.isInteger(selectedCell) ? selectedCell - pageOffset : -1;
+              let ref = local >= 0 && local < cells.length ? cells[local] : null;
+              if (!ref) ref = cells.find((_, i) => assignments?.[pageOffset + i]) || cells[0];
+              return (
+                <LabelBoxEditor
+                  cell={ref}
+                  box={template.labelText.box}
+                  pxPerMm={pxPerMm}
+                  onChange={onSetLabelBox}
+                />
+              );
+            })()}
             {showCuts && (() => {
               // Corte de la HOJA ACTUAL (por-página si la plantilla lo trae).
               const cortesHoja = cutsForPage(template, currentPage ?? 0);

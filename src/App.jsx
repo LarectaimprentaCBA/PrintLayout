@@ -89,6 +89,7 @@ import {
   isTagSheet, buildTagCuts, checkTagSheet, tagSheetInfo, normTagHole,
   upgradeTagSheet, withBackLayout,
 } from './lib/tagSheets.js';
+import { withNewSheet, withoutSheet, sheetOf } from './lib/labelText.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
 import { contourCutsByAssignments } from './lib/stickerContour.js';
@@ -3995,6 +3996,65 @@ export default function App() {
 
   // El agujero se decide por TRABAJO: cortarlo o no, lo traiga dibujado la
   // plancha o no. Cambia solo el corte (y el .plt del QR se actualiza solo).
+  // ── Texto en la etiqueta (un texto distinto por hoja) ────────────────────
+  // Vive en template.labelText: viaja con la pestaña, el trabajo y la plantilla.
+  const [labelBoxEditing, setLabelBoxEditing] = useState(false);
+  useEffect(() => { setLabelBoxEditing(false); }, [activeTabId]);
+  const handleSetLabelText = (next) => {
+    updateActiveTab((tab) => (tab.template
+      ? { template: { ...tab.template, labelText: next }, isDirty: true }
+      : {}));
+  };
+  const handleSetLabelBox = (box) => {
+    updateActiveTab((tab) => (tab.template?.labelText
+      ? { template: { ...tab.template, labelText: { ...tab.template.labelText, box } }, isDirty: true }
+      : {}));
+  };
+  // Hoja nueva = las mismas etiquetas que la última, con el texto vacío.
+  const handleAddLabelSheet = () => {
+    const n = layout.pageCount;
+    if (!layout.duplicatePage(n - 1)) return;
+    // Si esa hoja ya tenía texto guardado (plantilla que vino con su lista, o
+    // una hoja que se sacó con el control "Hojas"), vuelve a aparecer tal cual;
+    // si no, arranca vacía con el tamaño de la anterior.
+    updateActiveTab((tab) => {
+      const lt = tab.template?.labelText;
+      if (!lt || (lt.sheets?.length ?? 0) > n) return {};
+      return { template: { ...tab.template, labelText: withNewSheet(lt, n) }, isDirty: true };
+    });
+    setCurrentPage(n);
+  };
+  const handleRemoveLabelSheet = (i) => {
+    const n = layout.pageCount;
+    if (n <= 1) return;
+    const escrito = sheetOf(selected?.labelText, i).text.trim();
+    if (!window.confirm(`¿Quitar la hoja ${i + 1}${escrito ? ` ("${escrito.replace(/\s+/g, ' ')}")` : ''}?`)) return;
+    if (!layout.removePage(i)) return;
+    updateActiveTab((tab) => (tab.template?.labelText
+      ? { template: { ...tab.template, labelText: withoutSheet(tab.template.labelText, i) }, isDirty: true }
+      : {}));
+    if (currentPage >= n - 1) setCurrentPage(Math.max(0, n - 2));
+    else if (currentPage > i) setCurrentPage(currentPage - 1);
+  };
+  // Solo en grillas (todas las hojas con los mismos casilleros). No en planchas
+  // de tags, mazos, ni plantillas de PDF con hojas fijas.
+  const labelTextPanel = selected
+    && !(Array.isArray(selected.pages) && selected.pages.length > 0)
+    && !selected.pdfBase64 && !selected.dobble && !isTagSheet(selected)
+    && (selected.celdas?.length ?? 0) > 0
+    ? {
+      cell: selected.celdas[0],
+      pageCount: layout.pageCount,
+      currentPage,
+      onPageChange: setCurrentPage,
+      onChange: handleSetLabelText,
+      onAddSheet: handleAddLabelSheet,
+      onRemoveSheet: handleRemoveLabelSheet,
+      editingBox: labelBoxEditing,
+      onToggleEditBox: setLabelBoxEditing,
+    }
+    : null;
+
   const handleSetTagHole = (patch) => {
     updateActiveTab((tab) => {
       if (!tab.template || !isTagSheet(tab.template)) return {};
@@ -5047,6 +5107,8 @@ export default function App() {
             onUploadPdfClick={() => blankPdfInputRef.current?.click()}
             onCreateGridClick={() => setGridModalOpen(true)}
             onSetTagHolePos={(dxMm, fromTopMm) => handleSetTagHole({ dxMm, fromTopMm })}
+            labelBoxEditing={labelBoxEditing && !!labelTextPanel}
+            onSetLabelBox={handleSetLabelBox}
             onSetTroquelPos={(dxMm, fromTopMm) =>
               handleUpdateTemporalTemplate({ troquel: { ...(selected?.troquel || {}), dxMm, fromTopMm } })}
           />
@@ -5087,6 +5149,7 @@ export default function App() {
             onToggleDoubleSided={isTagSheet(selected) ? undefined : handleToggleDoubleSided}
             onSetTagHole={handleSetTagHole}
             onSetTagBackLayout={handleSetTagBackLayout}
+            labelTextPanel={labelTextPanel}
             onChangeWhiteBorder={(v) => handlePatchActiveTemplate({ cellWhiteBorderMm: v })}
             onChangeBorderLine={(v) => handlePatchActiveTemplate({ cellBorderLineMm: v })}
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}

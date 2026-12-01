@@ -499,6 +499,52 @@ export function useLayoutEditor(template, face = 'front') {
     setMinPagesState(v);
   }, []);
 
+  // Hojas enteras (solo grillas, donde todas las hojas tienen los mismos
+  // casilleros). Las usa el "Texto en la etiqueta": cada hoja repite el mismo
+  // posado y cambia solo lo escrito.
+  //   duplicatePage(src) → agrega AL FINAL una copia del posado de la hoja `src`.
+  //   removePage(idx)    → saca esa hoja; las siguientes suben un lugar.
+  // Tocan frente y dorso juntos y dejan "Hojas" (minPages) en la cantidad nueva.
+  const paginasParejas = useCallback(() => {
+    const front = assignmentsFrontRef.current;
+    const back = assignmentsBackRef.current;
+    const pages = Math.max(1, minPages, Math.ceil(front.length / cellsPerPage), Math.ceil(back.length / cellsPerPage));
+    const largo = pages * cellsPerPage;
+    const pad = (arr) => (arr.length >= largo ? arr.slice(0, largo) : arr.concat(Array(largo - arr.length).fill(null)));
+    return { pages, front: pad(front), back: pad(back) };
+  }, [minPages, cellsPerPage]);
+
+  const duplicatePage = useCallback((srcPage) => {
+    if (isMultiPage || cellsPerPage === 0) return false;
+    const { pages, front, back } = paginasParejas();
+    const src = Math.max(0, Math.min(pages - 1, Math.floor(Number(srcPage) || 0)));
+    const a = src * cellsPerPage;
+    const nextFront = front.concat(front.slice(a, a + cellsPerPage));
+    const nextBack = back.concat(back.slice(a, a + cellsPerPage));
+    assignmentsFrontRef.current = nextFront;
+    assignmentsBackRef.current = nextBack;
+    setAssignmentsFront(nextFront);
+    setAssignmentsBack(nextBack);
+    setMinPagesState(pages + 1);
+    return true;
+  }, [isMultiPage, cellsPerPage, paginasParejas]);
+
+  const removePage = useCallback((pageIdx) => {
+    if (isMultiPage || cellsPerPage === 0) return false;
+    const { pages, front, back } = paginasParejas();
+    const idx = Math.floor(Number(pageIdx));
+    if (pages <= 1 || !(idx >= 0) || idx >= pages) return false;
+    const a = idx * cellsPerPage;
+    const nextFront = front.slice(0, a).concat(front.slice(a + cellsPerPage));
+    const nextBack = back.slice(0, a).concat(back.slice(a + cellsPerPage));
+    assignmentsFrontRef.current = nextFront;
+    assignmentsBackRef.current = nextBack;
+    setAssignmentsFront(nextFront);
+    setAssignmentsBack(nextBack);
+    setMinPagesState(pages - 1);
+    return true;
+  }, [isMultiPage, cellsPerPage, paginasParejas]);
+
   const addImages = useCallback(
     (newImages) => {
       if (newImages.length === 0) return;
@@ -918,6 +964,8 @@ export function useLayoutEditor(template, face = 'front') {
     pageCount,
     minPages,
     setMinPages,
+    duplicatePage,
+    removePage,
     addImages,
     loadImagesWithMapping,
     addImageToCell,

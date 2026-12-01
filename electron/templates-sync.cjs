@@ -120,6 +120,9 @@ function hashTemplateContent(tpl) {
     // agujero viven en `tags`. Solo entra al hash si la plantilla lo trae, así
     // las demás plantillas siguen hasheando EXACTAMENTE igual que antes.
     ...(tpl.tags ? { tags: tpl.tags } : {}),
+    // Texto en la etiqueta (recuadro, tipografía y textos por hoja). Mismo
+    // criterio: solo entra si la plantilla lo trae.
+    ...(tpl.labelText ? { labelText: tpl.labelText } : {}),
   };
   return crypto
     .createHash('sha256')

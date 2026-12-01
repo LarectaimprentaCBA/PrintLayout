@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import LabelTextPanel from './LabelTextPanel.jsx';
 import {
   totalCells,
   hasCuts,
@@ -113,6 +114,7 @@ export default function PropertiesSidebar({
   onToggleDoubleSided,
   onSetTagHole,
   onSetTagBackLayout,
+  labelTextPanel = null,
   onUpdateTemporal,
   onApplyContour,
   contourDirty = false,
@@ -850,6 +852,7 @@ export default function PropertiesSidebar({
             {isTagSheet(template) && onSetTagHole && (
               <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
             )}
+            {labelTextPanel && <LabelTextPanel template={template} {...labelTextPanel} />}
             {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && (
               <>
                 <div className="flex items-center justify-between">
