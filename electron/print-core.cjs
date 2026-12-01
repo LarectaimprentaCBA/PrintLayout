@@ -13,6 +13,7 @@ const colorStore = require('./color/store.cjs');
 const colorPrinters = require('./color/printers.cjs');
 const { ColorApplier } = require('./color/apply.cjs');
 const { preservarBlanco } = require('./color/lut.cjs');
+const { planPrintJobs } = require('./print-plan.cjs');
 
 // Decodifica una dataURL `data:image/png;base64,xxx` a Buffer.
 function dataUrlToBuffer(dataUrl) {
@@ -114,11 +115,15 @@ async function resolveColorApplier({ deviceName, showDialog, noColorCorrection, 
 //   helperExe: ruta a PrintHelper.exe.
 //   savedDevmodePath: ruta al DEVMODE guardado de la impresora (o null).
 //   devmodeB64: DEVMODE de sesión (prioridad sobre el guardado; no lo pisa).
+//   collate: false = "hoja por hoja" (las N copias de cada hoja juntas). Va UN
+//          trabajo por hoja, ver print-plan.cjs. Cualquier otro valor = juegos
+//          completos en un solo trabajo, como siempre.
 // Los `path` de entrada NO se borran (los limpia el llamador); sí se borra el tmp
 // propio. Devuelve { ok, color, error?, canceled? }.
 async function runPrintJob({
   pages, pageWidthMm, pageHeightMm, deviceName, copies, showDialog, docName,
   devmodeB64, noColorCorrection, colorCalId, helperExe, savedDevmodePath, appendDebugLog,
+  collate,
 }) {
   const log = typeof appendDebugLog === 'function' ? appendDebugLog : () => {};
   if (!Array.isArray(pages) || pages.length === 0) return { ok: false, error: 'No hay paginas para imprimir.' };
@@ -182,40 +187,48 @@ async function runPrintJob({
     log(`[color] FALLO impresora="${deviceName}" via=${colorVia} ip=${colorIp} cal=${colorCal && colorCal.id} motivo="${colorStatus.reason}"${colorStatus.page ? ' hoja=' + colorStatus.page : ''}`);
   }
 
-  const lines = ['MODE=print'];
-  if (deviceName) lines.push(`DEVICE=${deviceName}`);
-  if (typeof copies === 'number' && copies > 0) lines.push(`COPIES=${Math.floor(copies)}`);
-  lines.push(`SHOW_DIALOG=${showDialog === false ? '0' : '1'}`);
-  lines.push(`WIDTH_MM=${pageWidthMm}`);
-  lines.push(`HEIGHT_MM=${pageHeightMm}`);
-  if (typeof docName === 'string' && docName.trim()) {
-    lines.push(`DOC_NAME=${docName.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)}`);
-  }
   // DEVMODE de sesión (prioridad) o el guardado de la impresora.
+  let devmodeLine = null;
   if (typeof devmodeB64 === 'string' && devmodeB64) {
     try {
       const dmSession = path.join(tmpDir, 'devmode-sesion.bin');
       fs.writeFileSync(dmSession, Buffer.from(devmodeB64, 'base64'));
-      lines.push(`DEVMODE_FILE=${dmSession}`);
+      devmodeLine = `DEVMODE_FILE=${dmSession}`;
     } catch (err) { /* seguimos con el default del driver */ }
   } else if (savedDevmodePath && fs.existsSync(savedDevmodePath)) {
-    lines.push(`DEVMODE_FILE=${savedDevmodePath}`);
+    devmodeLine = `DEVMODE_FILE=${savedDevmodePath}`;
   }
-  // Hojas con tamaño/rotación por hoja (PDF mixto / orientación auto).
-  for (let i = 0; i < pagePaths.length; i++) {
-    const m = pageMeta[i];
-    if (m && m.wMm > 0 && m.hMm > 0) lines.push(`PAGE_MM=${m.wMm},${m.hMm}`);
-    if (m && m.rot) lines.push(`PAGE_ROT=${m.rot}`);
-    lines.push(`PAGE=${pagePaths[i]}`);
-  }
-  lines.push('END=1');
+  const docBase = (typeof docName === 'string' && docName.trim())
+    ? docName.replace(/[\r\n]+/g, ' ').trim()
+    : '';
 
-  return await new Promise((resolve) => {
+  // Lo que se le dicta al helper para UN trabajo (un subconjunto de hojas).
+  const linesFor = (job) => {
+    const lines = ['MODE=print'];
+    if (deviceName) lines.push(`DEVICE=${deviceName}`);
+    lines.push(`COPIES=${job.copies}`);
+    lines.push(`SHOW_DIALOG=${showDialog === false ? '0' : '1'}`);
+    lines.push(`WIDTH_MM=${pageWidthMm}`);
+    lines.push(`HEIGHT_MM=${pageHeightMm}`);
+    const nombre = [docBase, job.label ? `(${job.label})` : ''].filter(Boolean).join(' ');
+    if (nombre) lines.push(`DOC_NAME=${nombre.slice(0, 120)}`);
+    if (devmodeLine) lines.push(devmodeLine);
+    // Hojas con tamaño/rotación por hoja (PDF mixto / orientación auto).
+    for (const i of job.pages) {
+      const m = pageMeta[i];
+      if (m && m.wMm > 0 && m.hMm > 0) lines.push(`PAGE_MM=${m.wMm},${m.hMm}`);
+      if (m && m.rot) lines.push(`PAGE_ROT=${m.rot}`);
+      lines.push(`PAGE=${pagePaths[i]}`);
+    }
+    lines.push('END=1');
+    return lines;
+  };
+
+  const runHelper = (lines) => new Promise((resolve) => {
     let stdout = '', stderr = '', settled = false;
     const settle = (result) => {
       if (settled) return;
       settled = true;
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       resolve(result);
     };
     let proc;
@@ -235,7 +248,7 @@ async function runPrintJob({
         if (eq <= 0) continue;
         result[ln.slice(0, eq)] = ln.slice(eq + 1);
       }
-      if (result.OK === '1') settle({ ok: true, color: colorStatus });
+      if (result.OK === '1') settle({ ok: true });
       else if (result.CANCELED === '1' || code === 2) settle({ ok: false, canceled: true });
       else settle({ ok: false, error: result.ERROR || stderr.trim() || `PrintHelper exit ${code}` });
     });
@@ -246,6 +259,30 @@ async function runPrintJob({
       settle({ ok: false, error: `No se pudo enviar input al helper: ${err.message}` });
     }
   });
+
+  // Un trabajo (juegos completos) o uno por hoja (hoja por hoja). El pedido de
+  // copias va tal cual venía si no es un número válido (el helper usa 1).
+  const plan = (typeof copies === 'number' && copies > 0)
+    ? planPrintJobs(pagePaths.length, copies, showDialog === false ? collate : true)
+    : planPrintJobs(pagePaths.length, 1, true);
+  try {
+    for (let k = 0; k < plan.length; k++) {
+      const r = await runHelper(linesFor(plan[k]));
+      if (r.ok) continue;
+      if (plan.length === 1) return r.canceled ? r : { ok: false, error: r.error };
+      // Hoja por hoja y falló a mitad de camino: decir hasta dónde llegó, porque
+      // las hojas anteriores YA están en la impresora.
+      const motivo = r.canceled ? 'se canceló' : (r.error || 'error desconocido');
+      const antes = k === 0
+        ? 'No se mandó ninguna hoja'
+        : `Se mandaron las hojas 1 a ${k} de ${plan.length}; desde la ${k + 1} no se mandó`;
+      log(`[print] hoja por hoja cortado en ${k + 1}/${plan.length}: ${motivo}`);
+      return { ok: false, error: `${antes}: ${motivo}`, sentJobs: k, totalJobs: plan.length };
+    }
+    return { ok: true, color: colorStatus, jobs: plan.length };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
 module.exports = { runPrintJob, resolveColorApplier, calibracionParaImpresora, dataUrlToBuffer };

@@ -12,6 +12,8 @@ import {
 } from '../lib/printPages.js';
 
 const LS_LAST_PRINTER = 'printlayout.lastPrinter';
+// Orden de las copias que se usó la última vez en esta PC ('juegos' | 'hoja').
+const LS_COPY_ORDER = 'printlayout.print.ordenCopias';
 
 
 export default function PrintModal({
@@ -49,6 +51,8 @@ export default function PrintModal({
   const [error, setError] = useState(null);
   const [deviceName, setDeviceName] = useState('');
   const [copies, setCopies] = useState(1);
+  // true = juegos completos (1, 2, 3 … y otra vez); false = hoja por hoja.
+  const [collate, setCollate] = useState(true);
   const [openingConfig, setOpeningConfig] = useState(false);
   const [hasCustomPrefs, setHasCustomPrefs] = useState(false);
   const [pageMode, setPageMode] = useState('all'); // 'all' | 'current' | 'range'
@@ -99,6 +103,7 @@ export default function PrintModal({
     const recordado = rememberedPageChoice(loadPageChoice(localStorage), jobKey, totalPages);
     setPageMode(recordado.mode);
     setRangeText(recordado.rangeText);
+    try { setCollate(localStorage.getItem(LS_COPY_ORDER) !== 'hoja'); } catch { setCollate(true); }
     (async () => {
       try {
         const r = await window.printlayout.pdf.listPrinters();
@@ -188,6 +193,8 @@ export default function PrintModal({
   );
 
   const rangeInvalid = pageMode === 'range' && pagesToPrint === null;
+  // Elegir el orden solo tiene sentido con más de una copia de más de una hoja.
+  const showCopyOrder = copies > 1 && Array.isArray(pagesToPrint) && pagesToPrint.length > 1;
 
   const canPrint = useMemo(
     () =>
@@ -207,9 +214,15 @@ export default function PrintModal({
       if (rememberPrinter) localStorage.setItem(LS_LAST_PRINTER, deviceName);
     } catch {}
     savePageChoice(localStorage, pageChoiceToSave(pageMode, rangeText, jobKey, totalPages));
+    // El orden solo se guarda cuando se pudo elegir (si no, quedaría pisado por
+    // una impresión de 1 copia en la que ni se mostró).
+    if (showCopyOrder) {
+      try { localStorage.setItem(LS_COPY_ORDER, collate ? 'juegos' : 'hoja'); } catch {}
+    }
     onConfirm?.({
       deviceName,
       copies,
+      collate: showCopyOrder ? collate : true,
       pages: pagesToPrint,
       // Si la plantilla no ofrece la opción, mandamos true (no cambia nada).
       cutMarks: showCutMarksOption ? cutMarks : true,
@@ -420,6 +433,46 @@ export default function PrintModal({
                   {pagesToPrint.length <= 6 ? ` (${pagesToPrint.map((i) => i + 1).join(', ')})` : ''}.
                 </p>
               )}
+            </div>
+          )}
+
+          {showCopyOrder && (
+            <div className="block" data-campo="ordenCopias">
+              <span className="mb-1 block text-ink-400">Orden de las copias</span>
+              <div className="space-y-1">
+                <label className="flex cursor-pointer items-start gap-1.5">
+                  <input
+                    type="radio"
+                    name="ordenCopias"
+                    value="juegos"
+                    checked={collate}
+                    onChange={() => setCollate(true)}
+                    className="mt-0.5 accent-accent-600"
+                  />
+                  <span>
+                    Juegos completos
+                    <span className="block text-[10px] text-ink-500">
+                      {pagesToPrint.slice(0, 3).map((i) => i + 1).join(', ')}… y otra vez, {copies} veces
+                    </span>
+                  </span>
+                </label>
+                <label className="flex cursor-pointer items-start gap-1.5">
+                  <input
+                    type="radio"
+                    name="ordenCopias"
+                    value="hoja"
+                    checked={!collate}
+                    onChange={() => setCollate(false)}
+                    className="mt-0.5 accent-accent-600"
+                  />
+                  <span>
+                    Hoja por hoja
+                    <span className="block text-[10px] text-ink-500">
+                      {copies} veces la hoja {pagesToPrint[0] + 1}, después {copies} veces la {pagesToPrint[1] + 1}…
+                    </span>
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 

@@ -2002,6 +2002,7 @@ ipcMain.handle('print:pdf', async (_evt, payload) => {
     docName,
     devmodeB64,          // DEVMODE de sesión (calibración): usar sin pisar el guardado
     noColorCorrection,   // true al imprimir la carta de calibración (medir crudo)
+    collate,             // false = hoja por hoja (las N copias de cada hoja juntas)
   } = payload ?? {};
   if (!Array.isArray(images) || images.length === 0) {
     return { ok: false, error: 'No hay paginas para imprimir.' };
@@ -2011,7 +2012,7 @@ ipcMain.handle('print:pdf', async (_evt, payload) => {
   return printCore.runPrintJob({
     pages: images.map((dataUrl) => ({ dataUrl })),
     pageWidthMm, pageHeightMm, deviceName, copies, showDialog, docName,
-    devmodeB64, noColorCorrection,
+    devmodeB64, noColorCorrection, collate,
     helperExe: resolvePrintHelper(),
     savedDevmodePath: deviceName ? devmodeFilePath(deviceName) : null,
     appendDebugLog,

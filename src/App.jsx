@@ -4542,7 +4542,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.cutId, selected?.cortes, selected?.conQr, selected?.cutShape, qrConfig]);
 
-  const runPrint = async ({ deviceName, copies, pages, cutMarks, registrationCross }) => {
+  const runPrint = async ({ deviceName, copies, pages, cutMarks, registrationCross, collate }) => {
     const prompt = printPrompt;
     setPrintPrompt(null);
     if (!prompt || !selected) return;
@@ -4588,6 +4588,7 @@ export default function App() {
           pageHeightMm: selected.pageHeightMm * printScale,
           deviceName,
           copies,
+          collate,
           showDialog: false,
         });
       } else {
@@ -4615,6 +4616,7 @@ export default function App() {
           } : undefined,
           deviceName,
           copies,
+          collate,
           pages,
           docName,
           drawMarks: cutMarks !== false,

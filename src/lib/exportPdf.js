@@ -1019,6 +1019,8 @@ export async function printLayoutPdf(template, assignments, imageMap, options) {
     pageHeightMm: paperHeightMm,
     deviceName: options?.deviceName,
     copies: options?.copies,
+    // false = hoja por hoja (las N copias de cada hoja juntas). Sin dato = juegos.
+    collate: options?.collate,
     showDialog: options?.showDialog,
   });
   return result;
