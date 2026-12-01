@@ -4906,17 +4906,22 @@ export default function App() {
     >
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-ink-100">
         {updateInfo && (
-          <div className="flex items-center justify-between gap-3 bg-accent-600 px-4 py-1.5 text-xs text-white">
+          // AMARILLO a propósito (pedido del taller): en azul se confundía con el
+          // resto de la app y nadie actualizaba. Letra oscura y más grande.
+          <div
+            className="flex items-center justify-between gap-3 bg-amber-400 px-4 py-2 text-sm font-semibold text-black"
+            data-cartel="actualizacion"
+          >
             <span>
-              Hay una actualizacion lista
+              ⚠ Hay una actualización lista
               {updateInfo.version ? ` (v${updateInfo.version})` : ''}.
-              Reinicia la app para aplicarla.
+              Reiniciá la app para aplicarla.
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => window.printlayout.updater.installNow()}
-                className="rounded bg-white/20 px-2.5 py-0.5 hover:bg-white/30"
+                className="rounded bg-black px-3 py-1 text-sm font-semibold text-amber-300 hover:bg-neutral-800"
               >
                 Reiniciar e instalar
               </button>
@@ -4924,9 +4929,9 @@ export default function App() {
                 type="button"
                 onClick={() => setUpdateInfo(null)}
                 title="Ocultar (se aplica al cerrar la app igual)"
-                className="rounded bg-white/10 px-2 py-0.5 hover:bg-white/20"
+                className="rounded border border-black/40 px-2.5 py-1 text-xs font-medium text-black hover:bg-black/10"
               >
-                Despues
+                Después
               </button>
             </div>
           </div>
