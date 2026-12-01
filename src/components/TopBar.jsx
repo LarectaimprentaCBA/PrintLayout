@@ -157,77 +157,6 @@ function PaperSizeControl({ template, customPaper, onChange, onSaveToTemplate, t
   );
 }
 
-function BladeOffsetControl({ value, onChange }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(String(value));
-  const rootRef = useRef(null);
-
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDocClick = (e) => {
-      if (!rootRef.current?.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [open]);
-
-  const apply = () => {
-    const v = parseFloat(draft);
-    if (!Number.isFinite(v) || v <= 0) return;
-    onChange(Math.round(v * 1000) / 1000);
-    setOpen(false);
-  };
-
-  return (
-    <div ref={rootRef} className="relative flex items-center gap-2"
-         title="Blade offset: distancia entre el centro de giro del cabezal y la punta de la cuchilla">
-      <span className="text-[11px] uppercase tracking-wider text-ink-400">Cuchilla</span>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1 rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-700"
-      >
-        <span>{fmtMm(value)} mm</span>
-        <span className="text-ink-400">▾</span>
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 w-60 rounded-md border border-ink-700 bg-ink-800 p-2 text-xs text-ink-100 shadow-lg">
-          <div className="mb-1.5 text-[10px] uppercase tracking-wider text-ink-400">
-            Blade offset
-          </div>
-          <div className="flex items-center gap-1">
-            <input
-              type="number"
-              min="0.05"
-              step="0.05"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') apply(); }}
-              className="w-20 rounded border border-ink-700 bg-ink-900 px-1.5 py-1 text-center text-xs text-ink-100"
-            />
-            <span className="text-ink-400">mm</span>
-          </div>
-          <button
-            type="button"
-            onClick={apply}
-            className="mt-2 w-full rounded bg-accent-600 px-2 py-1 text-xs font-medium text-white hover:bg-accent-500"
-          >
-            Aplicar
-          </button>
-          <p className="mt-1.5 text-[10px] leading-snug text-ink-400">
-            Tipico 0.25 mm. Cambiar solo al reemplazar la cuchilla. Se
-            recuerda entre sesiones.
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // Menú desplegable que agrupa las acciones de acomodado para no saturar la
 // barra superior. Recibe items ya filtrados: [{ label, onClick, disabled, title }].
 function AcomodarMenu({ items }) {
@@ -273,6 +202,169 @@ function AcomodarMenu({ items }) {
       )}
     </div>
   );
+}
+
+// Menú de la barra de arriba, como los de Corel: un nombre y, al abrirlo, las
+// opciones con una línea que explica para qué sirve cada una.
+//   items: [{ label, hint, shortcut, onClick, disabled } | { separator: true }]
+//   footer: contenido libre al pie (p. ej. el ajuste de la cuchilla).
+function BarMenu({ label, items = [], footer = null, name }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDocClick = (e) => {
+      if (!rootRef.current?.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const visibles = items.filter(Boolean);
+  if (visibles.every((it) => it.separator) && !footer) return null;
+
+  return (
+    <div ref={rootRef} className="relative" data-menu={name}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`flex items-center gap-1 rounded px-2.5 py-1 text-xs ${open ? 'bg-ink-700 text-white' : 'text-ink-100 hover:bg-ink-800'}`}
+      >
+        <span>{label}</span>
+        <span className="text-[9px] text-ink-400">▼</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl">
+          {visibles.map((it, i) => (it.separator ? (
+            <div key={`sep-${i}`} className="my-1 border-t border-ink-700" />
+          ) : (
+            <button
+              key={it.label}
+              type="button"
+              disabled={it.disabled}
+              onClick={() => { setOpen(false); it.onClick?.(); }}
+              className="block w-full px-3 py-1.5 text-left hover:bg-ink-700 disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="text-sm text-ink-100">{it.label}</span>
+                {it.shortcut && <span className="shrink-0 text-[10px] text-ink-500">{it.shortcut}</span>}
+              </span>
+              {it.hint && <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">{it.hint}</span>}
+            </button>
+          )))}
+          {footer && (
+            <div className={`px-3 py-2 ${visibles.length ? 'mt-1 border-t border-ink-700' : ''}`}>{footer}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Cuchilla del plotter, dentro del menú Configuración (se toca solo al cambiar
+// la cuchilla). Mismo valor y misma regla que el control que estaba en la barra.
+function BladeOffsetRow({ value, onChange }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => { setDraft(String(value)); }, [value]);
+  const apply = () => {
+    const v = parseFloat(String(draft).replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0) { setDraft(String(value)); return; }
+    onChange(Math.round(v * 1000) / 1000);
+  };
+  const cambiado = parseFloat(String(draft).replace(',', '.')) !== Number(value);
+  return (
+    <div data-control="cuchilla">
+      <div className="flex items-center justify-between gap-2">
+        <span className="whitespace-nowrap text-sm text-ink-100">Cuchilla</span>
+        <span className="flex items-center gap-1">
+          <input
+            type="number"
+            min="0.05"
+            step="0.05"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') apply(); }}
+            className="w-16 rounded border border-ink-700 bg-ink-900 px-1.5 py-1 text-center text-xs text-ink-100"
+          />
+          <span className="text-xs text-ink-400">mm</span>
+          <button
+            type="button"
+            onClick={apply}
+            disabled={!cambiado}
+            className="rounded bg-accent-600 px-2 py-1 text-xs font-medium text-white hover:bg-accent-500 disabled:opacity-40"
+          >
+            Aplicar
+          </button>
+        </span>
+      </div>
+      <p className="mt-1 text-[11px] leading-snug text-ink-400">
+        Distancia entre el centro de giro y la punta. Típico 0,25 mm. Cambiar solo al reemplazar la cuchilla; se recuerda.
+      </p>
+    </div>
+  );
+}
+
+// Botón "Cortar" con una flechita al lado para las variantes que se usan menos.
+function CutButton({ canCut, cutting, onCut, extras = [] }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDocClick = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+  const hayExtras = canCut && extras.length > 0;
+  return (
+    <div ref={rootRef} className="relative flex" data-control="cortar">
+      <button
+        onClick={onCut}
+        disabled={!canCut || cutting}
+        title={canCut ? 'Enviar el corte al plotter' : 'La plantilla no tiene página de corte'}
+        className={`bg-accent-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-accent-500 disabled:opacity-40 ${hayExtras ? 'rounded-l-md' : 'rounded-md'}`}
+      >
+        {cutting ? 'Enviando…' : 'Cortar'}
+      </button>
+      {hayExtras && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          disabled={cutting}
+          title="Más formas de cortar"
+          data-accion="mas-cortes"
+          className="rounded-r-md border-l border-accent-400/40 bg-accent-600 px-2 py-1.5 text-[10px] text-white hover:bg-accent-500 disabled:opacity-40"
+        >
+          ▼
+        </button>
+      )}
+      {open && hayExtras && (
+        <div className="absolute right-0 top-full z-40 mt-1 w-72 overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl">
+          {extras.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              onClick={() => { setOpen(false); it.onClick?.(); }}
+              className="block w-full px-3 py-1.5 text-left hover:bg-ink-700"
+            >
+              <span className="block text-sm text-ink-100">{it.label}</span>
+              {it.hint && <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">{it.hint}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Separador fino entre grupos de la segunda fila.
+function BarDivider() {
+  return <span className="mx-1 h-6 w-px shrink-0 bg-ink-700" aria-hidden="true" />;
 }
 
 export default function TopBar({
@@ -387,9 +479,10 @@ export default function TopBar({
 
   return (
     <>
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-ink-700 bg-ink-900 px-4 py-1.5">
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="h-5 w-5 rounded bg-accent-500" />
+      <header className="shrink-0 border-b border-ink-700 bg-ink-900" data-barra="arriba">
+        {/* Fila 1 — menús (como en Corel): todo lo que NO es de cada trabajo. */}
+        <div className="flex min-h-9 items-center gap-2 border-b border-ink-800 px-4 py-1" data-fila="menus">
+          <div className="h-5 w-5 shrink-0 rounded bg-accent-500" />
           <h1 className="text-sm font-semibold tracking-wide">PrintLayout</h1>
           <span
             className="text-[10px] font-mono text-ink-500"
@@ -397,174 +490,59 @@ export default function TopBar({
           >
             v{__APP_VERSION__}
           </span>
-          {(jobName !== undefined || canSaveJob) && (
-            <div
-              className="ml-2 max-w-[260px] truncate border-l border-ink-700 pl-3 text-xs"
-              title={jobName ? `Trabajo: ${jobName}` : 'Trabajo sin guardar'}
-            >
-              <span className={jobDirty ? 'text-amber-300' : 'text-ink-300'}>
-                {jobDirty ? '● ' : ''}
-                {jobName || 'Sin titulo'}
-              </span>
-            </div>
-          )}
-          <div className="ml-3 flex items-center gap-1">
-            {onOpenJob && (
-              <button
-                type="button"
-                onClick={onOpenJob}
-                title="Abrir trabajo (Ctrl+O)"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Abrir
-              </button>
-            )}
-            {onSaveJob && (
-              <button
-                type="button"
-                onClick={onSaveJob}
-                disabled={!canSaveJob}
-                title="Guardar trabajo (Ctrl+S)"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700 disabled:opacity-40"
-              >
-                Guardar
-              </button>
-            )}
-            {onSaveJobAs && (
-              <button
-                type="button"
-                onClick={onSaveJobAs}
-                disabled={!canSaveJob}
-                title="Guardar como nuevo trabajo (Ctrl+Shift+S)"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700 disabled:opacity-40"
-              >
-                Guardar como…
-              </button>
-            )}
-            {onOpenTemplates && (
-              <button
-                type="button"
-                onClick={onOpenTemplates}
-                title="Ver y editar las plantillas guardadas"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Plantillas
-              </button>
-            )}
-            {onOpenRotulos && (
-              <button
-                type="button"
-                onClick={onOpenRotulos}
-                title="Rótulos escolares: cargar tipografías y modelos de rótulo"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Rótulos
-              </button>
-            )}
-            {onEditRotulos && (
-              <button
-                type="button"
-                onClick={onEditRotulos}
-                title="Editar esta plancha de rótulos (nombre, tipografía, colores…)"
-                className="rounded-md border border-accent-500/50 bg-accent-500/10 px-2.5 py-1 text-xs text-accent-200 hover:bg-accent-500/20"
-              >
-                Editar rótulos
-              </button>
-            )}
-            {onOpenPdfToImage && (
-              <button
-                type="button"
-                onClick={onOpenPdfToImage}
-                title="Convertir un PDF en imágenes JPG/PNG"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                PDF→Imagen
-              </button>
-            )}
-            {onOpenPdfEdit && (
-              <button
-                type="button"
-                onClick={onOpenPdfEdit}
-                title="Abrir un PDF para eliminarle páginas, cambiarles el orden o agregarle páginas de otro PDF. Guarda una copia; el original no se toca."
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Editar PDF
-              </button>
-            )}
-            {onRepairPdf && (
-              <button
-                type="button"
-                onClick={onRepairPdf}
-                title="Reparar un PDF hecho en Canva que Corel no abre (“bloqueado”). Lo re-arma dejándolo editable y guarda una copia “_reparado” al lado del original."
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Reparar PDF
-              </button>
-            )}
-            {onOpenRevistaMaker && (
-              <button
-                type="button"
-                onClick={onOpenRevistaMaker}
-                disabled={!!revistaBusy}
-                title="Abrir RevistaMaker, el programa para armar revistas. Si esta PC no lo tiene, se baja e instala solo la primera vez."
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700 disabled:opacity-50"
-              >
-                {revistaBusy || 'Revistas'}
-              </button>
-            )}
-            {onOpenIntake && (
-              <button
-                type="button"
-                onClick={onOpenIntake}
-                title="Entrada automática de pedidos de fotos desde la web"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Pedidos
-              </button>
-            )}
-            {onOpenMazosPublicados && (
-              <button
-                type="button"
-                onClick={onOpenMazosPublicados}
-                title="Ver, editar y borrar los mazos Dobble publicados en la web /busca2"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Mazos web
-              </button>
-            )}
-            {onOpenQrCut && (
-              <button
-                type="button"
-                onClick={onOpenQrCut}
-                title="Servidor de corte QR: esta PC atiende el corte por QR del plotter"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Corte QR
-              </button>
-            )}
-            {onOpenColorCal && (
-              <button
-                type="button"
-                onClick={onOpenColorCal}
-                title="Calibración de color: hacer que una impresora imprima con los mismos colores que otra de referencia"
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700"
-              >
-                Color
-              </button>
-            )}
-            {onCheckUpdates && (
-              <button
-                type="button"
-                onClick={onCheckUpdates}
-                disabled={updateChecking}
-                title="Buscar si hay una versión nueva y bajarla ahora, sin cerrar la app. Cuando esté lista aparece el botón para reiniciar e instalar."
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1 text-xs text-ink-100 hover:bg-ink-700 disabled:opacity-50"
-              >
-                {updateChecking ? 'Buscando…' : 'Actualizar'}
-              </button>
-            )}
+          <div className="ml-2 flex items-center gap-0.5">
+            <BarMenu
+              name="archivo"
+              label="Archivo"
+              items={[
+                onOpenJob && { label: 'Abrir…', shortcut: 'Ctrl+O', hint: 'Abrir un trabajo guardado', onClick: onOpenJob },
+                onSaveJob && { label: 'Guardar', shortcut: 'Ctrl+S', hint: 'Guarda el trabajo con sus fotos y textos', onClick: onSaveJob, disabled: !canSaveJob },
+                onSaveJobAs && { label: 'Guardar como…', shortcut: 'Ctrl+Shift+S', hint: 'Guarda una copia con otro nombre', onClick: onSaveJobAs, disabled: !canSaveJob },
+                onOpenTemplates && { separator: true },
+                onOpenTemplates && { label: 'Plantillas guardadas', hint: 'Ver, renombrar y borrar las plantillas', onClick: onOpenTemplates },
+              ]}
+            />
+            <BarMenu
+              name="herramientas"
+              label="Herramientas"
+              items={[
+                onOpenRotulos && { label: 'Rótulos escolares', hint: 'Cargar tipografías y modelos de rótulo', onClick: onOpenRotulos },
+                onOpenPdfToImage && { label: 'PDF → Imagen', hint: 'Convertir un PDF en imágenes JPG o PNG', onClick: onOpenPdfToImage },
+                onOpenPdfEdit && { label: 'Editar PDF', hint: 'Sacar, ordenar o agregar páginas (guarda una copia)', onClick: onOpenPdfEdit },
+                onRepairPdf && { label: 'Reparar PDF', hint: 'Para PDF de Canva que Corel no abre', onClick: onRepairPdf },
+                onOpenRevistaMaker && { label: revistaBusy ? `Revistas — ${revistaBusy}` : 'Revistas', hint: 'Abre RevistaMaker (se instala solo la primera vez)', onClick: onOpenRevistaMaker, disabled: !!revistaBusy },
+              ]}
+            />
+            <BarMenu
+              name="pedidos"
+              label="Pedidos"
+              items={[
+                onOpenIntake && { label: 'Pedidos de fotos', hint: 'Entrada automática de pedidos desde la web', onClick: onOpenIntake },
+                onOpenMazosPublicados && { label: 'Mazos web', hint: 'Mazos publicados en la web /busca2', onClick: onOpenMazosPublicados },
+              ]}
+            />
+            <BarMenu
+              name="configuracion"
+              label="Configuración"
+              items={[
+                onOpenQrCut && { label: 'Corte por QR', hint: 'Esta PC atiende el corte por QR del plotter', onClick: onOpenQrCut },
+                onOpenColorCal && { label: 'Color de impresoras', hint: 'Que una impresora imprima igual que otra', onClick: onOpenColorCal },
+                onCheckUpdates && { label: updateChecking ? 'Buscando actualización…' : 'Buscar actualización', hint: 'Baja la versión nueva sin cerrar la app', onClick: onCheckUpdates, disabled: updateChecking },
+              ]}
+              footer={onBladeOffsetChange ? <BladeOffsetRow value={bladeOffsetMm} onChange={onBladeOffsetChange} /> : null}
+            />
           </div>
-          <div className="ml-3 flex items-center gap-0.5">
+          {onEditRotulos && (
+            <button
+              type="button"
+              onClick={onEditRotulos}
+              title="Editar esta plancha de rótulos (nombre, tipografía, colores…)"
+              className="rounded-md border border-accent-500/50 bg-accent-500/10 px-2.5 py-1 text-xs text-accent-200 hover:bg-accent-500/20"
+            >
+              Editar rótulos
+            </button>
+          )}
+          <div className="ml-1 flex items-center gap-0.5">
             <button
               type="button"
               onClick={onUndo}
@@ -604,9 +582,29 @@ export default function TopBar({
               </svg>
             </button>
           </div>
+          {(revistaBusy || updateChecking) && (
+            <span className="text-[11px] text-accent-300" data-aviso="ocupado">
+              {revistaBusy ? `Revistas: ${revistaBusy}` : 'Buscando actualización…'}
+            </span>
+          )}
+          {(jobName !== undefined || canSaveJob) && (
+            <div
+              className="ml-auto max-w-[320px] truncate text-xs"
+              title={jobName ? `Trabajo: ${jobName}` : 'Trabajo sin guardar'}
+              data-trabajo="nombre"
+            >
+              <span className={jobDirty ? 'text-amber-300' : 'text-ink-300'}>
+                {jobDirty ? '● ' : ''}
+                {jobName || 'Sin titulo'}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        {/* Fila 2 — el trabajo: a la izquierda cómo se VE; a la derecha la HOJA
+            y la SALIDA (imprimir, exportar, cortar). */}
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5" data-fila="trabajo">
+          <div className="flex flex-wrap items-center gap-2" data-grupo="ver">
           {doubleSided && (
             <div className="flex items-center gap-2" title="¿Qué cara estás editando?">
               <span className="text-[11px] uppercase tracking-wider text-ink-400">Cara</span>
@@ -759,6 +757,10 @@ export default function TopBar({
             </div>
           </div>
 
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex items-center gap-2" data-grupo="hoja">
           {template && onCustomPaperChange && (
             <PaperSizeControl
               template={template}
@@ -802,6 +804,9 @@ export default function TopBar({
             />
           )}
 
+            </div>
+            <BarDivider />
+            <div className="flex items-center gap-2" data-grupo="salida">
           {doubleSided ? (
             <>
               <button
@@ -835,40 +840,18 @@ export default function TopBar({
           >
             {exporting ? 'Generando…' : 'Exportar PDF'}
           </button>
-          {canCut && onBladeOffsetChange && (
-            <BladeOffsetControl
-              value={bladeOffsetMm}
-              onChange={onBladeOffsetChange}
-            />
-          )}
-          <button
-            onClick={onCut}
-            disabled={!canCut || cutting}
-            title={canCut ? 'Enviar el corte al plotter' : 'La plantilla no tiene página de corte'}
-            className="rounded-md bg-accent-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-40"
-          >
-            {cutting ? 'Enviando…' : 'Cortar'}
-          </button>
-          {canCut && onCutTwice && (
-            <button
-              onClick={onCutTwice}
-              disabled={cutting}
-              title="Enviar el corte al plotter con doble pasada: cada figura se corta dos veces seguidas antes de pasar a la siguiente"
-              className="rounded-md bg-accent-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-40"
-            >
-              Cortar x2
-            </button>
-          )}
-          {canCut && onExportCutToQr && (
-            <button
-              onClick={onExportCutToQr}
-              disabled={cutting}
-              title="Guardar el corte como .plt en la carpeta del server QR, para cortarlo después escaneando un QR"
-              className="rounded-md border border-accent-500/50 px-3 py-1.5 text-sm font-medium text-accent-200 hover:bg-accent-500/10 disabled:opacity-40"
-            >
-              Guardar corte QR
-            </button>
-          )}
+              <BarDivider />
+              <CutButton
+                canCut={canCut}
+                cutting={cutting}
+                onCut={onCut}
+                extras={[
+                  onCutTwice && { label: 'Cortar x2', hint: 'Doble pasada: cada figura se corta dos veces seguidas', onClick: onCutTwice },
+                  onExportCutToQr && { label: 'Guardar corte QR', hint: 'Guarda el corte para cortarlo después escaneando el QR', onClick: onExportCutToQr },
+                ].filter(Boolean)}
+              />
+            </div>
+          </div>
         </div>
       </header>
       <ConfirmModal
