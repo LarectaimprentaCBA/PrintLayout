@@ -1258,85 +1258,107 @@ function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
   const nCutPts = (template.cortes || []).reduce((a, c) => a + (c?.length || 0), 0);
 
   return (
-    <div className="space-y-2 rounded border border-ink-700 bg-ink-800/40 p-2">
-      <CRow label="Motor">
-        <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
-          {['potrace', 'imagetracer'].map((e) => (
-            <button
-              key={e}
-              type="button"
-              onClick={() => onUpdate({ contourEngine: e })}
-              className={`rounded px-1.5 py-0.5 text-[10px] ${dEngine === e ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
-            >
-              {e === 'potrace' ? 'Potrace' : 'ImageTracer'}
-            </button>
-          ))}
-        </div>
-      </CRow>
-
-      <CRow label="Limitar a la forma">
-        <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
-          {CLIP_OPTS.map(([val, lbl, tip]) => (
-            <button
-              key={val}
-              type="button"
-              title={tip}
-              onClick={() => onUpdate({ contourClipShape: val })}
-              className={`rounded px-1.5 py-0.5 text-[10px] ${dClip === val ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-      </CRow>
-      <p className="text-[10px] leading-snug text-ink-500">
-        Recorta el contorno contra la forma del casillero, así nunca se sale de la pieza. En una plantilla circular elegí <b>Círculo</b> y la línea sale redonda aunque la foto no tenga fondo para recortar (antes salía cuadrada). <b>Ninguna</b> = sigue solo la silueta, como antes.
-      </p>
-
-      <div className="pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-500">Toda la hoja</div>
-      <CCheck label="Cortar por el borde externo" checked={dOuter} onChange={(v) => onUpdate({ contourOuterBorder: v })} />
-      <p className="text-[10px] leading-snug text-ink-500">
-        Sigue el borde de afuera del diseño (el óvalo/línea que ya trae la imagen) e ignora el dibujo interno. Sangrado positivo = corta por afuera; negativo = por adentro. Apagalo para stickers con foto sin borde.
-      </p>
-      <CRange label="Tolerancia fondo" value={dTol} min={0} max={128} step={1} onChange={(v) => onUpdate({ contourTolerance: v })} />
-      <CNum label="Sangrado (vivo)" value={dBleed} step={0.1} min={-10} max={10} onChange={(v) => onUpdate({ contourBleedMm: v })} />
-      <CRange label="Suavizado (vivo)" value={dSmooth} min={0} max={0.5} step={0.02} onChange={(v) => onUpdate({ contourSmoothMm: v })} />
-      <CCheck label="Cortar huecos internos" checked={dHoles && !dOuter} disabled={dOuter} onChange={(v) => onUpdate({ contourIncludeHoles: v })} />
-      <CNum label="Extender color" value={Number(template.contourColorBleedMm) || 0} step={0.5} min={0} max={10} onChange={(v) => onUpdate({ contourColorBleedMm: Math.max(0, Number(v) || 0) })} />
-      <p className="text-[10px] leading-snug text-ink-500">
-        Pinta alrededor de cada sticker una franja con el color de su propio borde, para que el corte no deje filo blanco. No achica ni mueve el diseño, y el corte no cambia. Probá con <b>2</b>. <b>0</b> = apagado. Anda aunque la imagen tenga blanco alrededor; queda mejor si el borde es de color liso.
-      </p>
+    <div className="space-y-2 rounded border border-ink-700 bg-ink-800/40 p-2" data-panel="contorno">
+      {/* Lo de todos los días: cinco ajustes, con botones para subir y bajar. */}
+      <CStepRange
+        label="Cuánto fondo sacar"
+        title="Qué tan parecido al fondo tiene que ser un color para sacarlo. Más = saca más."
+        value={dTol} min={0} max={128} step={1} jump={2}
+        onChange={(v) => onUpdate({ contourTolerance: v })}
+      />
+      <CStepNum
+        label="Sangrado"
+        title="Corre la línea de corte: positivo = corta por afuera del dibujo; negativo = por adentro."
+        hint="+ corta por afuera · − por adentro"
+        value={dBleed} step={0.1} min={-10} max={10}
+        onChange={(v) => onUpdate({ contourBleedMm: v })}
+      />
+      <CStepRange
+        label="Suavizado"
+        title="Redondea los picos de la línea de corte. 0 = sigue el dibujo tal cual."
+        value={dSmooth} min={0} max={0.5} step={0.02} jump={0.02}
+        onChange={(v) => onUpdate({ contourSmoothMm: v })}
+      />
+      <CStepNum
+        label="Extender color"
+        title="Pinta alrededor de cada sticker una franja con el color de su propio borde, para que el corte no deje filo blanco. No achica ni mueve el diseño, y el corte no cambia. 0 = apagado. Queda mejor si el borde es de color liso."
+        hint="Franja de color alrededor, para que no quede filo blanco. Probá 2."
+        value={Number(template.contourColorBleedMm) || 0} step={0.5} min={0} max={10}
+        onChange={(v) => onUpdate({ contourColorBleedMm: Math.max(0, Number(v) || 0) })}
+      />
       <div data-campo="borrarBorde">
-        <CNum label="Borrar línea del borde" value={Number(template.contourEraseBorderMm) || 0} step={0.1} min={0} max={10} onChange={(v) => onUpdate({ contourEraseBorderMm: Math.min(10, Math.max(0, Number(v) || 0)) })} />
-      </div>
-      <p className="text-[10px] leading-snug text-ink-500">
-        Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea <b>no sale impresa</b> (se tapa con el color que tiene justo adentro), así no hace falta meter el corte para adentro. Poné el grosor de la línea o un poquito más. <b>0</b> = apagado. Queda bien si junto a la línea hay un color liso. No se aplica a imágenes en "Rellenar", con borde blanco o giradas por el casillero.
-      </p>
-      <div className="flex items-center justify-between text-[10px] text-ink-500">
-        <span>Puntos de corte</span>
-        <span className="tabular-nums text-ink-300">{nCutPts}</span>
+        <CStepNum
+          label="Borrar línea"
+          title="Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea no sale impresa (se tapa con el color que tiene justo adentro). Poné el grosor de la línea o un poquito más. 0 = apagado. No se aplica a imágenes en Rellenar, con borde blanco o giradas por el casillero."
+          hint="Si el diseño trae dibujada la línea de corte: no sale impresa."
+          value={Number(template.contourEraseBorderMm) || 0} step={0.1} min={0} max={10}
+          onChange={(v) => onUpdate({ contourEraseBorderMm: Math.min(10, Math.max(0, Number(v) || 0)) })}
+        />
       </div>
 
+      <ApplyContourButton onApply={onApply} dirty={dirty} computing={computing} />
+      <p className="text-[10px] leading-snug text-ink-500">
+        El rojo sobre las imágenes muestra lo que queda. Para ajustar UNA imagen aparte, hacé clic en su celda.
+      </p>
+
+      {/* Lo que casi nunca se toca. */}
       <button
         type="button"
+        data-accion="contorno-avanzado"
         onClick={() => setAdv((a) => !a)}
-        className="flex w-full items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-200"
+        className="flex w-full items-center gap-1 border-t border-ink-700 pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-200"
       >
-        <span className="text-ink-500">{adv ? '▾' : '▸'}</span> Avanzado
+        <span className="text-ink-500">{adv ? '▼' : '▶'}</span> Avanzado
       </button>
       {adv && (
-        <div className="space-y-2 border-l border-ink-700 pl-2">
+        <div className="space-y-2" data-panel="contorno-avanzado">
+          <CCheck label="Cortar por el borde externo" checked={dOuter} onChange={(v) => onUpdate({ contourOuterBorder: v })} />
+          <p className="text-[10px] leading-snug text-ink-500">
+            Sigue el borde de afuera del diseño (el óvalo o la línea que ya trae la imagen) e ignora el dibujo interno. Apagalo para stickers con foto sin borde.
+          </p>
+          <CCheck label="Cortar huecos internos" checked={dHoles && !dOuter} disabled={dOuter} onChange={(v) => onUpdate({ contourIncludeHoles: v })} />
+          <div>
+            <div className="mb-0.5 text-ink-400">Limitar a la forma</div>
+            <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
+              {CLIP_OPTS.map(([val, lbl, tip]) => (
+                <button
+                  key={val}
+                  type="button"
+                  title={tip}
+                  onClick={() => onUpdate({ contourClipShape: val })}
+                  className={`flex-1 rounded px-1.5 py-0.5 text-[10px] ${dClip === val ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-[10px] leading-snug text-ink-500">
+            Recorta el contorno contra la forma del casillero, así nunca se sale de la pieza. En una plantilla circular elegí <b>Círculo</b>. <b>Ninguna</b> = sigue solo la silueta.
+          </p>
+          <CRow label="Motor">
+            <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
+              {['potrace', 'imagetracer'].map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => onUpdate({ contourEngine: e })}
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${dEngine === e ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
+                >
+                  {e === 'potrace' ? 'Potrace' : 'ImageTracer'}
+                </button>
+              ))}
+            </div>
+          </CRow>
           <CRange label="Umbral" value={dThr} min={1} max={254} step={1} onChange={(v) => onUpdate({ contourThreshold: v })} />
           <CRange label="Tamaño mínimo" value={dTurd} min={0} max={50} step={1} onChange={(v) => onUpdate({ contourTurdsize: v })} />
           <CRange label="Simplificación" value={dOpt} min={0} max={1} step={0.05} onChange={(v) => onUpdate({ contourOpttolerance: v })} />
+          <div className="flex items-center justify-between text-[10px] text-ink-500">
+            <span>Puntos de corte</span>
+            <span className="tabular-nums text-ink-300">{nCutPts}</span>
+          </div>
         </div>
       )}
-
-      <ApplyContourButton onApply={onApply} dirty={dirty} computing={computing} />
-
-      <p className="text-[10px] leading-snug text-ink-500">
-        Movés los ajustes mirando el preview rojo y tocás "Aplicar contorno" para calcular el corte. Para ajustar UNA imagen aparte, click en su celda.
-      </p>
     </div>
   );
 }
@@ -1358,6 +1380,86 @@ function ApplyContourButton({ onApply, dirty, computing }) {
     >
       {computing ? 'Calculando…' : dirty ? '✓ Aplicar contorno (hay cambios)' : '↻ Recalcular contorno'}
     </button>
+  );
+}
+
+// Botón de subir/bajar de a un paso. Si se deja apretado, sigue.
+function StepBtn({ label, title, onStep, disabled = false }) {
+  const timers = useRef({ t: null, i: null });
+  const paso = useRef(onStep);
+  paso.current = onStep;
+  const soltar = () => {
+    clearTimeout(timers.current.t);
+    clearInterval(timers.current.i);
+    timers.current = { t: null, i: null };
+  };
+  useEffect(() => soltar, []);
+  return (
+    <button
+      type="button"
+      title={title}
+      disabled={disabled}
+      data-paso={label === '+' ? 'mas' : 'menos'}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        soltar();
+        timers.current.t = setTimeout(() => { timers.current.i = setInterval(() => paso.current(), 90); }, 380);
+      }}
+      onPointerUp={soltar}
+      onPointerLeave={soltar}
+      onPointerCancel={soltar}
+      onClick={() => paso.current()}
+      className="h-5 w-5 shrink-0 rounded border border-ink-700 bg-ink-800 text-center text-xs leading-none text-ink-200 hover:border-accent-500 hover:text-white disabled:opacity-30"
+    >
+      {label}
+    </button>
+  );
+}
+
+const redondeo = (v) => Math.round(v * 100) / 100;
+
+// Deslizador con − y + a los costados y el valor al final. El nombre va arriba
+// para que entre completo.
+function CStepRange({ label, title, value, min, max, step, jump = step, onChange }) {
+  const poner = (v) => onChange(redondeo(Math.max(min, Math.min(max, v))));
+  return (
+    <div title={title}>
+      <div className="mb-0.5 text-ink-300">{label}</div>
+      <div className="flex items-center gap-1.5">
+        <StepBtn label="−" title="Menos" disabled={value <= min} onStep={() => poner(value - jump)} />
+        <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="min-w-0 flex-1 accent-accent-500" />
+        <StepBtn label="+" title="Más" disabled={value >= max} onStep={() => poner(value + jump)} />
+        <span className="w-8 text-right font-mono text-[11px] text-ink-300">{Number.isInteger(step) ? value : Number(value).toFixed(2)}</span>
+      </div>
+    </div>
+  );
+}
+
+// Medida en mm con − y + (y se puede escribir). Debajo, una línea que dice
+// para qué sirve; la explicación larga queda al dejar el mouse encima.
+function CStepNum({ label, title, hint, value, step, min, max, onChange }) {
+  const poner = (v) => onChange(redondeo(Math.max(min, Math.min(max, v))));
+  return (
+    <div title={title}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-ink-300">{label}</span>
+        <span className="inline-flex items-center gap-1">
+          <StepBtn label="−" title="Menos" disabled={value <= min} onStep={() => poner(Number(value) - step)} />
+          <input
+            type="number"
+            step={step}
+            min={min}
+            max={max}
+            value={value}
+            onChange={(e) => onChange(Number(e.target.value))}
+            className="w-12 rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+          />
+          <StepBtn label="+" title="Más" disabled={value >= max} onStep={() => poner(Number(value) + step)} />
+          <span className="text-[10px] text-ink-500">mm</span>
+        </span>
+      </div>
+      {hint && <p className="mt-0.5 text-[10px] leading-snug text-ink-500">{hint}</p>}
+    </div>
   );
 }
 
@@ -1561,35 +1663,51 @@ function ContourImageOverride({ template, imgId, onUpdate, onApply, dirty, compu
       </label>
       {hasOv ? (
         <>
-          <CRow label="Motor">
-            <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
-              {['potrace', 'imagetracer'].map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  onClick={() => setOv({ engine: e })}
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${eng === e ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
-                >
-                  {e === 'potrace' ? 'Potrace' : 'ImageTracer'}
-                </button>
-              ))}
-            </div>
-          </CRow>
-          <CCheck label="Cortar por el borde externo" checked={outer} onChange={(v) => setOv({ outerBorder: v })} />
-          <CRange label="Tolerancia" value={tol} min={0} max={128} step={1} onChange={(v) => setOv({ tolerance: v })} />
-          <CNum label="Sangrado (vivo)" value={bleed} step={0.1} min={-10} max={10} onChange={(v) => setOv({ bleedMm: v })} />
-          <CRange label="Suavizado (vivo)" value={smooth} min={0} max={0.5} step={0.02} onChange={(v) => setOv({ smoothMm: v })} />
-          <CCheck label="Cortar huecos internos" checked={holes && !outer} disabled={outer} onChange={(v) => setOv({ includeHoles: v })} />
+          <CStepRange
+            label="Cuánto fondo sacar"
+            title="Qué tan parecido al fondo tiene que ser un color para sacarlo. Más = saca más."
+            value={tol} min={0} max={128} step={1} jump={2}
+            onChange={(v) => setOv({ tolerance: v })}
+          />
+          <CStepNum
+            label="Sangrado"
+            title="Corre la línea de corte: positivo = corta por afuera del dibujo; negativo = por adentro."
+            hint="+ corta por afuera · − por adentro"
+            value={bleed} step={0.1} min={-10} max={10}
+            onChange={(v) => setOv({ bleedMm: v })}
+          />
+          <CStepRange
+            label="Suavizado"
+            title="Redondea los picos de la línea de corte. 0 = sigue el dibujo tal cual."
+            value={smooth} min={0} max={0.5} step={0.02} jump={0.02}
+            onChange={(v) => setOv({ smoothMm: v })}
+          />
 
           <button
             type="button"
             onClick={() => setAdv((a) => !a)}
             className="flex w-full items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-200"
           >
-            <span className="text-ink-500">{adv ? '▾' : '▸'}</span> Avanzado
+            <span className="text-ink-500">{adv ? '▼' : '▶'}</span> Avanzado
           </button>
           {adv && (
-            <div className="space-y-2 border-l border-ink-700 pl-2">
+            <div className="space-y-2">
+              <CCheck label="Cortar por el borde externo" checked={outer} onChange={(v) => setOv({ outerBorder: v })} />
+              <CCheck label="Cortar huecos internos" checked={holes && !outer} disabled={outer} onChange={(v) => setOv({ includeHoles: v })} />
+              <CRow label="Motor">
+                <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
+                  {['potrace', 'imagetracer'].map((e) => (
+                    <button
+                      key={e}
+                      type="button"
+                      onClick={() => setOv({ engine: e })}
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${eng === e ? 'bg-accent-600 text-white' : 'text-ink-300 hover:bg-ink-700'}`}
+                    >
+                      {e === 'potrace' ? 'Potrace' : 'ImageTracer'}
+                    </button>
+                  ))}
+                </div>
+              </CRow>
               <CRange label="Umbral" value={thr} min={1} max={254} step={1} onChange={(v) => setOv({ threshold: v })} />
               <CRange label="Tamaño mínimo" value={turd} min={0} max={50} step={1} onChange={(v) => setOv({ turdsize: v })} />
               <CRange label="Simplificación" value={opt} min={0} max={1} step={0.05} onChange={(v) => setOv({ opttolerance: v })} />
