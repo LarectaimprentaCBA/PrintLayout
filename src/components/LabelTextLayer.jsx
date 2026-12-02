@@ -32,7 +32,7 @@ export function labelLayoutFor(labelText, pageIdx, font) {
   const rot = normRot(labelText.rot);
   const vb = layoutBox(labelText.box, rot);
   const lay = layoutLabel({
-    text: hoja.text, sizePt: hoja.sizePt, boxWmm: vb.w, boxHmm: vb.h, measurePt: font.measure,
+    text: hoja.text, sizePt: hoja.sizePt, lineSizes: hoja.lineSizes, boxWmm: vb.w, boxHmm: vb.h, measurePt: font.measure,
   });
   if (!lay.lines.length) return null;
   return {
@@ -41,9 +41,9 @@ export function labelLayoutFor(labelText, pageIdx, font) {
     cx: labelText.box.x + labelText.box.w / 2,
     cy: labelText.box.y + labelText.box.h / 2,
     placed: placeLines({
-      lines: lay.lines, fontSizePt: lay.fontSizePt, box: vb, align: labelText.align,
+      lines: lay.lines, fontSizePt: lay.fontSizePt, sizes: lay.sizes, box: vb, align: labelText.align,
       ascent: font.ascent, descent: font.descent,
-    }).map((ln) => ({ ...ln, widthMm: ptToMm(font.measure(ln.text, lay.fontSizePt)) })),
+    }).map((ln) => ({ ...ln, widthMm: ptToMm(font.measure(ln.text, ln.sizePt)) })),
   };
 }
 
@@ -60,7 +60,6 @@ export default function LabelTextLayer({ template, cells, assignments, pageOffse
     [activo, font, pageIdx, lt?.box?.x, lt?.box?.y, lt?.box?.w, lt?.box?.h, lt?.align, lt?.rot, lt?.sheets, lt?.sizePt],
   );
   if (!activo || !lay || !font) return null;
-  const size = ptToMm(lay.fontSizePt);
   return (
     <svg
       viewBox={`0 0 ${template.pageWidthMm} ${template.pageHeightMm}`}
@@ -80,7 +79,7 @@ export default function LabelTextLayer({ template, cells, assignments, pageOffse
                 y={cell.y + ln.y}
                 textAnchor={ln.anchor}
                 fontFamily={`"${font.family}"`}
-                fontSize={size}
+                fontSize={ptToMm(ln.sizePt)}
                 fill={lt.color}
                 // Ancho EXACTO del renglón (el mismo con el que se decidió si entra
                 // y el que sale en el PDF): a poco zoom el navegador redondea las

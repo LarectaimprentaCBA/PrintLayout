@@ -376,7 +376,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     const rot = normRot(lt.rot);
     const vb = layoutBox(lt.box, rot);
     const lay = layoutLabel({
-      text: hoja.text, sizePt: hoja.sizePt, boxWmm: vb.w, boxHmm: vb.h, measurePt: measure,
+      text: hoja.text, sizePt: hoja.sizePt, lineSizes: hoja.lineSizes, boxWmm: vb.w, boxHmm: vb.h, measurePt: measure,
     });
     if (!lay.lines.length) return null;
     const [r, g, b] = hexToRgb01(lt.color);
@@ -388,7 +388,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       cx: lt.box.x + lt.box.w / 2,
       cy: lt.box.y + lt.box.h / 2,
       lines: placeLines({
-        lines: lay.lines, fontSizePt: lay.fontSizePt, box: vb, align: lt.align,
+        lines: lay.lines, fontSizePt: lay.fontSizePt, sizes: lay.sizes, box: vb, align: lt.align,
         ascent: f.ascent, descent: f.descent,
       }),
     };
@@ -786,7 +786,8 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
         const cxPt = cellXpt + cellWpt / 2;
         const cyPt = cellBottomYpt + cellHpt / 2;
         for (const ln of labelDraw.lines) {
-          const wPt = labelDraw.font.widthOfTextAtSize(ln.text, labelDraw.sizePt);
+          // Cada renglón trae su tamaño (pueden ser distintos: título + detalle).
+          const wPt = labelDraw.font.widthOfTextAtSize(ln.text, ln.sizePt);
           const corrMm = (ln.anchor === 'middle' ? wPt / 2 : ln.anchor === 'end' ? wPt : 0) / MM_TO_PT;
           // Arranque del renglón (mm del casillero) ya girado alrededor del
           // centro del recuadro. En el PDF la Y va hacia arriba, así que el
@@ -800,7 +801,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
           page.drawText(ln.text, {
             x: tx,
             y: ty,
-            size: labelDraw.sizePt,
+            size: ln.sizePt,
             font: labelDraw.font,
             color: labelDraw.color,
             rotate: degrees((rotate180 ? 180 : 0) - labelDraw.rot),

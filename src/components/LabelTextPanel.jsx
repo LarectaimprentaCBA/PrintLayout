@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { normLabelText, sheetOf, withSheet, clampSizePt, layoutLabel, layoutBox } from '../lib/labelText.js';
+import {
+  normLabelText, sheetOf, withSheet, clampSizePt, layoutLabel, layoutBox,
+  explicitLines, lineSizeOf, withLineSize, stepSizePt,
+} from '../lib/labelText.js';
 import { listLabelFonts, defaultFont, fontKey } from '../lib/labelTextFonts.js';
 import { useLabelFont } from './LabelTextLayer.jsx';
 
@@ -50,7 +53,7 @@ export default function LabelTextPanel({
     if (!font) return [];
     const vb = layoutBox(lt.box, lt.rot);
     return hojas.map((h) => (h.text.trim()
-      ? layoutLabel({ text: h.text, sizePt: h.sizePt, boxWmm: vb.w, boxHmm: vb.h, measurePt: font.measure })
+      ? layoutLabel({ text: h.text, sizePt: h.sizePt, lineSizes: h.lineSizes, boxWmm: vb.w, boxHmm: vb.h, measurePt: font.measure })
       : null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [font, lt.box.w, lt.box.h, lt.rot, lt.sheets, lt.sizePt, total]);
@@ -208,6 +211,7 @@ export default function LabelTextPanel({
               {hojas.map((h, i) => {
                 const actual = i === currentPage;
                 const lay = entra[i];
+                const renglones = explicitLines(h.text);
                 return (
                   <div
                     key={i}
@@ -245,23 +249,68 @@ export default function LabelTextPanel({
                       onChange={(e) => onChange(withSheet(lt, i, { text: e.target.value }))}
                       className="w-full resize-y rounded border border-ink-700 bg-ink-950 px-1.5 py-1 text-xs text-ink-100 outline-none focus:border-accent-500"
                     />
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <span className="text-ink-400">Tamaño</span>
-                      <span className="inline-flex items-center gap-1">
-                        <PasoBtn label="−" title="Letra más chica" onStep={() => onChange(withSheet(lt, i, { sizePt: sheetOf(lt, i).sizePt - (sheetOf(lt, i).sizePt > 20 ? 1 : 0.5) }))} />
-                        <PtNumber
-                          name={`tamanoHoja${i}`}
-                          value={h.sizePt}
-                          onCommit={(v) => onChange(withSheet(lt, i, { sizePt: clampSizePt(v, h.sizePt) }))}
-                        />
-                        <PasoBtn label="+" title="Letra más grande" onStep={() => onChange(withSheet(lt, i, { sizePt: sheetOf(lt, i).sizePt + (sheetOf(lt, i).sizePt >= 20 ? 1 : 0.5) }))} />
-                        <span className="text-[10px] text-ink-500">pt</span>
-                      </span>
-                    </div>
-                    {lay?.shrunk && (
-                      <p className="mt-1 text-[10px] leading-snug text-amber-300" data-aviso="achicado">
-                        No entra a {fmtPt(h.sizePt)} pt: sale a {fmtPt(lay.fontSizePt)} pt. Agrandá el recuadro o cortá el texto con Enter.
-                      </p>
+                    {renglones.length > 1 ? (
+                      // Texto partido con Enter: cada renglón con SU tamaño (título
+                      // grande + detalle chico). El que no entra de ancho se achica
+                      // él solo, sin arrastrar a los demás.
+                      <div className="mt-1 space-y-1" data-campo="tamanoRenglones">
+                        <span className="block text-ink-400">Tamaño de cada renglón</span>
+                        {renglones.map((txt, k) => {
+                          const v = lineSizeOf(h, k);
+                          // Si el renglón está achicado, − / + parten del tamaño REAL.
+                          const mover = (dir) => onChange(withLineSize(lt, i, k, stepSizePt(v, lay?.sizes?.[k], dir)));
+                          return (
+                            <div key={k} data-renglon={k}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-300" title={txt}>
+                                  {k + 1}. {txt || <span className="text-ink-500">(renglón vacío)</span>}
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-1">
+                                  <PasoBtn label="−" title="Este renglón más chico" onStep={() => mover(-1)} />
+                                  <PtNumber
+                                    name={`tamanoHoja${i}Renglon${k}`}
+                                    value={v}
+                                    onCommit={(n) => onChange(withLineSize(lt, i, k, n))}
+                                  />
+                                  <PasoBtn label="+" title="Este renglón más grande" onStep={() => mover(1)} />
+                                  <span className="text-[10px] text-ink-500">pt</span>
+                                </span>
+                              </div>
+                              {lay?.shrunkLines?.[k] && txt && (
+                                <p className="text-[10px] leading-snug text-amber-300" data-aviso="achicado">
+                                  No entra a {fmtPt(lay.requested?.[k] ?? v)} pt: sale a {fmtPt(lay.sizes[k])} pt.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {lay?.shrunk && !h.lineSizes && (
+                          <p className="text-[10px] leading-snug text-ink-500">
+                            Hoy los renglones se achican juntos. Tocá el tamaño de uno y cada renglón se acomoda por separado.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-1 flex items-center justify-between gap-2">
+                          <span className="text-ink-400">Tamaño</span>
+                          <span className="inline-flex items-center gap-1">
+                            <PasoBtn label="−" title="Letra más chica" onStep={() => onChange(withSheet(lt, i, { sizePt: stepSizePt(h.sizePt, lay?.fontSizePt, -1) }))} />
+                            <PtNumber
+                              name={`tamanoHoja${i}`}
+                              value={h.sizePt}
+                              onCommit={(v) => onChange(withSheet(lt, i, { sizePt: clampSizePt(v, h.sizePt) }))}
+                            />
+                            <PasoBtn label="+" title="Letra más grande" onStep={() => onChange(withSheet(lt, i, { sizePt: stepSizePt(h.sizePt, lay?.fontSizePt, 1) }))} />
+                            <span className="text-[10px] text-ink-500">pt</span>
+                          </span>
+                        </div>
+                        {lay?.shrunk && (
+                          <p className="mt-1 text-[10px] leading-snug text-amber-300" data-aviso="achicado">
+                            No entra a {fmtPt(h.sizePt)} pt: sale a {fmtPt(lay.fontSizePt)} pt. Agrandá el recuadro o cortá el texto con Enter.
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
                 );
@@ -277,7 +326,7 @@ export default function LabelTextPanel({
               + Agregar hoja con otro texto
             </button>
             <p className="mt-1 text-[10px] leading-snug text-ink-500">
-              Cada hoja nueva repite las etiquetas de la última. El texto se parte solo en renglones si no entra; con Enter lo partís vos.
+              Cada hoja nueva repite las etiquetas de la última. El texto se parte solo en renglones si no entra; con Enter lo partís vos, y ahí cada renglón puede tener su tamaño.
             </p>
           </div>
         </>

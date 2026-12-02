@@ -12,8 +12,12 @@
 //     align: 'left' | 'center' | 'right',
 //     rot:   0 | 90 | 180 | 270,   // giro del texto (grados, sentido horario)
 //     sizePt: 14,              // tamaño con el que arranca una hoja nueva
-//     sheets: [ { text, sizePt }, ... ]   // una por hoja, en orden
+//     sheets: [ { text, sizePt, lineSizes? }, ... ]   // una por hoja, en orden
 //   }
+//
+// `lineSizes` (opcional) = tamaño PROPIO de cada renglón cuando el texto está
+// partido con Enter: [16, null, 9] → renglón 1 a 16 pt, el 2 al tamaño de la
+// hoja, el 3 a 9 pt. Sirve para un título grande con un detalle más chico abajo.
 //
 // Este archivo es PURO (sin DOM): las cuentas de renglones, tamaño y posición
 // se comparten entre la vista en pantalla y el PDF, así sale lo que se ve.
@@ -57,6 +61,25 @@ export function clampSizePt(v, fallback = 14) {
   return Math.round(Math.max(MIN_PT, Math.min(MAX_PT, n)) * 2) / 2
 }
 
+/**
+ * Tamaño que queda al tocar − (dir -1) o + (dir +1): de a medio punto hasta 20,
+ * de a uno más arriba.
+ *
+ * Si la letra está saliendo MÁS CHICA que lo pedido (no entra y se achicó sola),
+ * se parte del tamaño REAL y no del pedido: si no, con 40 pedidos y 18 reales
+ * habría que tocar − veinte veces antes de ver algún cambio.
+ */
+export function stepSizePt(requested, real, dir) {
+  const pedido = clampSizePt(requested, 14)
+  const base = real > 0 && real < pedido - 0.05 ? real : pedido
+  if (dir > 0) {
+    const paso = base >= 20 ? 1 : 0.5
+    return clampSizePt(Math.floor(base / paso + 1e-9) * paso + paso, pedido)
+  }
+  const paso = base > 20 ? 1 : 0.5
+  return clampSizePt(Math.ceil(base / paso - 1e-9) * paso - paso, pedido)
+}
+
 /** Completa lo que falte (hojas viejas, plantilla recién prendida). No toca el original. */
 export function normLabelText(lt, cell) {
   const base = lt && typeof lt === 'object' ? lt : {}
@@ -71,7 +94,7 @@ export function normLabelText(lt, cell) {
     rot: normRot(base.rot),
     sizePt,
     sheets: Array.isArray(base.sheets)
-      ? base.sheets.map((s) => ({ text: String(s?.text ?? ''), sizePt: clampSizePt(s?.sizePt, sizePt) }))
+      ? base.sheets.map((s) => conRenglones({ text: String(s?.text ?? ''), sizePt: clampSizePt(s?.sizePt, sizePt) }, s?.lineSizes))
       : [],
   }
 }
@@ -103,10 +126,61 @@ export function rotatePoint(x, y, cx, cy, deg) {
   return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c }
 }
 
+// Tamaños propios por renglón, limpios: números válidos o null ("el de la hoja"),
+// sin nulls de relleno al final. Devuelve undefined si no queda ninguno.
+export function normLineSizes(arr) {
+  if (!Array.isArray(arr)) return undefined
+  const out = arr.slice(0, 30).map((v) => {
+    const n = Number(v)
+    return v == null || !Number.isFinite(n) || n <= 0 ? null : clampSizePt(n)
+  })
+  while (out.length && out[out.length - 1] == null) out.pop()
+  return out.length ? out : undefined
+}
+
+// La hoja con su `lineSizes` solo si tiene alguno (así las hojas comunes quedan
+// guardadas igual que siempre).
+function conRenglones(sheet, lineSizes) {
+  const ls = normLineSizes(lineSizes)
+  return ls ? { ...sheet, lineSizes: ls } : sheet
+}
+
 /** Texto y tamaño de una hoja (las que todavía no se escribieron salen vacías). */
 export function sheetOf(lt, pageIdx) {
   const s = lt?.sheets?.[pageIdx]
-  return { text: String(s?.text ?? ''), sizePt: clampSizePt(s?.sizePt, clampSizePt(lt?.sizePt, 14)) }
+  return conRenglones(
+    { text: String(s?.text ?? ''), sizePt: clampSizePt(s?.sizePt, clampSizePt(lt?.sizePt, 14)) },
+    s?.lineSizes,
+  )
+}
+
+/**
+ * Los renglones que el usuario separó con Enter (sin los vacíos del principio y
+ * del final). Sin Enter devuelve [] — ahí los renglones los arma la app sola y
+ * no tiene sentido darle un tamaño a cada uno.
+ */
+export function explicitLines(text) {
+  const limpio = String(text ?? '').replace(/\r/g, '')
+  if (!limpio.trim() || !limpio.includes('\n')) return []
+  const lines = limpio.split('\n').map((s) => s.trim())
+  while (lines.length && !lines[0]) lines.shift()
+  while (lines.length && !lines[lines.length - 1]) lines.pop()
+  return lines
+}
+
+/** Tamaño pedido para el renglón `lineIdx` de una hoja (el propio, o el de la hoja). */
+export function lineSizeOf(sheet, lineIdx) {
+  const v = sheet?.lineSizes?.[lineIdx]
+  return v != null && v > 0 ? v : sheet.sizePt
+}
+
+/** Le pone un tamaño propio a UN renglón de UNA hoja. Devuelve un labelText nuevo. */
+export function withLineSize(lt, pageIdx, lineIdx, sizePt) {
+  const prev = sheetOf(lt, pageIdx)
+  const arr = (prev.lineSizes || []).slice()
+  while (arr.length <= lineIdx) arr.push(null)
+  arr[lineIdx] = clampSizePt(sizePt, lineSizeOf(prev, lineIdx))
+  return withSheet(lt, pageIdx, { lineSizes: arr })
 }
 
 /** Cambia el texto y/o el tamaño de UNA hoja. Devuelve un labelText nuevo. */
@@ -114,10 +188,10 @@ export function withSheet(lt, pageIdx, patch) {
   const sheets = Array.isArray(lt?.sheets) ? lt.sheets.slice() : []
   while (sheets.length <= pageIdx) sheets.push({ text: '', sizePt: clampSizePt(lt?.sizePt, 14) })
   const prev = sheetOf({ ...lt, sheets }, pageIdx)
-  sheets[pageIdx] = {
+  sheets[pageIdx] = conRenglones({
     text: patch.text !== undefined ? String(patch.text) : prev.text,
     sizePt: patch.sizePt !== undefined ? clampSizePt(patch.sizePt, prev.sizePt) : prev.sizePt,
-  }
+  }, patch.lineSizes !== undefined ? patch.lineSizes : prev.lineSizes)
   return { ...lt, sheets }
 }
 
@@ -186,24 +260,32 @@ export function balancedLines(words, k, measure) {
  *  · Si no, se prueba en 1, 2 y 3 renglones y se queda con el que deja la
  *    letra más grande (a igual tamaño, el de menos renglones).
  *  · Si igual no entra, la letra se achica lo justo para entrar.
+ *  · Con Enter Y algún tamaño propio por renglón (`lineSizes`), cada renglón va
+ *    a SU tamaño: el que no entra de ancho se achica él solo (los demás no), y
+ *    si el bloque no entra de alto se achican todos en la misma proporción.
+ *
+ * `sizes` trae el tamaño final de cada renglón (todos iguales salvo en el caso
+ * de arriba) y `shrunkLines` cuáles quedaron más chicos que lo pedido.
  *
  * @param {(line:string, sizePt:number) => number} measurePt - ancho en puntos
- * @returns {{ lines:string[], fontSizePt:number, shrunk:boolean }}
+ * @returns {{ lines:string[], fontSizePt:number, sizes:number[], shrunk:boolean, shrunkLines:boolean[] }}
  */
-export function layoutLabel({ text, sizePt, boxWmm, boxHmm, measurePt, lineHeight = LINE_HEIGHT }) {
+export function layoutLabel({ text, sizePt, lineSizes, boxWmm, boxHmm, measurePt, lineHeight = LINE_HEIGHT }) {
   const pedido = clampSizePt(sizePt, 14)
   const limpio = String(text ?? '').replace(/\r/g, '')
-  if (!limpio.trim()) return { lines: [], fontSizePt: pedido, shrunk: false }
+  if (!limpio.trim()) return { lines: [], fontSizePt: pedido, sizes: [], shrunk: false, shrunkLines: [] }
   const fit = (lines) => fitTextIntoBox({
     lines, boxWmm, boxHmm, minPt: MIN_PT, maxPt: pedido, lineHeightFactor: lineHeight, measurePt,
   }).fontSizePt
 
   let mejor
   if (limpio.includes('\n')) {
-    const lines = limpio.split('\n').map((s) => s.trim())
     // Renglones vacíos al principio/final no cuentan.
-    while (lines.length && !lines[0]) lines.shift()
-    while (lines.length && !lines[lines.length - 1]) lines.pop()
+    const lines = explicitLines(limpio)
+    const propios = normLineSizes(lineSizes)
+    if (propios && lines.length > 1 && lines.some((_, i) => propios[i] != null)) {
+      return layoutPerLine({ lines, pedido, propios, boxWmm, boxHmm, measurePt, lineHeight })
+    }
     mejor = { lines, fontSizePt: fit(lines) }
   } else {
     const words = limpio.trim().split(/\s+/)
@@ -215,7 +297,43 @@ export function layoutLabel({ text, sizePt, boxWmm, boxHmm, measurePt, lineHeigh
       if (mejor.fontSizePt >= pedido - 0.01) break // ya entra al tamaño pedido
     }
   }
-  return { ...mejor, shrunk: mejor.fontSizePt < pedido - 0.05 }
+  const shrunk = mejor.fontSizePt < pedido - 0.05
+  return {
+    ...mejor,
+    sizes: mejor.lines.map(() => mejor.fontSizePt),
+    requested: mejor.lines.map(() => pedido),
+    shrunk,
+    shrunkLines: mejor.lines.map(() => shrunk),
+  }
+}
+
+// Cada renglón a su tamaño (ver layoutLabel). El ancho de un texto crece parejo
+// con el tamaño de letra, así que el tamaño que entra justo sale de una regla de
+// tres; se redondea para abajo para no pasarse por un pelo.
+function layoutPerLine({ lines, pedido, propios, boxWmm, boxHmm, measurePt, lineHeight }) {
+  const boxWpt = boxWmm * MM_TO_PT
+  const boxHpt = boxHmm * MM_TO_PT
+  const pedidos = lines.map((_, i) => (propios[i] != null ? propios[i] : pedido))
+  let sizes = lines.map((ln, i) => {
+    if (!ln) return pedidos[i]
+    const w = measurePt(ln, pedidos[i])
+    return w > boxWpt + 1e-6 ? (pedidos[i] * boxWpt) / w : pedidos[i]
+  })
+  const alto = sizes.reduce((a, s) => a + s, 0) * lineHeight
+  if (alto > boxHpt + 1e-6) {
+    const k = boxHpt / alto
+    sizes = sizes.map((s) => s * k)
+  }
+  sizes = sizes.map((s) => Math.max(MIN_PT, Math.floor(s * 100) / 100))
+  const shrunkLines = sizes.map((s, i) => s < pedidos[i] - 0.05)
+  return {
+    lines,
+    fontSizePt: Math.max(...sizes),
+    sizes,
+    requested: pedidos,
+    shrunk: shrunkLines.some(Boolean),
+    shrunkLines,
+  }
 }
 
 /**
@@ -223,18 +341,28 @@ export function layoutLabel({ text, sizePt, boxWmm, boxHmm, measurePt, lineHeigh
  * (desde la esquina del casillero): x según la alineación, y = línea de base.
  * El bloque queda centrado en alto dentro del recuadro.
  *
+ * `sizes` (opcional) = tamaño de cada renglón; sin eso van todos a `fontSizePt`.
+ * Cada renglón ocupa su propia altura (tamaño × interlineado) con la letra
+ * centrada adentro, como en cualquier programa de texto: con todos iguales da
+ * exactamente lo de siempre.
+ *
  * @param {number} ascent / descent - de la tipografía, como fracción del tamaño
- * @returns {Array<{ text:string, x:number, y:number, anchor:'start'|'middle'|'end' }>}
+ * @returns {Array<{ text:string, x:number, y:number, anchor:'start'|'middle'|'end', sizePt:number }>}
  */
-export function placeLines({ lines, fontSizePt, box, align = 'center', ascent = 0.8, descent = 0.2, lineHeight = LINE_HEIGHT }) {
+export function placeLines({ lines, fontSizePt, sizes, box, align = 'center', ascent = 0.8, descent = 0.2, lineHeight = LINE_HEIGHT }) {
   if (!lines?.length) return []
-  const size = ptToMm(fontSizePt)
-  const paso = size * lineHeight
-  const alto = (lines.length - 1) * paso + (ascent + descent) * size
+  const pts = lines.map((_, i) => (sizes?.[i] > 0 ? sizes[i] : fontSizePt))
+  const mm = pts.map(ptToMm)
+  const aire = (lineHeight - (ascent + descent)) / 2 // medio interlineado, arriba y abajo de cada renglón
+  const base = [ascent * mm[0]]
+  for (let i = 1; i < lines.length; i++) {
+    base.push(base[i - 1] + (aire + descent) * mm[i - 1] + (aire + ascent) * mm[i])
+  }
+  const alto = base[lines.length - 1] + descent * mm[lines.length - 1]
   const arriba = box.y + (box.h - alto) / 2
   const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle'
   const x = align === 'left' ? box.x : align === 'right' ? box.x + box.w : box.x + box.w / 2
-  return lines.map((text, i) => ({ text, x, y: arriba + ascent * size + i * paso, anchor }))
+  return lines.map((text, i) => ({ text, x, y: arriba + base[i], anchor, sizePt: pts[i] }))
 }
 
 /** Color '#rrggbb' → [r, g, b] de 0 a 1 (para el PDF). */
