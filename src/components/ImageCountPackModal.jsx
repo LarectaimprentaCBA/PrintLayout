@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PAPER_PRESETS } from '../lib/grid.js';
 import { packImagesByCount } from '../lib/imagePacking.js';
+import PackFilesStrip from './PackFilesStrip.jsx';
 
 function parseNum(v) {
   const n = parseFloat(String(v ?? '').replace(',', '.'));
@@ -17,7 +18,7 @@ const ASPECT_OPTIONS = [
 // `presets` (opcional): usa las hojas guardadas del usuario (las mismas de la
 // grilla rápida). Si no viene, cae a los built-in (A4/A3).
 export default function ImageCountPackModal({
-  open, files = [], onConfirm, onCancel, qrConfig = null,
+  open, files = [], onConfirm, onCancel, qrConfig = null, onFilesChange,
   presets, onOpenPresetsEditor,
 }) {
   const paperList = useMemo(
@@ -460,6 +461,9 @@ export default function ImageCountPackModal({
                   </div>
                 )}
               </>
+            )}
+            {onFilesChange && (
+              <PackFilesStrip files={files} dims={imageDims} onFilesChange={onFilesChange} />
             )}
           </div>
         </div>

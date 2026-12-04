@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PAPER_PRESETS } from '../lib/grid.js';
 import { packImagesByFixedDimension } from '../lib/imagePacking.js';
+import PackFilesStrip from './PackFilesStrip.jsx';
 
 function parseNum(v) {
   const n = parseFloat(String(v ?? '').replace(',', '.'));
@@ -11,7 +12,7 @@ function parseNum(v) {
 // grilla rápida). Si no viene, cae a los built-in (A4/A3).
 export default function ImagePackModal({
   open, files = [], onConfirm, onCancel, qrConfig = null,
-  presets, onOpenPresetsEditor,
+  presets, onOpenPresetsEditor, onFilesChange,
 }) {
   const paperList = useMemo(
     () => (Array.isArray(presets) && presets.length > 0 ? presets : PAPER_PRESETS),
@@ -554,6 +555,15 @@ export default function ImagePackModal({
                   </div>
                 )}
               </>
+            )}
+            {onFilesChange && (
+              <PackFilesStrip
+                files={files}
+                dims={imageDims}
+                onFilesChange={onFilesChange}
+                fixedDim={fixedDim}
+                onUseSizeMm={(mm) => setFixedValue(String(mm))}
+              />
             )}
           </div>
         </div>

@@ -13,10 +13,15 @@
 //   con el aspect del archivo, la imagen NO se distorsiona: se usa la densidad mas
 //   alta de pxPerMm y la imagen queda centrada con gaps que el metodo de bleed
 //   rellena segun su logica.
+// - La UNICA forma de deformar es pedirlo a proposito con `stretch` (ver
+//   extendWithMethod): la imagen se estira ANTES de entrar al metodo, y de ahi
+//   en mas todo sigue igual, con esa imagen ya estirada como "el archivo".
 // - Salida en PNG para preservar el snap-a-blanco-puro de normalizeImageToSrgb
 //   (igual que el resto del pipeline).
 
 function loadImage(dataUrl) {
+  // Ya es una imagen lista para dibujar (la que arma stretchSource): va tal cual.
+  if (dataUrl && typeof dataUrl !== 'string') return Promise.resolve(dataUrl);
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -78,6 +83,36 @@ function computeLayout(img, srcSizeMm, targetSizeMm, offsetMm, overflow = false)
   const drawX = Math.round((canvasW - drawW) / 2 + offXmm * pxPerMm);
   const drawY = Math.round((canvasH - drawH) / 2 + offYmm * pxPerMm);
   return { sw, sh, pxPerMm, canvasW, canvasH, drawW, drawH, drawX, drawY, fitScale };
+}
+
+// PURO: tamaño en píxeles de la imagen estirada. `stretch` = proporción nueva /
+// proporción del archivo (1 = igual; 1,1 = 10 % más ancha; 0,9 = más alta). Se
+// agranda el lado que crece y el otro queda igual, así ningún lado pierde
+// definición. Si el resultado es enorme se achica parejo hasta maxPixels.
+export function stretchedPixelSize(sw, sh, stretch, maxPixels = 40e6) {
+  const k = Number(stretch);
+  if (!(sw > 0) || !(sh > 0) || !Number.isFinite(k) || k <= 0) return { w: sw, h: sh };
+  let w = k >= 1 ? sw * k : sw;
+  let h = k >= 1 ? sh : sh / k;
+  if (w * h > maxPixels) {
+    const f = Math.sqrt(maxPixels / (w * h));
+    w *= f;
+    h *= f;
+  }
+  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+// La imagen ya estirada, lista para pasarle a cualquier método en lugar del
+// dataUrl (loadImage la deja pasar). Es un canvas con naturalWidth/Height
+// anotados, que es lo único que los métodos le preguntan a la imagen.
+async function stretchSource(dataUrl, stretch) {
+  const img = await loadImage(dataUrl);
+  const { w, h } = stretchedPixelSize(img.naturalWidth, img.naturalHeight, stretch);
+  const { canvas, ctx } = makeCanvas(w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  canvas.naturalWidth = w;
+  canvas.naturalHeight = h;
+  return canvas;
 }
 
 function makeCanvas(canvasW, canvasH) {
@@ -670,7 +705,13 @@ export function growEdgesToTransparent(data, W, H, threshold = 200) {
 export async function extendWithMethod(
   dataUrl, srcSizeMm, targetSizeMm, methodConfig,
 ) {
-  const { method, ...opts } = methodConfig ?? {};
+  const { method, stretch, ...opts } = methodConfig ?? {};
+  // Deformar a propósito: la imagen se estira primero y el método trabaja sobre
+  // esa (su proporción pasa a ser la nueva). Con 1 o sin dato no se toca nada.
+  const k = Number(stretch);
+  if (Number.isFinite(k) && k > 0 && Math.abs(k - 1) > 1e-4) {
+    dataUrl = await stretchSource(dataUrl, k);
+  }
   switch (method) {
     case 'mirror': return extendMirror(dataUrl, srcSizeMm, targetSizeMm, opts);
     case 'replicate': return extendEdgeReplicate(dataUrl, srcSizeMm, targetSizeMm, opts);

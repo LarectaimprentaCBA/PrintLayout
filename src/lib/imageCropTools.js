@@ -151,6 +151,81 @@ function sampleCornerColor(data, W, H, corner, sampleSize) {
   return { r: r / n, g: g / n, b: b / n };
 }
 
+// Ajusta un rect "aproximado" (encontrado en una versión achicada) al borde
+// real del contenido, mirando los píxeles a tamaño completo. Cada lado se busca
+// en una franja de ±`pad` px alrededor del lado aproximado: de afuera hacia
+// adentro, el primer renglón/columna que tenga contenido es el borde. Si en la
+// franja no aparece nada, ese lado queda como estaba. Puro (sin DOM).
+//   data: RGBA de W×H · rect: {x,y,w,h} px · border: {r,g,b} color del borde
+export function tightenRect(data, W, H, rect, border, opts = {}) {
+  const { tolerance = 18, pad = 8, minFraction = 0.01 } = opts;
+  let x0 = Math.max(0, Math.round(rect.x));
+  let y0 = Math.max(0, Math.round(rect.y));
+  let x1 = Math.min(W, Math.round(rect.x + rect.w)); // exclusivo
+  let y1 = Math.min(H, Math.round(rect.y + rect.h));
+  if (x1 - x0 < 2 || y1 - y0 < 2) return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+  const esContenido = (x, y) => {
+    const i = (y * W + x) * 4;
+    return colorDist(data[i], data[i + 1], data[i + 2], border.r, border.g, border.b) > tolerance;
+  };
+  // Un renglón "tiene contenido" si lo tiene en al menos el 1 % de su largo (mín. 2 px).
+  const filaCon = (y, a, b) => {
+    const need = Math.max(2, Math.ceil((b - a) * minFraction));
+    let n = 0;
+    for (let x = a; x < b; x++) if (esContenido(x, y) && ++n >= need) return true;
+    return false;
+  };
+  const colCon = (x, a, b) => {
+    const need = Math.max(2, Math.ceil((b - a) * minFraction));
+    let n = 0;
+    for (let y = a; y < b; y++) if (esContenido(x, y) && ++n >= need) return true;
+    return false;
+  };
+  // Cuánto "pesa" el contenido de un renglón / columna (suma de diferencias).
+  const pesoFila = (y, a, b) => {
+    if (y < 0 || y >= H) return 0;
+    let s = 0;
+    for (let x = a; x < b; x++) {
+      const i = (y * W + x) * 4;
+      const d = colorDist(data[i], data[i + 1], data[i + 2], border.r, border.g, border.b);
+      if (d > tolerance) s += d;
+    }
+    return s;
+  };
+  const pesoCol = (x, a, b) => {
+    if (x < 0 || x >= W) return 0;
+    let s = 0;
+    for (let y = a; y < b; y++) {
+      const i = (y * W + x) * 4;
+      const d = colorDist(data[i], data[i + 1], data[i + 2], border.r, border.g, border.b);
+      if (d > tolerance) s += d;
+    }
+    return s;
+  };
+  // El borde de un diseño casi nunca cae justo en un píxel: queda un renglón "a
+  // medias" (parte diseño, parte papel). Si pesa menos de la mitad que el de al
+  // lado (hacia adentro), cuenta como papel.
+  const aMedias = (peso, pesoAdentro) => pesoAdentro > 0 && peso < pesoAdentro * 0.5;
+
+  // Franjas de búsqueda (un poco más anchas que el rect, por si quedó corto).
+  const ax = Math.max(0, x0 - pad), bx = Math.min(W, x1 + pad);
+  const ay = Math.max(0, y0 - pad), by = Math.min(H, y1 + pad);
+  for (let y = Math.max(0, y0 - pad); y <= Math.min(H - 1, y0 + pad); y++) {
+    if (filaCon(y, ax, bx)) { y0 = aMedias(pesoFila(y, ax, bx), pesoFila(y + 1, ax, bx)) ? y + 1 : y; break; }
+  }
+  for (let y = Math.min(H - 1, y1 - 1 + pad); y >= Math.max(0, y1 - 1 - pad); y--) {
+    if (filaCon(y, ax, bx)) { y1 = aMedias(pesoFila(y, ax, bx), pesoFila(y - 1, ax, bx)) ? y : y + 1; break; }
+  }
+  for (let x = Math.max(0, x0 - pad); x <= Math.min(W - 1, x0 + pad); x++) {
+    if (colCon(x, ay, by)) { x0 = aMedias(pesoCol(x, ay, by), pesoCol(x + 1, ay, by)) ? x + 1 : x; break; }
+  }
+  for (let x = Math.min(W - 1, x1 - 1 + pad); x >= Math.max(0, x1 - 1 - pad); x--) {
+    if (colCon(x, ay, by)) { x1 = aMedias(pesoCol(x, ay, by), pesoCol(x - 1, ay, by)) ? x : x + 1; break; }
+  }
+  if (x1 - x0 < 2 || y1 - y0 < 2) return { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) };
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 // Detecta un borde uniforme y devuelve el rect interno (en pixeles de la
 // imagen original). Si no encuentra borde claro, devuelve null.
 //
@@ -282,5 +357,21 @@ export async function detectUniformBorder(dataUrl, opts = {}) {
   const ys = Math.max(0, Math.round(top * invScale));
   const xe = Math.min(W0, Math.round((right + 1) * invScale));
   const ye = Math.min(H0, Math.round((bottom + 1) * invScale));
-  return { x: xs, y: ys, w: xe - xs, h: ye - ys };
+  const aprox = { x: xs, y: ys, w: xe - xs, h: ye - ys };
+  if (scale >= 1) return aprox;
+  // La pasada anterior fue sobre la imagen achicada: cada lado puede haber
+  // quedado hasta un "píxel grande" corrido. Se ajusta con los píxeles reales.
+  try {
+    const full = document.createElement('canvas');
+    full.width = W0;
+    full.height = H0;
+    const fctx = full.getContext('2d', { willReadFrequently: true });
+    fctx.drawImage(img, 0, 0);
+    const fdata = fctx.getImageData(0, 0, W0, H0).data;
+    return tightenRect(fdata, W0, H0, aprox, { r: avgR, g: avgG, b: avgB }, {
+      tolerance, pad: Math.ceil(invScale) * 2 + 2,
+    });
+  } catch (err) {
+    return aprox;
+  }
 }

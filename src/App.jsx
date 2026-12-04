@@ -34,6 +34,7 @@ import QrCutPanelModal from './components/QrCutPanelModal.jsx';
 import ColorCalModal from './components/ColorCalModal.jsx';
 import ImageEditorModal from './components/ImageEditorModal.jsx';
 import ImageCropModal from './components/ImageCropModal.jsx';
+import { setFileSizeMm } from './lib/packFiles.js';
 import SaveTemplateModal from './components/SaveTemplateModal.jsx';
 import PublishMazoModal from './components/PublishMazoModal.jsx';
 import MazosPublicadosModal from './components/MazosPublicadosModal.jsx';
@@ -2147,6 +2148,9 @@ export default function App() {
         if (ctx?.tmpDir) {
           try { await window.printlayout.pdf.cleanupExtracted(ctx.tmpDir); } catch {}
         }
+        // El tamaño real de cada pieza del PDF viaja anotado: en el acomodar se
+        // muestra en mm y, si se recorta, el recorte sabe cuánto mide.
+        for (const m of filesWithMeta) setFileSizeMm(m.file, m.placementMm);
         const packFiles = [...pending, ...filesWithMeta.map((m) => m.file)];
         if (dest === 'autopack') setAutoPackFiles(packFiles);
         else setCountPackFiles(packFiles);
@@ -5508,6 +5512,7 @@ export default function App() {
           files={autoPackFiles ?? []}
           onConfirm={submitAutoPack}
           onCancel={() => setAutoPackFiles(null)}
+          onFilesChange={setAutoPackFiles}
           qrConfig={qrConfig}
           presets={paperPresetList}
           onOpenPresetsEditor={() => setPresetsModalOpen(true)}
@@ -5518,6 +5523,7 @@ export default function App() {
           files={countPackFiles ?? []}
           onConfirm={submitCountPack}
           onCancel={() => setCountPackFiles(null)}
+          onFilesChange={setCountPackFiles}
           qrConfig={qrConfig}
           presets={paperPresetList}
           onOpenPresetsEditor={() => setPresetsModalOpen(true)}

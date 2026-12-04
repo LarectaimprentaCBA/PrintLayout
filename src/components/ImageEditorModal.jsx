@@ -1,7 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { extendWithMethod, sampleColorAt, coverShrinkPercent } from '../lib/imageBleed.js';
 import { cutRectForCell, bleedMmForCell, safetyMm, cellsHomogeneous } from '../lib/templates.js';
+import {
+  contentBoxMm, boxToParams, validBox, resizeBox, setBoxSize, restoreAspect, stretchPercent,
+} from '../lib/imageBox.js';
 
+// Zoom de la vista: de 100 % (el casillero entero) a 16 veces.
+const ZOOM_MAX = 16;
+// Tiradores de la imagen (como en Corel): [nombre, x, y, cursor]. Las esquinas
+// agrandan/achican parejo; los lados estiran (deforman).
+const TIRADORES = [
+  ['nw', 0, 0, 'nwse-resize'], ['n', 0.5, 0, 'ns-resize'], ['ne', 1, 0, 'nesw-resize'],
+  ['w', 0, 0.5, 'ew-resize'], ['e', 1, 0.5, 'ew-resize'],
+  ['sw', 0, 1, 'nesw-resize'], ['s', 0.5, 1, 'ns-resize'], ['se', 1, 1, 'nwse-resize'],
+];
+// Cambiar el tamaño a mano siempre trabaja en "Encoger / agrandar": con qué se
+// rellena lo que falta, según el método que estaba elegido.
+const RELLENO_DE = { mirror: 'mirror', replicate: 'replicate', color: 'color', edgeGrow: 'edgeGrow', crop: 'mirror' };
+// A cuántos px de pantalla un lado se pega a una línea (corte / borde de la celda).
+const IMAN_PX = 6;
 // Editor por imagen con sangrado/corte/zona segura. Toma medidas de la
 // plantilla activa (primera celda como referencia, asumiendo celdas
 // homogeneas — caso de tarjetas).
@@ -63,6 +80,20 @@ export default function ImageEditorModal({
   const [imageOffsetMm, setImageOffsetMm] = useState({ x: 0, y: 0 });
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const imageDragStartRef = useRef(null);
+  // Deformar: proporción nueva / proporción del archivo (1 = sin deformar).
+  const [stretch, setStretch] = useState(1);
+  // Al escribir el ancho o el alto: ¿el otro lado acompaña (no deforma)?
+  const [keepAspect, setKeepAspect] = useState(true);
+  // Tirador que se está arrastrando (null = ninguno).
+  const [boxDrag, setBoxDrag] = useState(null);
+  const boxDragRef = useRef(null);
+  const applyBoxRef = useRef(() => false);
+  // Mientras se cambia el tamaño, la vista muestra la imagen "en vivo" (sin el
+  // relleno) hasta que el preview de verdad alcanza al último cambio.
+  const [liveSize, setLiveSize] = useState(false);
+  const sizeVersionRef = useRef(0);
+  // Lo que se está escribiendo en Ancho / Alto (null = mostrar la medida real).
+  const [sizeDraft, setSizeDraft] = useState({ w: null, h: null });
   // Offset que ya esta bakeado en el previewUrl actual. Mientras se arrastra,
   // imageOffsetMm avanza pero el preview todavia no se regenero — la diferencia
   // entre ambos se aplica como translate CSS en vivo al <img> para feedback
@@ -70,6 +101,7 @@ export default function ImageEditorModal({
   // este ref se iguala y el translate vuelve a 0 sin salto visual.
   const previewOffsetMmRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef(null);
+  const clampPanRef = useRef((pn) => pn);
   const debounceRef = useRef(null);
   const safetyDebounceRef = useRef(null);
   const previewBoxRef = useRef(null);
@@ -191,6 +223,11 @@ export default function ImageEditorModal({
     setPan({ x: 0, y: 0 });
     setImageOffsetMm({ x: 0, y: 0 });
     previewOffsetMmRef.current = { x: 0, y: 0 };
+    setStretch(1);
+    setKeepAspect(true);
+    setBoxDrag(null);
+    setLiveSize(false);
+    setSizeDraft({ w: null, h: null });
   }, [open, image?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const aw = parseFloat(actualW) || 0;
@@ -202,7 +239,7 @@ export default function ImageEditorModal({
   // la imagen ya tapa toda la celda (ahí arranca "Recortar (zoom)").
   const shrinkMax = shrinkFillMode === 'nineSlice' ? 100 : 200;
   const shrinkCoverPct = tw > 0 && th > 0
-    ? Math.min(200, Math.ceil(coverShrinkPercent(aspectFromImg, { w: tw, h: th })))
+    ? Math.min(200, Math.ceil(coverShrinkPercent(aspectFromImg * stretch, { w: tw, h: th })))
     : 100;
 
   // Inicializa centerRectMm cuando se entra a 9-slice por primera vez (default
@@ -233,9 +270,10 @@ export default function ImageEditorModal({
       // version del offset corresponde al dataUrl generado. Asi el translate
       // CSS en vivo sabe contra que valor calcular el delta.
       const usedOffset = { x: imageOffsetMm.x, y: imageOffsetMm.y };
+      const usedSizeVersion = sizeVersionRef.current;
       try {
         const cfg = methodConfig({
-          method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle,
+          method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, stretch,
           offsetMm: usedOffset,
         });
         const out = await extendWithMethod(
@@ -249,6 +287,8 @@ export default function ImageEditorModal({
         // aplicara translate residual (salto visual).
         previewOffsetMmRef.current = usedOffset;
         setPreviewUrl(out.dataUrl);
+        // El preview ya tiene el último tamaño → se deja de mostrar "en vivo".
+        if (usedSizeVersion === sizeVersionRef.current) setLiveSize(false);
       } catch (err) {
         console.error('preview fallo:', err);
       } finally {
@@ -256,7 +296,7 @@ export default function ImageEditorModal({
       }
     }, 450);
     return () => debounceRef.current && clearTimeout(debounceRef.current);
-  }, [open, image, aw, ah, tw, th, method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, imageOffsetMm]);
+  }, [open, image, aw, ah, tw, th, method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, imageOffsetMm, stretch]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -272,7 +312,7 @@ export default function ImageEditorModal({
     setBusy(true);
     try {
       const cfg = methodConfig({
-        method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle,
+        method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, stretch,
         offsetMm: imageOffsetMm,
       });
       const out = await extendWithMethod(
@@ -309,7 +349,7 @@ export default function ImageEditorModal({
     setBulkProgress({ done: 0, total: targets.length });
     try {
       const cfg = methodConfig({
-        method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle,
+        method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, stretch,
         offsetMm: imageOffsetMm,
       });
       const entries = [];
@@ -383,35 +423,179 @@ export default function ImageEditorModal({
     }, 500);
   };
 
-  // Wheel: zoom in/out. Click-drag (cuando no es pipeta ni handle): pan.
+  // El casillero entero, al 100 %, entra justo en el área de la vista. Con el
+  // zoom se agranda TODO (imagen + líneas de corte + zona segura) y se puede ir
+  // más allá del recuadro: lo que recorta es el área de la vista, no el casillero.
+  let frameW = 0;
+  let frameH = 0;
+  if (tw > 0 && th > 0 && previewArea.w > 0 && previewArea.h > 0) {
+    const targetAR = tw / th;
+    if (targetAR > previewArea.w / previewArea.h) {
+      frameW = previewArea.w;
+      frameH = previewArea.w / targetAR;
+    } else {
+      frameH = previewArea.h;
+      frameW = previewArea.h * targetAR;
+    }
+  }
+  // Hasta dónde se puede correr la vista: cualquier punto del casillero se
+  // puede llevar al centro (las esquinas incluidas), pero no perderlo de vista.
+  const clampPan = (pn, z) => {
+    if (!(frameW > 0) || !(frameH > 0)) return pn;
+    const maxX = (frameW * z) / 2;
+    const maxY = (frameH * z) / 2;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, pn.x)),
+      y: Math.max(-maxY, Math.min(maxY, pn.y)),
+    };
+  };
+  // Zoom dejando quieto el punto (u, v) — medido desde el centro del área. Con
+  // (0, 0) el zoom es hacia el centro (botones − / +).
+  const zoomTo = (nextRaw, u = 0, v = 0) => {
+    const next = Math.max(1, Math.min(ZOOM_MAX, nextRaw));
+    if (next <= 1.001) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    if (Math.abs(next - zoom) < 0.001) return;
+    const k = next / zoom;
+    setPan(clampPan({ x: u * (1 - k) + k * pan.x, y: v * (1 - k) + k * pan.y }, next));
+    setZoom(next);
+  };
+
+  // Rueda: acerca/aleja hacia donde está el cursor (como Corel).
   const onWheel = (e) => {
     // No usamos preventDefault porque React onWheel es passive; stopPropagation
     // alcanza porque el modal esta en overlay fijo y el body no scrollea visible.
     e.stopPropagation();
-    const factor = e.deltaY > 0 ? 1 / 1.15 : 1.15;
-    setZoom((z) => {
-      const next = Math.max(1, Math.min(8, z * factor));
-      // Si volvemos a 1x, resetear pan tambien.
-      if (next <= 1.001) {
-        setPan({ x: 0, y: 0 });
-        return 1;
-      }
-      return next;
-    });
+    const area = previewAreaRef.current?.getBoundingClientRect();
+    if (!area) return;
+    const u = e.clientX - area.left - area.width / 2;
+    const v = e.clientY - area.top - area.height / 2;
+    zoomTo(zoom * (e.deltaY > 0 ? 1 / 1.2 : 1.2), u, v);
   };
+
+  clampPanRef.current = (pn) => clampPan(pn, zoom);
 
   // Decide si el drag mueve la imagen (recentrar) o panea el preview zoomeado.
   // - zoom > 1: pan visual (existente).
   // - zoom == 1 y metodo no es 9-slice: mueve el contenido (imageOffsetMm).
   // - pickingColor o draggingHandle (9-slice corners): no hace nada.
   const canDragImage = method !== 'nineSlice';
+
+  // ---- La caja de la imagen: se agarra de los tiradores, como en Corel ----
+  const targetMm = { w: tw, h: th };
+  const canTransform = method !== 'nineSlice' && method !== 'radial'
+    && !(method === 'shrinkBleed' && shrinkFillMode === 'nineSlice');
+  const box = canTransform
+    ? contentBoxMm({
+        method, fillMode: shrinkFillMode, aspect: aspectFromImg * stretch,
+        srcMm: { w: aw, h: ah }, targetMm, shrinkPercent, cropPercent, offsetMm: imageOffsetMm,
+      })
+    : null;
+  // El corte como caja (en un círculo, el cuadrado que lo contiene).
+  const cutBox = !showCutOverlay
+    ? null
+    : isCircleCut
+      ? (circleRadiusMm > 0
+        ? { x: tw / 2 - circleRadiusMm, y: th / 2 - circleRadiusMm, w: circleRadiusMm * 2, h: circleRadiusMm * 2 }
+        : null)
+      : (cutW > 0 && cutH > 0 ? { x: cutInsetL, y: cutInsetT, w: cutW, h: cutH } : null);
+  // Líneas a las que se pega un lado al arrastrarlo: borde de la celda y corte.
+  const snapX = cutBox ? [0, cutBox.x, cutBox.x + cutBox.w, tw] : [0, tw];
+  const snapY = cutBox ? [0, cutBox.y, cutBox.y + cutBox.h, th] : [0, th];
+  // Lleva la imagen a una caja nueva. Devuelve false si la caja no se puede
+  // (demasiado chica / grande / deformada) y entonces no cambia nada.
+  const applyBox = (nb) => {
+    if (!canTransform || !validBox(nb, targetMm, aspectFromImg)) return false;
+    const p = boxToParams(nb, targetMm, aspectFromImg);
+    if (method !== 'shrinkBleed') {
+      setShrinkFillMode(RELLENO_DE[method] ?? 'mirror');
+      setMethod('shrinkBleed');
+    }
+    setShrinkPercent(p.shrinkPercent);
+    setStretch(Math.abs(p.stretch - 1) < 1e-6 ? 1 : p.stretch);
+    setImageOffsetMm(p.offsetMm);
+    sizeVersionRef.current += 1;
+    setLiveSize(true);
+    return true;
+  };
+  applyBoxRef.current = applyBox;
+
+  const onBoxHandleDown = (handle) => (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    if (pickingColor || !box) return;
+    e.preventDefault();
+    const rect = previewBoxRef.current?.getBoundingClientRect();
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
+    boxDragRef.current = {
+      handle, start: { ...box },
+      left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+      tw, th, snapX, snapY,
+    };
+    setBoxDrag(handle);
+  };
+
+  useEffect(() => {
+    if (!boxDrag) return undefined;
+    const onMove = (e) => {
+      const st = boxDragRef.current;
+      if (!st) return;
+      const p = {
+        x: ((e.clientX - st.left) / st.width) * st.tw,
+        y: ((e.clientY - st.top) / st.height) * st.th,
+      };
+      applyBoxRef.current(resizeBox(st.start, st.handle, p, {
+        shift: e.shiftKey, alt: e.altKey, minSize: 1,
+        snapX: st.snapX, snapY: st.snapY,
+        // Ctrl = sin imán (para dejarla a un pelito de la línea).
+        snapDist: e.ctrlKey ? 0 : (IMAN_PX * st.tw) / st.width,
+      }));
+    };
+    const onUp = () => {
+      setBoxDrag(null);
+      boxDragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [boxDrag]);
+
+  // Ancho / Alto escritos a mano o con − / +.
+  const commitSize = (campo, texto) => {
+    setSizeDraft((d) => ({ ...d, [campo]: null }));
+    if (!box) return;
+    const v = parseFloat(String(texto ?? '').replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0) return;
+    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect }));
+  };
+  const stepSize = (campo, delta) => {
+    if (!box) return;
+    const actual = campo === 'w' ? box.w : box.h;
+    const v = Math.max(1, Math.round((actual + delta) * 2) / 2);
+    setSizeDraft((d) => ({ ...d, [campo]: null }));
+    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect }));
+  };
+  const deformPct = stretchPercent(stretch);
   const onPanStart = (e) => {
     if (pickingColor || draggingHandle) return;
+    if (e.button !== 0 && e.button !== 1) return;
     if (zoom > 1.001) {
+      if (e.button === 1) e.preventDefault();
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, pan: { ...pan } };
       return;
     }
+    if (e.button !== 0) return;
+    // Al 100 % se mueve la imagen, agarrándola (no desde el fondo oscuro).
+    if (!previewBoxRef.current || !previewBoxRef.current.contains(e.target)) return;
     if (canDragImage) {
       setIsDraggingImage(true);
       const rect = previewBoxRef.current?.getBoundingClientRect();
@@ -434,10 +618,10 @@ export default function ImageEditorModal({
       if (!panStartRef.current) return;
       const dx = e.clientX - panStartRef.current.x;
       const dy = e.clientY - panStartRef.current.y;
-      setPan({
+      setPan(clampPanRef.current({
         x: panStartRef.current.pan.x + dx,
         y: panStartRef.current.pan.y + dy,
-      });
+      }));
     };
     const onUp = () => {
       setIsPanning(false);
@@ -594,54 +778,44 @@ export default function ImageEditorModal({
           {/* Preview */}
           <div
             ref={previewAreaRef}
-            className="flex min-w-0 min-h-0 flex-1 items-center justify-center bg-ink-950 p-6"
+            data-vista="editor"
+            className="relative flex min-w-0 min-h-0 flex-1 items-center justify-center overflow-hidden bg-ink-950 p-6"
+            onWheel={onWheel}
+            onPointerDown={onPanStart}
+            style={{
+              cursor: pickingColor
+                ? 'crosshair'
+                : isPanning
+                  ? 'grabbing'
+                  : zoom > 1.001
+                    ? 'grab'
+                    : 'default',
+            }}
           >
             {(() => {
-              if (!previewUrl || tw <= 0 || th <= 0 || previewArea.w <= 0 || previewArea.h <= 0) {
+              if (!previewUrl || !(frameW > 0) || !(frameH > 0)) {
                 return <span className="text-xs text-ink-400">Generando preview…</span>;
               }
-              // Fit-to-area preservando aspect: ancho/alto explicitos en px
-              // calculados del area medida. CSS aspect-ratio + max-w/max-h
-              // no resuelve este caso bien para divs.
-              const areaAR = previewArea.w / previewArea.h;
-              const targetAR = tw / th;
-              let frameW;
-              let frameH;
-              if (targetAR > areaAR) {
-                frameW = previewArea.w;
-                frameH = previewArea.w / targetAR;
-              } else {
-                frameH = previewArea.h;
-                frameW = previewArea.h * targetAR;
-              }
               return (
-              <div
-                className="relative shadow-2xl overflow-hidden"
-                onWheel={onWheel}
-                onPointerDown={onPanStart}
-                style={{
-                  width: `${frameW}px`,
-                  height: `${frameH}px`,
-                  cursor: pickingColor
-                    ? 'crosshair'
-                    : isPanning
-                      ? 'grabbing'
-                      : zoom > 1.001
-                        ? 'grab'
-                        : isDraggingImage
-                          ? 'grabbing'
-                          : canDragImage
-                            ? 'move'
-                            : 'default',
-                }}
-              >
+              <>
                 <div
                   ref={previewBoxRef}
-                  className="absolute inset-0"
+                  data-vista="casillero"
+                  className="absolute shadow-2xl"
                   onClick={onPreviewClick}
                   style={{
-                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                    transformOrigin: 'center',
+                    left: '50%',
+                    top: '50%',
+                    width: `${frameW * zoom}px`,
+                    height: `${frameH * zoom}px`,
+                    transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px))`,
+                    cursor: pickingColor || zoom > 1.001
+                      ? undefined
+                      : isDraggingImage
+                        ? 'grabbing'
+                        : canDragImage
+                          ? 'move'
+                          : 'default',
                   }}
                 >
                 {(() => {
@@ -651,20 +825,42 @@ export default function ImageEditorModal({
                   // translate vuelve a 0 — sin salto.
                   const dxMm = imageOffsetMm.x - previewOffsetMmRef.current.x;
                   const dyMm = imageOffsetMm.y - previewOffsetMmRef.current.y;
-                  const liveDx = (dxMm / tw) * frameW;
-                  const liveDy = (dyMm / th) * frameH;
+                  const liveDx = (dxMm / tw) * frameW * zoom;
+                  const liveDy = (dyMm / th) * frameH * zoom;
+                  // Mientras se cambia el tamaño: la imagen tal cual va a quedar,
+                  // encima del preview viejo (atenuado) hasta que llega el nuevo.
+                  const enVivo = liveSize && !!box;
                   return (
-                    <img
-                      src={previewUrl}
-                      alt="Preview"
-                      className="h-full w-full object-fill"
-                      draggable={false}
-                      style={{
-                        transform: liveDx || liveDy
-                          ? `translate(${liveDx}px, ${liveDy}px)`
-                          : undefined,
-                      }}
-                    />
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <img
+                        src={previewUrl}
+                        alt="Preview"
+                        className="h-full w-full object-fill"
+                        draggable={false}
+                        style={{
+                          opacity: enVivo ? 0.25 : 1,
+                          transform: !enVivo && (liveDx || liveDy)
+                            ? `translate(${liveDx}px, ${liveDy}px)`
+                            : undefined,
+                        }}
+                      />
+                      {enVivo && (
+                        <img
+                          data-vista="imagen-en-vivo"
+                          src={image.dataUrl}
+                          alt=""
+                          draggable={false}
+                          className="absolute object-fill"
+                          style={{
+                            left: `${pct(box.x, tw)}%`,
+                            top: `${pct(box.y, th)}%`,
+                            width: `${pct(box.w, tw)}%`,
+                            height: `${pct(box.h, th)}%`,
+                            maxWidth: 'none',
+                          }}
+                        />
+                      )}
+                    </div>
                   );
                 })()}
 
@@ -791,30 +987,81 @@ export default function ImageEditorModal({
                     })}
                   </>
                 )}
+
+                {/* La imagen como objeto: marco fino + 8 tiradores (como Corel) */}
+                {box && !pickingColor && (
+                  <>
+                    <div
+                      data-caja="imagen"
+                      className="pointer-events-none absolute"
+                      style={{
+                        left: `${pct(box.x, tw)}%`,
+                        top: `${pct(box.y, th)}%`,
+                        width: `${pct(box.w, tw)}%`,
+                        height: `${pct(box.h, th)}%`,
+                        border: '1px solid rgba(255,255,255,0.95)',
+                        boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
+                      }}
+                    />
+                    {TIRADORES.map(([h, fx, fy, cur]) => (
+                      <div
+                        key={h}
+                        data-tirador={h}
+                        onPointerDown={onBoxHandleDown(h)}
+                        className="absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+                        style={{
+                          left: `${pct(box.x + box.w * fx, tw)}%`,
+                          top: `${pct(box.y + box.h * fy, th)}%`,
+                          cursor: cur,
+                        }}
+                        title={h.length === 2
+                          ? 'Esquina: agranda o achica parejo · Alt = libre · Shift = desde el centro'
+                          : 'Lado: estira la imagen · Shift = desde el centro'}
+                      >
+                        <span className="block h-2 w-2 border border-black bg-white" />
+                      </div>
+                    ))}
+                  </>
+                )}
                 </div>
 
-                {/* Badge de zoom (fuera del area transformada) */}
-                <div className="pointer-events-auto absolute bottom-2 right-2 flex items-center gap-1 rounded bg-ink-900/80 px-2 py-1 text-[10px] text-ink-200 backdrop-blur">
+                {/* Zoom: fijo en la esquina del área (no se mueve con la vista) */}
+                <div
+                  data-vista="zoom"
+                  className="pointer-events-auto absolute bottom-2 right-2 flex cursor-default items-center gap-1 rounded bg-ink-900/85 px-2 py-1 text-[11px] text-ink-200 backdrop-blur"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  {zoom > 1.001 && (
+                    <span className="mr-1 text-ink-300">Arrastrá para moverte</span>
+                  )}
                   <button
-                    onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.max(1, z / 1.5)); if (zoom / 1.5 <= 1.001) setPan({ x: 0, y: 0 }); }}
-                    className="rounded px-1 hover:bg-ink-700"
-                    title="Zoom out"
+                    type="button"
+                    data-zoom="menos"
+                    onClick={(e) => { e.stopPropagation(); zoomTo(zoom / 1.5); }}
+                    disabled={zoom <= 1.001}
+                    className="rounded px-1.5 hover:bg-ink-700 disabled:opacity-30"
+                    title="Alejar"
                   >−</button>
-                  <span className="min-w-[3em] text-center">{(zoom * 100).toFixed(0)}%</span>
+                  <span data-zoom="valor" className="min-w-[3.2em] text-center">{(zoom * 100).toFixed(0)}%</span>
                   <button
-                    onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.min(8, z * 1.5)); }}
-                    className="rounded px-1 hover:bg-ink-700"
-                    title="Zoom in"
+                    type="button"
+                    data-zoom="mas"
+                    onClick={(e) => { e.stopPropagation(); zoomTo(zoom * 1.5); }}
+                    disabled={zoom >= ZOOM_MAX - 0.001}
+                    className="rounded px-1.5 hover:bg-ink-700 disabled:opacity-30"
+                    title="Acercar (también con la rueda del mouse, hacia donde apuntás)"
                   >+</button>
                   {zoom > 1.001 && (
                     <button
-                      onClick={(e) => { e.stopPropagation(); setZoom(1); setPan({ x: 0, y: 0 }); }}
-                      className="rounded px-1 hover:bg-ink-700"
-                      title="Reset"
-                    >×</button>
+                      type="button"
+                      data-zoom="entero"
+                      onClick={(e) => { e.stopPropagation(); zoomTo(1); }}
+                      className="rounded px-1.5 hover:bg-ink-700"
+                      title="Volver a ver el casillero entero"
+                    >Ver entero</button>
                   )}
                 </div>
-              </div>
+              </>
               );
             })()}
           </div>
@@ -941,6 +1188,107 @@ export default function ImageEditorModal({
                   />
                 </label>
               </div>
+            </div>
+
+            {/* Tamano de la imagen (agrandar / achicar / deformar) */}
+            <div data-panel="tamano-imagen">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-300">
+                  Tamaño de la imagen
+                </h4>
+                {box && stretch !== 1 && (
+                  <button
+                    data-accion="proporcion-original"
+                    onClick={() => applyBox(restoreAspect(box, aspectFromImg))}
+                    className="rounded border border-ink-700 px-2 py-0.5 text-[10px] text-ink-200 hover:bg-ink-700"
+                    title="Deja de deformarla: vuelve a la proporción del archivo"
+                  >
+                    Sin deformar
+                  </button>
+                )}
+              </div>
+              {box ? (
+                <>
+                  <div className="mt-1 grid grid-cols-2 gap-2">
+                    {[['w', 'Ancho mm'], ['h', 'Alto mm']].map(([campo, rotulo]) => (
+                      <label key={campo} className="text-[10px] text-ink-400">
+                        {rotulo}
+                        <span className="mt-0.5 flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-paso={`${campo}-menos`}
+                            onClick={() => stepSize(campo, -0.5)}
+                            className="h-6 w-6 shrink-0 rounded border border-ink-700 bg-ink-800 text-center text-sm leading-none text-ink-200 hover:border-accent-500 hover:text-white"
+                            title="Medio milímetro menos"
+                          >−</button>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            data-campo={campo === 'w' ? 'ancho-imagen' : 'alto-imagen'}
+                            value={sizeDraft[campo] ?? (campo === 'w' ? box.w : box.h).toFixed(1)}
+                            onChange={(e) => setSizeDraft((d) => ({ ...d, [campo]: e.target.value }))}
+                            onFocus={(e) => e.target.select()}
+                            onBlur={(e) => { if (sizeDraft[campo] != null) commitSize(campo, e.target.value); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                            className="w-full min-w-0 rounded border border-ink-700 bg-ink-800 px-1 py-1 text-center text-sm text-ink-100 outline-none focus:border-accent-500"
+                          />
+                          <button
+                            type="button"
+                            data-paso={`${campo}-mas`}
+                            onClick={() => stepSize(campo, 0.5)}
+                            className="h-6 w-6 shrink-0 rounded border border-ink-700 bg-ink-800 text-center text-sm leading-none text-ink-200 hover:border-accent-500 hover:text-white"
+                            title="Medio milímetro más"
+                          >+</button>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[11px] text-ink-200">
+                    <input
+                      type="checkbox"
+                      data-campo="mantener-proporcion"
+                      checked={keepAspect}
+                      onChange={(e) => setKeepAspect(e.target.checked)}
+                      className="cursor-pointer"
+                    />
+                    Mantener la proporción (no deformar)
+                  </label>
+                  <div className="mt-1.5 flex gap-1.5">
+                    <button
+                      data-accion="estirar-celda"
+                      onClick={() => applyBox({ x: 0, y: 0, w: tw, h: th })}
+                      className="flex-1 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[10px] text-ink-200 hover:bg-ink-700"
+                      title="Deforma la imagen lo justo para que llene toda la celda, de borde a borde"
+                    >
+                      Estirar a la celda
+                    </button>
+                    {cutBox && (
+                      <button
+                        data-accion="estirar-corte"
+                        onClick={() => applyBox(cutBox)}
+                        className="flex-1 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[10px] text-ink-200 hover:bg-ink-700"
+                        title="Deforma la imagen lo justo para que termine en la línea de corte; lo de afuera lo rellena el método elegido"
+                      >
+                        Estirar al corte
+                      </button>
+                    )}
+                  </div>
+                  {stretch !== 1 && (
+                    <p data-aviso="deformada" className="mt-1 text-[10px] text-amber-300">
+                      Deformada: {Math.abs(deformPct) < 0.05 ? 'menos de 0,1' : Math.abs(deformPct).toFixed(1).replace('.', ',')} % más {deformPct > 0 ? 'ancha' : 'alta'} que el original.
+                    </p>
+                  )}
+                  <p className="mt-1 text-[10px] text-ink-500">
+                    En la imagen: tirá de una <b>esquina</b> para agrandar o achicar parejo, o de un <b>lado</b> para
+                    estirarla. Alt = libre · Shift = desde el centro · Ctrl = sin imán.
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 text-[10px] text-ink-500">
+                  Con este método de relleno la imagen no se estira a mano. Elegí otro
+                  (por ejemplo «Encoger / agrandar + bleed») para usar los tiradores.
+                </p>
+              )}
             </div>
 
             {/* Posicion */}
@@ -1191,7 +1539,7 @@ export default function ImageEditorModal({
                       <span className="flex items-center gap-1">
                         <input
                           type="number" min="10" max={shrinkMax} step="0.5"
-                          value={Math.min(shrinkPercent, shrinkMax)}
+                          value={Math.round(Math.min(shrinkPercent, shrinkMax) * 10) / 10}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
                             if (Number.isFinite(v)) setShrinkPercent(Math.max(10, Math.min(shrinkMax, Math.round(v * 2) / 2)));
@@ -1430,7 +1778,12 @@ export default function ImageEditorModal({
   );
 }
 
-function methodConfig({ method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, offsetMm }) {
+// `stretch` (deformar) vale para cualquier método: la imagen se estira antes.
+function methodConfig({ stretch, ...resto }) {
+  return { ...metodoBase(resto), stretch };
+}
+
+function metodoBase({ method, stripPx, color, shrinkPercent, shrinkFillMode, centerRectMm, cropPercent, radialStyle, edgeGrowStyle, offsetMm }) {
   switch (method) {
     case 'replicate':
       return { method, stripPx, offsetMm };

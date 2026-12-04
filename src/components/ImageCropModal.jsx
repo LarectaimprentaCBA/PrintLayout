@@ -43,7 +43,7 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
-export default function ImageCropModal({ open, image, onApply, onApplyAll, sheetImages = [], samePdfImages = [], getPlacement, onClose }) {
+export default function ImageCropModal({ open, image, onApply, onApplyAll, sheetImages = [], samePdfImages = [], getPlacement, onClose, applyAllHint = null }) {
   const W = image?.width ?? 0;
   const H = image?.height ?? 0;
   // Cantidad de imagenes en la hoja (para "aplicar a todas"). Incluye la actual.
@@ -521,7 +521,13 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     setBulkProgress({ done: 0, total: targets.length });
     try {
       const entries = [];
-      for (const img of targets) {
+      for (const item of targets) {
+        // Una imagen puede venir "sin abrir" (solo con cargar()): se abre acá,
+        // de a una, para no tener todas en memoria a la vez.
+        let img = item;
+        if (!img?.dataUrl && typeof img?.cargar === 'function') {
+          try { img = await img.cargar(); } catch { img = null; }
+        }
         const sw = img?.width || 0;
         const sh = img?.height || 0;
         if (!img?.dataUrl || sw < 2 || sh < 2) {
@@ -1187,7 +1193,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                 onClick={() => handleApplyAll(sheetImages)}
                 disabled={busy || (mode === 'poly' && (!polyClosed || poly.length < 3))}
                 className="rounded border border-accent-500 bg-accent-500/15 px-4 py-1.5 font-medium text-accent-200 hover:bg-accent-500/25 disabled:opacity-50"
-                title={`Aplica este mismo recorte a TODAS las ${sheetCount} imágenes de la hoja/documento. Se puede deshacer con Ctrl+Z.`}
+                title={applyAllHint || `Aplica este mismo recorte a TODAS las ${sheetCount} imágenes de la hoja/documento. Se puede deshacer con Ctrl+Z.`}
               >
                 {busy ? 'Procesando…' : `Aplicar a todas (${sheetCount})`}
               </button>

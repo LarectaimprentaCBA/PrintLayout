@@ -2,7 +2,10 @@
 // publicó) al lado de la instalada, para mirar cambios de aspecto antes de
 // publicarlos. Se usa así (lo hace el acceso directo del Escritorio):
 //
-//   electron -r scripts/vista-previa.cjs .
+//   electron -r "C:\Users\4\Desktop\PrintLayout\scripts\vista-previa.cjs" .
+//
+// OJO: la ruta del -r va COMPLETA. Con una ruta relativa Electron no carga ni
+// este archivo ni la app: se queda colgado mostrando un cartel de error.
 //
 // Qué garantiza:
 //   · Trabaja sobre una COPIA de las pestañas abiertas, en una carpeta temporal
