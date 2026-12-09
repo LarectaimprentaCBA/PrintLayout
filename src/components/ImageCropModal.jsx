@@ -342,7 +342,10 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    dragRef.current = { type: 'polyVertex', idx };
+    // Se guarda de dónde se lo agarró: el punto no pega un salto hasta el mouse.
+    const p = pointerToImage(e);
+    const pt = poly[idx];
+    dragRef.current = { type: 'polyVertex', idx, dx: pt ? pt.x - p.x : 0, dy: pt ? pt.y - p.y : 0 };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
   }
@@ -390,8 +393,8 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         W, H, shift: e.shiftKey, alt: e.altKey,
       }));
     } else if (d.type === 'polyVertex') {
-      const nx = clamp(p.x, 0, W);
-      const ny = clamp(p.y, 0, H);
+      const nx = clamp(p.x + (d.dx || 0), 0, W);
+      const ny = clamp(p.y + (d.dy || 0), 0, H);
       setPoly((prev) =>
         prev.map((pt, i) => (i === d.idx ? { x: nx, y: ny } : pt)),
       );
@@ -739,9 +742,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   const uy = u * (sx / sy);
   const handleSize = 9 * u;   // tirador de 9 px
   const handleH = 9 * uy;
-  const vertexRY = 5 * uy;
+  const vertexRY = 6.5 * uy;
   const strokeWidth = u;      // línea de corte de 1 px
-  const vertexR = 5 * u;
+  const vertexR = 6.5 * u;      // punto de la forma libre (a la vista)
+  const vertexGrab = 15 * u;    // zona para agarrarlo: bastante más grande que el punto
+  const vertexGrabY = 15 * uy;
   const dash = `${5 * u} ${5 * u}`;
 
   return (
@@ -1057,6 +1062,9 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                 viewBox={`0 0 ${W} ${H}`}
                 preserveAspectRatio="none"
                 className="absolute inset-0 h-full w-full"
+                // Sin recortar lo que asoma: un punto o tirador justo en el borde de la
+                // imagen se ve entero y se puede agarrar también del lado de afuera.
+                style={{ overflow: 'visible' }}
                 onClick={onSvgClick}
                 onDoubleClick={onSvgDblClick}
               >
@@ -1270,7 +1278,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                           x2={next.x}
                           y2={next.y}
                           stroke="transparent"
-                          strokeWidth={vertexR * 1.4}
+                          strokeWidth={8 * u}
                           style={{ cursor: 'copy' }}
                           onClick={(e) => onEdgeClick(e, i)}
                         />
@@ -1278,19 +1286,35 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                     })}
                     {/* Vertices */}
                     {!deformTool && poly.map((p, i) => (
-                      <ellipse
-                        key={`v-${i}`}
-                        cx={p.x}
-                        cy={p.y}
-                        rx={vertexR}
-                        ry={vertexRY}
-                        fill={i === 0 && !polyClosed ? '#fbbf24' : '#7dd3fc'}
-                        stroke="#0c4a6e"
-                        strokeWidth={strokeWidth * 0.6}
-                        style={{ cursor: 'grab' }}
-                        onPointerDown={(e) => startDragVertex(e, i)}
-                        onDoubleClick={(e) => onVertexDblClick(e, i)}
-                      />
+                      <g key={`v-${i}`} data-punto={i}>
+                        {/* Zona de agarre amplia e invisible (solo con la forma ya cerrada:
+                            mientras se dibuja, un clic cerca tiene que poder poner otro punto). */}
+                        {polyClosed && (
+                          <ellipse
+                            data-agarre="punto"
+                            cx={p.x}
+                            cy={p.y}
+                            rx={vertexGrab}
+                            ry={vertexGrabY}
+                            fill="transparent"
+                            style={{ cursor: 'grab' }}
+                            onPointerDown={(e) => startDragVertex(e, i)}
+                            onDoubleClick={(e) => onVertexDblClick(e, i)}
+                          />
+                        )}
+                        <ellipse
+                          cx={p.x}
+                          cy={p.y}
+                          rx={vertexR}
+                          ry={vertexRY}
+                          fill={i === 0 && !polyClosed ? '#fbbf24' : '#ffffff'}
+                          stroke="#0284c7"
+                          strokeWidth={strokeWidth * 2}
+                          style={{ cursor: 'grab' }}
+                          onPointerDown={(e) => startDragVertex(e, i)}
+                          onDoubleClick={(e) => onVertexDblClick(e, i)}
+                        />
+                      </g>
                     ))}
                   </g>
                 )}
