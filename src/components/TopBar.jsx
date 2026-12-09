@@ -428,6 +428,7 @@ export default function TopBar({
   onOpenTemplates,
   onOpenRotulos,
   onEditRotulos,
+  onEditStickerCuts,
   onOpenPdfToImage,
   onOpenPdfEdit,
   onRepairPdf,
@@ -532,6 +533,17 @@ export default function TopBar({
               footer={onBladeOffsetChange ? <BladeOffsetRow value={bladeOffsetMm} onChange={onBladeOffsetChange} /> : null}
             />
           </div>
+          {onEditStickerCuts && (
+            <button
+              type="button"
+              data-accion="cambiar-cortes"
+              onClick={onEditStickerCuts}
+              title="Cambiar el papel o cómo se corta cada hoja de este PDF"
+              className="rounded-md border border-accent-500/50 bg-accent-500/10 px-2.5 py-1 text-xs text-accent-200 hover:bg-accent-500/20"
+            >
+              Cambiar cortes
+            </button>
+          )}
           {onEditRotulos && (
             <button
               type="button"
@@ -724,7 +736,7 @@ export default function TopBar({
             </label>
           )}
 
-          {!template?.freeSheet && (
+          {!template?.freeSheet && !template?.stickers && (
           <div
             className={`flex items-center gap-2 ${fitDisabled ? 'opacity-40' : ''}`}
             title="Cómo entran las fotos en las celdas"

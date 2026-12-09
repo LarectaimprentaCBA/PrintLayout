@@ -14,6 +14,7 @@ const paperPresetsStore = require('./paper-presets-store.cjs');
 const paperPresetsSync = require('./paper-presets-sync.cjs');
 const workStatesStore = require('./work-states-store.cjs');
 const jobsStore = require('./jobs-store.cjs');
+const stickerPdfStore = require('./sticker-pdf-store.cjs');
 const openTabsStore = require('./open-tabs-store.cjs');
 const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
@@ -439,7 +440,8 @@ ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName }) => {
     if (result.canceled || !result.filePath) {
       return { canceled: true };
     }
-    const body = { ...payload, savedAt: new Date().toISOString() };
+    // PDF de stickers: el archivo que se lleva a otra PC va con el PDF adentro.
+    const body = { ...stickerPdfStore.embedInJob(payload), savedAt: new Date().toISOString() };
     // Si el usuario escribió "carpeta\archivo" (o eligió una carpeta que aún no
     // existe), la creamos nosotros. Así puede armar la carpeta desde el campo
     // "Nombre" sin usar el botón "Nueva carpeta" del diálogo de Windows, que a
@@ -470,7 +472,7 @@ ipcMain.handle('jobs:open-from-file', async () => {
     }
     const filePath = result.filePaths[0];
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const job = JSON.parse(raw);
+    const job = stickerPdfStore.extractFromJob(JSON.parse(raw));
     return { ok: true, path: filePath, job };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -483,7 +485,7 @@ ipcMain.handle('jobs:load-from-path', async (_evt, { path: filePath }) => {
   try {
     if (!filePath) return { ok: false, error: 'path vacio' };
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const job = JSON.parse(raw);
+    const job = stickerPdfStore.extractFromJob(JSON.parse(raw));
     return { ok: true, path: filePath, job };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -562,7 +564,7 @@ ipcMain.handle('jobs:save-to-path', async (_evt, { path: filePath, payload }) =>
     // Crear la carpeta destino si no existe (p. ej. la subcarpeta "Pedidos" del
     // modo de entrega en carpeta del intake).
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const body = { ...payload, savedAt: new Date().toISOString() };
+    const body = { ...stickerPdfStore.embedInJob(payload), savedAt: new Date().toISOString() };
     const json = JSON.stringify(body);
     fs.writeFileSync(filePath, json, 'utf-8');
     // Verificar el DERIVADO: el archivo en disco debe pesar lo mismo que lo que
@@ -823,6 +825,39 @@ ipcMain.handle('templates:parse-pdf', async (_evt, payload) => {
     return { ok: false, error: err.message };
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+// PDF de stickers del cliente: por cada hoja, su tamaño y las líneas de corte que
+// el cliente haya dibujado (contornos de solo trazo). No modifica el PDF.
+ipcMain.handle('stickers:store-pdf', (_evt, payload) => {
+  try {
+    const bytes = payload?.bytes ?? payload;
+    return { ok: true, id: stickerPdfStore.store(Buffer.from(bytes)) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('stickers:load-pdf', (_evt, id) => {
+  try {
+    return stickerPdfStore.read(id);
+  } catch {
+    return null;
+  }
+});
+// Lee el PDF ya guardado (por id): tamaño de cada hoja + líneas de corte del cliente.
+ipcMain.handle('stickers:parse-pdf', async (_evt, payload) => {
+  try {
+    const file = stickerPdfStore.pathOf(payload?.id);
+    if (!file || !fs.existsSync(file)) return { ok: false, error: 'No se encuentra el PDF.' };
+    const { stdout } = await runPython('parse_sticker_pdf.py', { args: [file] });
+    try {
+      return JSON.parse(stdout.trim());
+    } catch (e) {
+      return { ok: false, error: `Salida inválida del lector: ${e.message}` };
+    }
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 });
 
@@ -2646,6 +2681,16 @@ app.whenReady().then(() => {
   // no armamos nada (la primera instancia es la que corre).
   if (!gotSingleInstanceLock) return;
   createWindow();   // se crea oculta (show:false); más abajo se decide si se muestra
+  // Limpieza de los PDF de stickers que ya no usa nadie (ni pestañas ni trabajos).
+  setTimeout(() => {
+    try {
+      const ud = app.getPath('userData');
+      const refs = [path.join(ud, 'open-tabs.json')];
+      const jobsDir = path.join(ud, 'jobs');
+      if (fs.existsSync(jobsDir)) for (const f of fs.readdirSync(jobsDir)) refs.push(path.join(jobsDir, f));
+      stickerPdfStore.purge(refs);
+    } catch {}
+  }, 60000);
   createTray();     // ícono en la bandeja
 
   // "Imprimir con PrintLayout" (clic derecho de Windows). Registramos el

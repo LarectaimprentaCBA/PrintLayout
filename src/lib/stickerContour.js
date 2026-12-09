@@ -40,6 +40,7 @@ export async function computeStickerContour(fileOrBlob, {
   alphamax = 1.0,
   opttolerance = 0.2,
   detectHoles = true,
+  maxDim,
 } = {}) {
   // detectHoles on (default): saca también el fondo ENCERRADO por el diseño (el
   // aro como banda, los contadores de las letras como huecos) para que la sangría
@@ -50,10 +51,10 @@ export async function computeStickerContour(fileOrBlob, {
   // LLENA y sólida, así el trazado sigue el borde de afuera (el óvalo/línea que
   // dibujó el usuario) sin engancharse del dibujo interno. Clave para líneas finas.
   const maskedBlob = await solidBgRemoval(fileOrBlob, {
-    tolerance, detectHoles, defringe: true,
+    tolerance, detectHoles, defringe: true, maxDim,
   })
   const result = await traceContour(maskedBlob, {
-    engine, threshold, turdsize, alphamax, opttolerance,
+    engine, threshold, turdsize, alphamax, opttolerance, maxDim,
     pathomit: Math.max(2, turdsize), // ImageTracer: descarta paths chicos
   })
   const W = result.width

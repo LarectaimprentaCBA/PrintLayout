@@ -25,13 +25,14 @@ async function tracePotraceViaIPC(blob, opts) {
 // (se cachea por imagen), pero el corte sale donde corresponde.
 const MAX_TRACE_DIM = 1400
 
-async function buildAlphaMaskCanvas(blob, threshold = 128) {
+async function buildAlphaMaskCanvas(blob, threshold = 128, maxDim = MAX_TRACE_DIM) {
   const bitmap = await createImageBitmap(blob)
   let { width, height } = bitmap
   const longSide = Math.max(width, height)
   let scale = 1
-  if (longSide > MAX_TRACE_DIM) {
-    scale = MAX_TRACE_DIM / longSide
+  const tope = maxDim > 0 ? maxDim : MAX_TRACE_DIM
+  if (longSide > tope) {
+    scale = tope / longSide
     width = Math.round(width * scale)
     height = Math.round(height * scale)
   }
@@ -105,10 +106,11 @@ export async function traceWithPotrace(blob, opts = {}) {
     turdsize = 2,
     alphamax = 1.0,
     opttolerance = 0.2,
+    maxDim,
   } = opts
 
   // Máscara B/N en el renderer; se manda como PNG al main para potrace.
-  const { canvas } = await buildAlphaMaskCanvas(blob, threshold)
+  const { canvas } = await buildAlphaMaskCanvas(blob, threshold, maxDim)
   const maskBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
   if (!maskBlob) throw new Error('No se pudo serializar la máscara a PNG.')
 

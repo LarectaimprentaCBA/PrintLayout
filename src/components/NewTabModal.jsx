@@ -30,6 +30,7 @@ export default function NewTabModal({
   onToggleOficial,
   onCreateGrid,
   onBlankSheet,
+  onStickerPdf,
   onAutoPack,
   onCountPack,
   onMultiSize,
@@ -216,6 +217,20 @@ export default function NewTabModal({
                   </svg>
                 )}
                 onClick={handleOption(onBlankSheet)}
+              />
+            )}
+            {onStickerPdf && (
+              <OptionCard
+                title="PDF del cliente para cortar"
+                subtitle="Stickers ya armados en varias hojas: se imprimen a tamaño exacto y se cortan por su línea o por el contorno"
+                icon={(
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <rect x="4" y="3" width="16" height="18" rx="1.5" />
+                    <circle cx="9.5" cy="9" r="2.6" strokeDasharray="1.6 1.4" />
+                    <rect x="12.5" y="13" width="5" height="5" rx="1.2" strokeDasharray="1.6 1.4" />
+                  </svg>
+                )}
+                onClick={onStickerPdf}
               />
             )}
             <OptionCard

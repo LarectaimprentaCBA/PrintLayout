@@ -3,6 +3,7 @@ import LabelTextPanel from './LabelTextPanel.jsx';
 import {
   totalCells,
   hasCuts,
+  cutsForPage,
   findCellPageInfo,
   cellsHomogeneous,
   fixedPageCount,
@@ -11,6 +12,7 @@ import {
 } from '../lib/templates.js';
 import { readImageFiles } from '../lib/images.js';
 import { isTagSheet, tagSheetInfo, normTagHole, tagBackLayout } from '../lib/tagSheets.js';
+import { isStickerSheet } from '../lib/stickerSheets.js';
 import SidebarImageItem from './SidebarImageItem.jsx';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
@@ -116,6 +118,8 @@ export default function PropertiesSidebar({
   onSetTagBackLayout,
   labelTextPanel = null,
   onUpdateTemporal,
+  currentPage,
+  onEditStickerCuts,
   onApplyContour,
   contourDirty = false,
   contourComputing = false,
@@ -289,6 +293,39 @@ export default function PropertiesSidebar({
         onChange={handleSinglePick}
       />
 
+      {isStickerSheet(template) && (
+        <div className="border-b border-ink-700 px-3 py-2.5" data-panel="stickers">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-300">PDF del cliente</h2>
+          <p className="mt-1.5 text-xs text-ink-400">
+            {template.stickers.pageCount} {template.stickers.pageCount === 1 ? 'hoja' : 'hojas'} de{' '}
+            {Math.round(template.stickers.artWmm)} × {Math.round(template.stickers.artHmm)} mm, a tamaño exacto y
+            centradas en el papel.
+          </p>
+          <ul className="mt-2 space-y-0.5 text-xs">
+            {(template.cortesPorPagina || []).map((c, i) => (
+              <li
+                key={i}
+                className={`flex justify-between rounded px-1.5 py-0.5 ${i === (currentPage ?? 0) ? 'bg-ink-800 text-ink-100' : 'text-ink-300'}`}
+              >
+                <span>Hoja {i + 1}</span>
+                <span className={c.length ? 'text-accent-400' : 'text-ink-500'}>
+                  {c.length ? `${c.length} ${c.length === 1 ? 'corte' : 'cortes'}` : 'sin corte'}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {onEditStickerCuts && (
+            <button
+              type="button"
+              onClick={onEditStickerCuts}
+              className="mt-2.5 w-full rounded border border-accent-500/40 bg-accent-500/10 px-2 py-1.5 text-[11px] font-medium text-accent-200 hover:bg-accent-500/20"
+            >
+              Cambiar papel o cortes…
+            </button>
+          )}
+        </div>
+      )}
+      {!isStickerSheet(template) && (<>
       <div className="flex items-center justify-between border-b border-ink-700 px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-300">
           {isTagSheet(template) ? 'Logo del cliente' : `Imágenes (${images?.length ?? 0})`}
@@ -370,6 +407,7 @@ export default function PropertiesSidebar({
           </ul>
         )}
       </div>
+      </>)}
 
       <div className="shrink-0 border-t border-ink-700 px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-300">
@@ -594,7 +632,7 @@ export default function PropertiesSidebar({
                 </dd>
               </div>
             )}
-            <div className="flex items-center justify-between">
+            <div className={isStickerSheet(template) ? 'hidden' : 'flex items-center justify-between'}>
               <dt className="text-ink-400">Doble faz</dt>
               <dd className="flex items-center gap-2">
                 <span className={template.doubleSided ? 'text-accent-400' : 'text-ink-500'}>
@@ -750,7 +788,13 @@ export default function PropertiesSidebar({
             <div className="flex justify-between">
               <dt className="text-ink-400">Cortes</dt>
               <dd>
-                {hasCuts(template) ? (
+                {isStickerSheet(template) ? (
+                  <span className={cutsForPage(template, currentPage ?? 0).length ? 'text-accent-400' : 'text-ink-500'}>
+                    {cutsForPage(template, currentPage ?? 0).length
+                      ? `${cutsForPage(template, currentPage ?? 0).length} en esta hoja`
+                      : 'esta hoja no se corta'}
+                  </span>
+                ) : hasCuts(template) ? (
                   <span className="text-accent-400">
                     {template.cortes.length} {template.cortes.length === 1 ? 'línea de corte' : 'líneas de corte'}
                   </span>
@@ -762,7 +806,9 @@ export default function PropertiesSidebar({
             <div className="flex items-center justify-between">
               <dt className="text-ink-400">Margen marcas</dt>
               <dd className="flex items-center gap-2">
-                {template.temporal && onUpdateTemporal ? (
+                {isStickerSheet(template) ? (
+                  <span>{template.markMarginMm ?? 10} mm</span>
+                ) : template.temporal && onUpdateTemporal ? (
                   <NumberMmInput
                     value={template.markMarginMm ?? 0}
                     onChange={(v) => onUpdateTemporal({ markMarginMm: v })}
@@ -783,7 +829,7 @@ export default function PropertiesSidebar({
                 )}
               </dd>
             </div>
-            {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && (
+            {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && !isStickerSheet(template) && (
               <>
                 <div className="flex items-center justify-between">
                   <dt className="text-ink-400">Margen corte</dt>
@@ -921,7 +967,7 @@ export default function PropertiesSidebar({
             )}
               </PanelSection>
             )}
-            {(onChangeWhiteBorder || onChangeBorderLine) && !template.dobble && (
+            {(onChangeWhiteBorder || onChangeBorderLine) && !template.dobble && !isStickerSheet(template) && (
               <PanelSection id="marco" title="Marco de las fotos" summary={resumenMarco(template)}>
             {onChangeWhiteBorder && !template.dobble && (
               <div className="flex items-center justify-between">
@@ -1041,7 +1087,7 @@ export default function PropertiesSidebar({
                 cantidad): ofrecer guardar como plantilla permanente. Si la
                 tab vino de una plantilla guardada (sourceTemplateId), el
                 boton no aparece porque ya existe en el store. */}
-            {template.tabBacked && !template.sourceTemplateId && onSaveTemporal && (
+            {template.tabBacked && !template.sourceTemplateId && onSaveTemporal && !isStickerSheet(template) && (
               <button
                 type="button"
                 onClick={() => onSaveTemporal(template)}
@@ -1764,12 +1810,17 @@ function resumenHoja(template) {
   const n = totalCells(template);
   const que = isTagSheet(template) ? (n === 1 ? 'lugar para el logo' : 'lugares para el logo') : (n === 1 ? 'celda' : 'celdas');
   const sizes = cellSizeSummary(template);
+  if (isStickerSheet(template)) return `papel de ${hoja}`;
   if (!n) return `${hoja} · sin celdas`;
   if (sizes.length === 1) return `${hoja} · ${n} ${que} de ${formatMm(sizes[0].w)} × ${formatMm(sizes[0].h)} mm`;
   return `${hoja} · ${n} ${que}${sizes.length > 1 ? ` de ${sizes.length} tamaños` : ''}`;
 }
 
 function resumenCorte(template) {
+  if (isStickerSheet(template)) {
+    const hojas = (template.cortesPorPagina || []).filter((c) => c.length > 0).length;
+    return hojas ? `${hojas} ${hojas === 1 ? 'hoja con corte' : 'hojas con corte'}` : 'sin corte';
+  }
   if (!hasCuts(template)) return 'sin corte';
   const n = template.cortes.length;
   const forma = isTagSheet(template) ? 'Tags'

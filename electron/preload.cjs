@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('printlayout', {
+  // PDF de stickers del cliente (el archivo se guarda aparte, por id).
+  stickers: {
+    storePdf: (bytes) => ipcRenderer.invoke('stickers:store-pdf', { bytes }),
+    loadPdf: (id) => ipcRenderer.invoke('stickers:load-pdf', id),
+    parsePdf: (id) => ipcRenderer.invoke('stickers:parse-pdf', { id }),
+  },
   version: '0.2.0',
   // Registro de diagnóstico temporal (bugs de uso intermitentes). Fire-and-forget.
   debug: {

@@ -4,6 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { pageBackground } from './templates.js';
 import { regionRenderSize } from './pdfRegion.js';
+import { stickerPdfKey, stickerPdfBytes } from './stickerPdfStore.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -263,6 +264,43 @@ export async function renderPdfPage1Preview(template, dpi = 96, pageIndex = 0) {
     canvas.height = Math.ceil(viewport.height);
     const ctx = canvas.getContext('2d');
     await page.render({ canvasContext: ctx, viewport }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    cache.set(key, dataUrl);
+    return dataUrl;
+  } finally {
+    doc.destroy();
+  }
+}
+
+// PDF de STICKERS: la hoja `pageIndex` (0 = primera) tal como queda en el papel:
+// papel blanco con la página del PDF a tamaño exacto, corrida a su lugar.
+export async function renderStickerSheetPreview(template, pageIndex = 0, dpi = 96) {
+  const st = template?.stickers;
+  const pdfKey = stickerPdfKey(template);
+  if (!pdfKey) return null;
+  const key = `stk:${pdfKey}:${pageIndex}:${dpi}:${template.pageWidthMm}x${template.pageHeightMm}:${st.offsetXmm},${st.offsetYmm}`;
+  if (cache.has(key)) return cache.get(key);
+  // pdf.js se queda con el buffer que recibe: se le da una copia.
+  const doc = await pdfjsLib.getDocument({ data: (await stickerPdfBytes(template)).slice() }).promise;
+  try {
+    if (doc.numPages < pageIndex + 1) return null;
+    const page = await doc.getPage(pageIndex + 1);
+    const k = dpi / 25.4; // px por mm
+    const viewport = page.getViewport({ scale: dpi / 72 });
+    const arte = document.createElement('canvas');
+    arte.width = Math.ceil(viewport.width);
+    arte.height = Math.ceil(viewport.height);
+    const actx = arte.getContext('2d');
+    actx.fillStyle = '#ffffff';
+    actx.fillRect(0, 0, arte.width, arte.height);
+    await page.render({ canvasContext: actx, viewport }).promise;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(template.pageWidthMm * k);
+    canvas.height = Math.ceil(template.pageHeightMm * k);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(arte, st.offsetXmm * k, st.offsetYmm * k, st.artWmm * k, st.artHmm * k);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     cache.set(key, dataUrl);
     return dataUrl;

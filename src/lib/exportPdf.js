@@ -10,6 +10,7 @@ import {
   fixedPageCount,
   backRotate180,
   cutIdForPage,
+  cutsForPage,
   hasMixedOrientations,
   cellNeedsRotation,
 } from './templates.js';
@@ -21,6 +22,7 @@ import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from './contour/colorBleed.js';
 import { tagBackPlacements } from './tagSheets.js';
+import { stickerPdfKey, stickerPdfBytes } from './stickerPdfStore.js';
 import {
   hasLabelText, sheetOf, layoutLabel, placeLines, hexToRgb01, layoutBox, normRot, rotatePoint,
 } from './labelText.js';
@@ -504,6 +506,31 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     return embedded;
   }
 
+  // PDF de STICKERS del cliente: cada hoja del trabajo es una página de ese PDF,
+  // dibujada a tamaño exacto y corrida adentro del papel. Igual que en los tags,
+  // no es un "fondo con marcas": las marcas y el QR los dibuja la app.
+  const stickerB64 = stickerPdfKey(template);
+  async function stickerArtForPage(p) {
+    if (!stickerB64) return null;
+    // TODAS las hojas se traen en UNA sola llamada: así lo que comparten entre
+    // ellas (imágenes, tipografías; en los PDF de Corel, casi todo) se copia una
+    // vez. De a una hoja, cada una arrastraba una copia entera del archivo (un PDF
+    // de 50 MB y 8 hojas salía de 370 MB).
+    if (!ctx.stickerPages) {
+      ctx.stickerPages = (async () => {
+        try {
+          const src = await PDFDocument.load(await stickerPdfBytes(template));
+          const n = src.getPageCount();
+          return await doc.embedPdf(src, Array.from({ length: n }, (_, i) => i));
+        } catch (err) {
+          console.error('No se pudo embeber el PDF de stickers:', err);
+          return [];
+        }
+      })();
+    }
+    return (await ctx.stickerPages)[p] || null;
+  }
+
   const isMulti = fixedPageCount(template) !== null;
   // Para multi-page: cada hoja tiene sus propias celdas; pageCount fijo.
   // Para legacy: las mismas celdas se repiten; pageCount sale del array.
@@ -596,12 +623,26 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       }
     }
 
+    const stickerArt = await stickerArtForPage(p);
+    if (stickerArt) {
+      const st = template.stickers;
+      page.drawPage(stickerArt, {
+        x: offsetXpt + st.offsetXmm * MM_TO_PT,
+        y: pageH - offsetYpt - (st.offsetYmm + st.artHmm) * MM_TO_PT,
+        width: st.artWmm * MM_TO_PT,
+        height: st.artHmm * MM_TO_PT,
+      });
+    }
+    // Stickers: una hoja que no se corta sale limpia, sin marcas ni QR.
+    const hojaSinCorte = !!stickerB64 && cutsForPage(template, p).length === 0;
+
     // ¿Dibujar marcas de registro propias? Solo para plantillas SIN fondo propio
     // (grilla rápida / auto-pack con cortes generados) que van a cortarse en
     // plotter. Con fondo de PDF las marcas ya vienen embebidas. La negación del
     // dorso doble-faz evita dibujarlas dos veces. Se DIBUJAN AL FINAL (después de
     // las imágenes) para que ninguna celda de esquina las tape — ver abajo.
     const shouldDrawMarks = !bgPage
+      && !hojaSinCorte
       && drawMarks
       && typeof template.markMarginMm === 'number'
       && template.markMarginMm > 0
@@ -816,7 +857,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     // PROPIO QR (base, base-h2, base-h3…) → escaneás cada hoja y corta la suya.
     // Si el corte es el mismo en todas (grillas, por-tamaño), va el mismo QR.
     // Ausente (callers actuales) → no dibuja nada.
-    const qrTextForThisPage = qr && qr.text
+    const qrTextForThisPage = qr && qr.text && !hojaSinCorte
       ? (cutIdForPage(template, p) || qr.text)
       : null;
     if (qrTextForThisPage && !(template.doubleSided && face === 'back')) {

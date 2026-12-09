@@ -12,10 +12,11 @@ import {
 import { safeZoneCuts } from '../lib/safeZone.js';
 import { cellsToCircleCuts } from '../lib/grid.js';
 import { coverObjectPosition, coverCropRect, focalPoint } from '../lib/faceDetection.js';
-import { renderPdfPage1Preview, renderTagArtPreview } from '../lib/pdfPreview.js';
+import { renderPdfPage1Preview, renderTagArtPreview, renderStickerSheetPreview } from '../lib/pdfPreview.js';
 import { mirrorCutsX, classifyTagCuts, normTagHole, tagBackPlacements } from '../lib/tagSheets.js';
 import { qrMatrix, qrPlacementMm } from '../lib/exportPdf.js';
 import CellSlot from './CellSlot.jsx';
+import { isStickerSheet } from '../lib/stickerSheets.js';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
 import { isFixedShape } from '../lib/contour/fixedShape.js';
 import {
@@ -349,6 +350,8 @@ export default function LayoutCanvas({
   // Plancha de tags: el fondo es el ARTE de la cara que se está mirando (frente
   // o dorso), no un PDF con marcas. Se ve siempre, en las dos caras.
   const isTags = !!template?.tags?.pdfBase64;
+  // PDF de stickers del cliente: el fondo es la página del PDF de ESTA hoja.
+  const isStickers = isStickerSheet(template);
   const tagFace = isTags && face === 'back' ? 'back' : 'front';
   // Tags a los que la app les AGREGA el agujero (no lo traen dibujado): ahí va el
   // tirador para moverlo a mano. Corre antes del return de "sin plantilla".
@@ -372,9 +375,11 @@ export default function LayoutCanvas({
     if (!template) return;
     (async () => {
       try {
-        const url = isTags
-          ? await renderTagArtPreview(template, tagFace, 110)
-          : await renderPdfPage1Preview(template, 110, bgPageIndex);
+        const url = isStickers
+          ? await renderStickerSheetPreview(template, bgPageIndex, 110)
+          : isTags
+            ? await renderTagArtPreview(template, tagFace, 110)
+            : await renderPdfPage1Preview(template, 110, bgPageIndex);
         if (!cancelled) setPreviewUrl(url);
       } catch (err) {
         console.error('No se pudo renderizar el preview:', err);
@@ -383,7 +388,7 @@ export default function LayoutCanvas({
     return () => {
       cancelled = true;
     };
-  }, [template?.id, bgPageIndex, isTags, tagFace]);
+  }, [template?.id, bgPageIndex, isTags, tagFace, isStickers, template?.stickers?.pdfId, template?.pageWidthMm, template?.pageHeightMm, template?.stickers?.offsetXmm, template?.stickers?.offsetYmm]);
 
 
   if (!template) {
@@ -485,7 +490,7 @@ export default function LayoutCanvas({
                   />
                 </div>
               )))
-              : (showBackground || isTags) && previewUrl && (
+              : (showBackground || isTags || isStickers) && previewUrl && (
                 <img
                   src={previewUrl}
                   alt=""

@@ -128,7 +128,10 @@ export const SOLID_WORKING_DIM = 1400
  */
 export async function solidBgRemoval(fileOrBlob, opts = {}) {
   const bitmap = await createImageBitmap(fileOrBlob)
-  const scale = Math.min(1, SOLID_WORKING_DIM / Math.max(bitmap.width, bitmap.height))
+  // opts.maxDim: resolución de trabajo más alta para imágenes que son una HOJA
+  // entera (muchos stickers juntos), donde 1400 px dejaría cada sticker muy chico.
+  const tope = opts.maxDim > 0 ? opts.maxDim : SOLID_WORKING_DIM
+  const scale = Math.min(1, tope / Math.max(bitmap.width, bitmap.height))
   const w = Math.max(1, Math.round(bitmap.width * scale))
   const h = Math.max(1, Math.round(bitmap.height * scale))
   const canvas = document.createElement('canvas')

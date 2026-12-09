@@ -58,6 +58,8 @@ import { BUILTIN_PAPER_PRESETS } from './lib/grid.js';
 import { useLayoutEditor } from './hooks/useLayoutEditor.js';
 import { readImageFiles, readImageFile, readFilesToImages } from './lib/images.js';
 import FreeSheet from './components/FreeSheet.jsx';
+import StickerPdfModal from './components/StickerPdfModal.jsx';
+import { isStickerSheet } from './lib/stickerSheets.js';
 import { buildFreeSheetPdfBytes } from './lib/freeSheetPdf.js';
 import { packImagesByFixedDimension } from './lib/imagePacking.js';
 import { prepareIncomingImageFiles } from './lib/heic.js';
@@ -375,6 +377,10 @@ export default function App() {
   // File picker para "+ Subir PDF" cuando se invoca desde el canvas vacio
   // (la sidebar tiene su propio input interno).
   const blankPdfInputRef = useRef(null);
+  // PDF de stickers del cliente: el archivo elegido (o el del trabajo abierto,
+  // al tocar "Cambiar cortes") mientras está abierta la ventana.
+  const stickerPdfInputRef = useRef(null);
+  const [stickerPdf, setStickerPdf] = useState(null); // { name, bytes | pdfId, receta?, editing? }
   // File pickers para los flujos disparados desde NewTabModal (mismos handlers
   // que ya usa la sidebar, pero con inputs al margen del DOM de la sidebar
   // — asi el modal funciona aunque la sidebar deje de estar en Fase D).
@@ -1460,6 +1466,9 @@ export default function App() {
       // recalcula un efecto async (contourCutsByAssignments). NO los regeneramos
       // como rectángulos acá para no pisarlos.
       if (next.cutShape === 'contour') return { template: next };
+      // PDF de stickers: los cortes vienen del PDF / de la ventana de cortes, no
+      // de casilleros (no tiene). Acá no se regeneran.
+      if (isStickerSheet(next)) return { template: next };
       // Plancha de tags: el corte viene del PDF (silueta + agujero), no se arma
       // desde las celdas (que acá son los recuadros del logo).
       if (isTagSheet(next)) {
@@ -1758,6 +1767,52 @@ export default function App() {
       conQr: false,
       freeSheet: { items: [] },
     }, { name: 'Hoja en blanco', forceNew: true });
+  };
+
+  // PDF DE STICKERS DEL CLIENTE: se elige el archivo, la ventana arma los cortes
+  // de cada hoja y devuelve la plantilla lista (hoja = papel, arte centrado).
+  const handlePickStickerPdf = async (file) => {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      setNewTabModalOpen(false);
+      setStickerPdf({ name: file.name, bytes });
+    } catch (err) {
+      setToast({ kind: 'error', text: `No se pudo abrir el PDF: ${err.message}` });
+    }
+  };
+
+  const handleEditStickerCuts = () => {
+    const st = activeTab?.template?.stickers;
+    if (!st?.pdfId) return;
+    setStickerPdf({ name: activeTab.template.name || 'Stickers', pdfId: st.pdfId, receta: st.receta || {}, editing: true });
+  };
+
+  const handleConfirmStickerPdf = (tpl) => {
+    const src = stickerPdf;
+    setStickerPdf(null);
+    if (!tpl) return;
+    if (src?.editing) {
+      // Mismo trabajo: cambian papel y cortes; nombre y QR de corte se conservan.
+      updateActiveTab((tab) => (tab.template && isStickerSheet(tab.template) ? {
+        template: {
+          ...tab.template,
+          pageWidthMm: tpl.pageWidthMm,
+          pageHeightMm: tpl.pageHeightMm,
+          cortes: tpl.cortes,
+          cortesPorPagina: tpl.cortesPorPagina,
+          stickers: tpl.stickers,
+        },
+        isDirty: true,
+      } : {}));
+      return;
+    }
+    openInTab(tpl, { name: tpl.name, forceNew: true });
+    const n = tpl.cortesPorPagina.filter((c) => c.length > 0).length;
+    setToast({
+      kind: 'success',
+      text: `${tpl.pageCount} ${tpl.pageCount === 1 ? 'hoja lista' : 'hojas listas'}${n < tpl.pageCount ? ` (${n} con corte)` : ''}. Imprimí y después cortá: cada hoja lleva su QR.`,
+    });
   };
 
   // Deshacer / Rehacer de la hoja en blanco: la hoja lleva su propia historia y
@@ -4528,7 +4583,7 @@ export default function App() {
     }
     // Plancha de tags: el arte del frente y del dorso es fijo, así que siempre hay
     // algo para imprimir (el logo es opcional y va solo en el dorso).
-    if (!isTagSheet(selected) && !assignments?.some((id) => id !== null)) {
+    if (!isTagSheet(selected) && !isStickerSheet(selected) && !assignments?.some((id) => id !== null)) {
       setToast({
         kind: 'error',
         text: isBack ? 'No hay imágenes en el dorso.' : 'No hay imágenes para imprimir.',
@@ -4626,7 +4681,8 @@ export default function App() {
     const id = selected.cutId;
     const conQr = selected.conQr ?? true;
     if (!id || !conQr || !qrConfig || !hasCuts(selected)) return;
-    const sig = JSON.stringify(selected.cortes || []);
+    // PDF de stickers: cada hoja tiene su corte → se miran todas.
+    const sig = JSON.stringify(isStickerSheet(selected) ? (selected.cortesPorPagina || []) : (selected.cortes || []));
     const seen = cutSyncSeenRef.current;
     if (seen[id] === undefined) { seen[id] = sig; return; } // primer valor: no reescribir
     if (seen[id] === sig) return;                            // sin cambios reales
@@ -4638,7 +4694,7 @@ export default function App() {
         .catch(() => {});
     }, 1000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.cutId, selected?.cortes, selected?.conQr, selected?.cutShape, qrConfig]);
+  }, [selected?.cutId, selected?.cortes, selected?.cortesPorPagina, selected?.conQr, selected?.cutShape, qrConfig]);
 
   const runPrint = async ({ deviceName, copies, pages, cutMarks, registrationCross, collate }) => {
     const prompt = printPrompt;
@@ -5158,6 +5214,7 @@ export default function App() {
           onOpenJob={handleOpenJobsList}
           onOpenTemplates={() => setTemplatesManagerOpen(true)}
           onOpenRotulos={() => setRotulosOpen(true)}
+          onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : null}
           onEditRotulos={selected?.rotulos ? () => { setRotulosPlanchaInit({ ...selected.rotulos, editing: true }); setRotulosPlanchaOpen(true); } : null}
           onOpenPdfToImage={() => setPdfToImageOpen(true)}
           onOpenPdfEdit={() => setPdfEditOpen(true)}
@@ -5295,6 +5352,8 @@ export default function App() {
             onChangeBorderLine={(v) => handlePatchActiveTemplate({ cellBorderLineMm: v })}
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}
             onUpdateTemporal={handleUpdateTemporalTemplate}
+            currentPage={currentPage}
+            onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : undefined}
             onApplyContour={computeContourNow}
             contourDirty={contourDirty}
             contourComputing={contourComputing}
@@ -5784,6 +5843,7 @@ export default function App() {
           onPickTemplate={(id) => handleSelectTemplate(id)}
           onCreateGrid={() => { setNewTabModalOpen(false); setGridModalOpen(true); }}
           onBlankSheet={handleCreateBlankSheet}
+          onStickerPdf={() => stickerPdfInputRef.current?.click()}
           onAutoPack={() => newTabAutoPickerRef.current?.click()}
           onCountPack={() => newTabCountPickerRef.current?.click()}
           onMultiSize={() => { setNewTabModalOpen(false); setMultiSizeOpen(true); }}
@@ -5848,6 +5908,25 @@ export default function App() {
             e.target.value = '';
             if (files.length > 0) handleStartPhotoSize(files);
           }}
+        />
+
+        <input
+          ref={stickerPdfInputRef}
+          type="file"
+          name="pdfStickers"
+          accept="application/pdf,.pdf"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) handlePickStickerPdf(file);
+          }}
+        />
+        <StickerPdfModal
+          open={!!stickerPdf}
+          source={stickerPdf}
+          onConfirm={handleConfirmStickerPdf}
+          onCancel={() => setStickerPdf(null)}
         />
 
         <input
