@@ -29,6 +29,7 @@ export default function NewTabModal({
   isLaRecta = false,
   onToggleOficial,
   onCreateGrid,
+  onBlankSheet,
   onAutoPack,
   onCountPack,
   onMultiSize,
@@ -203,6 +204,20 @@ export default function NewTabModal({
               )}
               onClick={handleOption(onCreateGrid)}
             />
+            {onBlankSheet && (
+              <OptionCard
+                title="Hoja en blanco"
+                subtitle="Tirás imágenes y las movés, agrandás y medís libremente (como en Corel)"
+                icon={(
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <rect x="4" y="3" width="16" height="18" rx="1.5" />
+                    <rect x="7.5" y="7" width="6" height="5" rx="0.6" />
+                    <path d="M12 15.5 L17 15.5 M14.5 13 L14.5 18" strokeLinecap="round" />
+                  </svg>
+                )}
+                onClick={handleOption(onBlankSheet)}
+              />
+            )}
             <OptionCard
               title="Acomodar por tamano"
               subtitle="Subis imagenes o PDF y fijas alto o ancho en mm"

@@ -4,6 +4,12 @@ import { cropBest, hasBetterSource } from '../lib/cropBest.js';
 import { computeStickerContour, contoursToPixelPolys } from '../lib/stickerContour.js';
 import { resizeCropRect, nudgeCropRect, setCropSize } from '../lib/cropResize.js';
 import { marginMmToPx, placementFor, polysBBox, mmPerPx } from '../lib/contourCrop.js';
+import {
+  normalizeDeform, isDeformed, changesShape, fitDisplayScale, deformDrag, panAfterRefit,
+  visualSquare, deformedPhysicalMm, deformText,
+} from '../lib/cropDeform.js';
+import { stretchDataUrl } from '../lib/imageStretch.js';
+import { useEditHistory } from '../lib/useEditHistory.js';
 import ContourCropPreview from './ContourCropPreview.jsx';
 
 // Modal de recorte manual de una imagen del sidebar. Modos:
@@ -12,7 +18,10 @@ import ContourCropPreview from './ContourCropPreview.jsx';
 //   - Libre (poligonal): poligono con vertices arrastrables.
 //   - Contorno: recorta el PNG por la silueta detectada (transparente afuera),
 //     con el mismo motor de contorno del corte por contorno del plotter.
-// Al aplicar se reemplaza dataUrl/width/height de la imagen (no reversible).
+// Además, la herramienta "Deformar" estira o achica la imagen de un solo lado
+// (como en Corel): se aplica junto con el recorte.
+// Adentro de la ventana, Ctrl+Z deshace el último cambio y Ctrl+Y lo rehace.
+// Al aplicar se reemplaza dataUrl/width/height de la imagen.
 
 // Convierte un dataUrl a Blob (lo que come computeStickerContour).
 async function dataUrlToBlob(dataUrl) {
@@ -75,6 +84,21 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   // pantalla (1 px la línea), sin engordar al acercar.
   const [pxScale, setPxScale] = useState(1);
 
+  // Deformar: cuánto se estira el ancho (sx) y el alto (sy). 1 = como está.
+  const [deform, setDeform] = useState({ sx: 1, sy: 1 });
+  const { sx, sy } = deform;
+  const deformada = isDeformed(sx, sy);
+  // Herramienta "Deformar" prendida: los tiradores estiran la imagen en vez de
+  // cambiar el recorte.
+  const [deformTool, setDeformTool] = useState(false);
+  // Mientras se arrastra un lado, la escala de la vista queda quieta (se vuelve
+  // a acomodar al soltar).
+  const [fitFijo, setFitFijo] = useState(null);
+  const [vent, setVent] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  // Mismo lugar disponible que usa la imagen sin deformar (ver las clases del <img>).
+  const fitAhora = fitDisplayScale(W, H, sx, sy, vent.w - 100, vent.h - 220);
+  const fit = fitFijo ?? fitAhora;
+
   const svgRef = useRef(null);
   const viewportRef = useRef(null);
   // Estado de drag in-flight para handles/move/vertices.
@@ -103,7 +127,18 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     setError(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setDeform({ sx: 1, sy: 1 });
+    setDeformTool(false);
+    setFitFijo(null);
   }, [open, image?.id, W, H]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const alCambiar = () => setVent({ w: window.innerWidth, h: window.innerHeight });
+    alCambiar();
+    window.addEventListener('resize', alCambiar);
+    return () => window.removeEventListener('resize', alCambiar);
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -127,7 +162,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
       if (ro) ro.disconnect();
       window.removeEventListener('resize', medir);
     };
-  }, [open, image?.id, W, zoom, mode]);
+  }, [open, image?.id, W, zoom, mode, sx, sy, fit]);
 
   // Modo Contorno. La vista (ContourCropPreview) es rápida y de baja resolución;
   // el recorte fino se calcula recién al aplicar.
@@ -139,6 +174,46 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   // Milímetros por píxel de la imagen tal como está hoy en la hoja: con esto
   // se muestran en mm las medidas del recorte (rectángulo y círculo).
   const mmPx = useMemo(() => (lugar ? mmPerPx(W, H, lugar) : 0) || 25.4 / 300, [lugar, W, H]);
+  // Con la imagen estirada, cada lado tiene su medida.
+  const mmPxX = mmPx * sx;
+  const mmPxY = mmPx * sy;
+  // La pieza que queda (su caja, en px de la imagen): es lo que se agarra para deformar.
+  const entera = { x: 0, y: 0, w: W, h: H };
+  const cajaUtil = (c) => (c && c.w > 0 && c.h > 0 ? c : null);
+  const pieza = (mode === 'rect' || mode === 'circle')
+    ? (cajaUtil(rect) ?? entera)
+    : mode === 'poly'
+      ? ((polyClosed && poly.length >= 3 && cajaUtil(polysBBox([poly]))) || entera)
+      : (cajaUtil(contourInfo?.bbox) ?? entera);
+
+  // Deshacer / rehacer (Ctrl+Z / Ctrl+Y) de todo lo que se cambia en la ventana.
+  const historial = useEditHistory({
+    active: !!open && !!image,
+    resetKey: image?.id,
+    snapshot: { mode, rect, poly, polyClosed, contourTol, contourHoles, contourMm, sx, sy },
+    restore: (s) => {
+      setMode(s.mode);
+      setRect(s.rect);
+      setPoly(Array.isArray(s.poly) ? s.poly : []);
+      setPolyClosed(!!s.polyClosed);
+      setContourTol(s.contourTol);
+      setContourHoles(!!s.contourHoles);
+      setContourMm(s.contourMm);
+      setDeform(normalizeDeform({ sx: s.sx, sy: s.sy }));
+      setDetectResult(null);
+      setError(null);
+    },
+    isHolding: () => !!dragRef.current,
+  });
+
+  function elegirModo(m) {
+    setDeformTool(false);
+    setMode(m);
+  }
+
+  function ponerFactor(cual, valor) {
+    setDeform((d) => normalizeDeform({ ...d, [cual]: valor }));
+  }
   // Borde pedido (mm en la hoja) → px de la imagen, para la vista.
   const contourOffsetPx = useMemo(() => {
     if (mode !== 'contour' || !contourMm || !contourInfo?.bbox || !lugar) return 0;
@@ -272,9 +347,35 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     window.addEventListener('pointerup', onPointerUp);
   }
 
+  // Herramienta Deformar: se agarra un lado de la pieza.
+  function startDeform(e, handle) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragRef.current = {
+      type: 'deform',
+      handle,
+      x: e.clientX,
+      y: e.clientY,
+      start: { sx, sy, pan: { ...pan }, zoom, b: fit, W, H, bbox: { ...pieza } },
+      ultimo: null,
+    };
+    setFitFijo(fit);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+  }
+
   function onPointerMove(e) {
     const d = dragRef.current;
     if (!d) return;
+    if (d.type === 'deform') {
+      const r = deformDrag(d.start, d.handle, e.clientX - d.x, e.clientY - d.y);
+      const n = normalizeDeform(r);
+      d.ultimo = { ...n, pan: r.pan };
+      setDeform(n);
+      setPan(r.pan);
+      return;
+    }
     const p = pointerToImage(e);
     if (d.type === 'rectMove') {
       const dx = p.x - d.startMouse.x;
@@ -298,6 +399,18 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   }
 
   function onPointerUp() {
+    const d = dragRef.current;
+    if (d?.type === 'deform') {
+      // Al soltar, la vista se vuelve a acomodar sin que la pieza salte de lugar.
+      const fin = d.ultimo ?? d.start;
+      const bNew = fitDisplayScale(W, H, fin.sx, fin.sy, vent.w - 100, vent.h - 220);
+      setPan(d.start.zoom <= 1.001
+        ? { x: 0, y: 0 }
+        : panAfterRefit(fin.pan, {
+          zoom: d.start.zoom, W, H, bbox: d.start.bbox, sx: fin.sx, sy: fin.sy, bOld: d.start.b, bNew,
+        }));
+      setFitFijo(null);
+    }
     dragRef.current = null;
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
@@ -306,7 +419,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   // En modo poligonal "agregar puntos": click en area vacia agrega vertice.
   // Si se hace click cerca del primer vertice con >=3 puntos -> cerrar.
   function onSvgClick(e) {
-    if (mode !== 'poly' || polyClosed) return;
+    if (deformTool || mode !== 'poly' || polyClosed) return;
     const p = pointerToImage(e);
     if (poly.length >= 3) {
       const first = poly[0];
@@ -322,7 +435,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
 
   // Doble-click cierra el polígono cuando esta abierto.
   function onSvgDblClick(e) {
-    if (mode !== 'poly' || polyClosed) return;
+    if (deformTool || mode !== 'poly' || polyClosed) return;
     if (poly.length >= 3) {
       e.preventDefault();
       setPolyClosed(true);
@@ -370,13 +483,14 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
 
   // Cuadrado centrado más grande que entra (para el círculo por defecto).
   function centeredSquare() {
-    const side = Math.min(W, H);
-    return { x: (W - side) / 2, y: (H - side) / 2, w: side, h: side };
+    // Cuadrado como se VE (si la imagen está deformada, ya estirada).
+    return visualSquare(W, H, sx, sy);
   }
 
   // Entrar a modo círculo: si la selección es la imagen entera (o no hay),
   // arrancamos con un cuadrado centrado para que se vea un círculo lindo.
   function enterCircleMode() {
+    setDeformTool(false);
     setMode('circle');
     setRect((r) => {
       const isFull = !r || (r.x === 0 && r.y === 0 && r.w === W && r.h === H);
@@ -385,6 +499,10 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
   }
 
   function handleReset() {
+    if (deformTool) {
+      setDeform({ sx: 1, sy: 1 });
+      return;
+    }
     if (mode === 'rect') {
       setRect({ x: 0, y: 0, w: W, h: H });
       setDetectResult(null);
@@ -421,7 +539,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
           throw new Error('El rectángulo es demasiado chico.');
         }
         // Si el rect cubre toda la imagen, no hay cambio: cancelamos.
-        if (rect.x === 0 && rect.y === 0 && rect.w === W && rect.h === H) {
+        if (!deformada && rect.x === 0 && rect.y === 0 && rect.w === W && rect.h === H) {
           onClose?.();
           return;
         }
@@ -451,10 +569,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
       // tiene más píxeles que la zona recortada).
       let physicalSizeMm = image.physicalSizeMm ?? null;
       if (physicalSizeMm && W > 0 && H > 0) {
-        physicalSizeMm = {
-          w: physicalSizeMm.w * result.frac.w,
-          h: physicalSizeMm.h * result.frac.h,
-        };
+        physicalSizeMm = deformedPhysicalMm(physicalSizeMm, result.frac, sx, sy);
+      }
+      // Deformada: se estiran de verdad los píxeles de lo que quedó.
+      if (changesShape(sx, sy)) {
+        result = { ...result, ...(await stretchDataUrl(result.dataUrl, sx / sy)) };
       }
       onApply?.({
         dataUrl: result.dataUrl,
@@ -489,7 +608,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         setError('El recorte es demasiado chico.');
         return;
       }
-      if (rect.x === 0 && rect.y === 0 && rect.w === W && rect.h === H) {
+      if (!deformada && rect.x === 0 && rect.y === 0 && rect.w === W && rect.h === H) {
         setError('No hay recorte para aplicar (cubre toda la imagen).');
         return;
       }
@@ -552,10 +671,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         }
         let physicalSizeMm = img.physicalSizeMm ?? null;
         if (physicalSizeMm && sw > 0 && sh > 0) {
-          physicalSizeMm = {
-            w: physicalSizeMm.w * result.frac.w,
-            h: physicalSizeMm.h * result.frac.h,
-          };
+          physicalSizeMm = deformedPhysicalMm(physicalSizeMm, result.frac, sx, sy);
+        }
+        // La misma deformación para todas.
+        if (changesShape(sx, sy)) {
+          result = { ...result, ...(await stretchDataUrl(result.dataUrl, sx / sy)) };
         }
         entries.push({
           id: img.id,
@@ -596,7 +716,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
       // está escribiendo en un casillero.
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (mode !== 'rect' && mode !== 'circle') return;
+      if (deformTool || (mode !== 'rect' && mode !== 'circle')) return;
       const paso = e.shiftKey ? 10 : 1;
       const mov = {
         ArrowLeft: [-paso, 0], ArrowRight: [paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso],
@@ -607,14 +727,19 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, mode, W, H]);
+  }, [open, onClose, mode, W, H, deformTool]);
 
   if (!open || !image) return null;
 
   // Todo lo que se dibuja encima de la imagen se mide en píxeles de PANTALLA:
   // `u` = 1 px de pantalla expresado en px de la imagen (el SVG usa px de imagen).
   const u = 1 / (pxScale > 0 ? pxScale : 1);
+  // Con la imagen deformada, un px de pantalla "para abajo" no mide lo mismo que
+  // uno "para el costado" (en px de la imagen): los tiradores usan los dos.
+  const uy = u * (sx / sy);
   const handleSize = 9 * u;   // tirador de 9 px
+  const handleH = 9 * uy;
+  const vertexRY = 5 * uy;
   const strokeWidth = u;      // línea de corte de 1 px
   const vertexR = 5 * u;
   const dash = `${5 * u} ${5 * u}`;
@@ -635,10 +760,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
               {image.name} · {W}×{H}px
             </div>
           </div>
+          <div className="flex items-center gap-2">
           <div className="flex items-center gap-1 rounded-md border border-ink-700 bg-ink-950 p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setMode('rect')}
+              onClick={() => elegirModo('rect')}
               className={`rounded px-3 py-1 ${
                 mode === 'rect'
                   ? 'bg-accent-600 text-white'
@@ -660,7 +786,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
             </button>
             <button
               type="button"
-              onClick={() => setMode('poly')}
+              onClick={() => elegirModo('poly')}
               className={`rounded px-3 py-1 ${
                 mode === 'poly'
                   ? 'bg-accent-600 text-white'
@@ -671,7 +797,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
             </button>
             <button
               type="button"
-              onClick={() => setMode('contour')}
+              onClick={() => elegirModo('contour')}
               className={`rounded px-3 py-1 ${
                 mode === 'contour'
                   ? 'bg-accent-600 text-white'
@@ -679,6 +805,24 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
               }`}
             >
               Contorno
+            </button>
+          </div>
+            <button
+              type="button"
+              data-accion="deformar"
+              onClick={() => setDeformTool((v) => !v)}
+              title={deformTool
+                ? 'Tocá de nuevo para seguir recortando. La deformación queda puesta.'
+                : 'Estirar o achicar la imagen de un solo lado (sin mantener la proporción), como en Corel. Se aplica junto con el recorte.'}
+              className={`rounded-md border px-3 py-1.5 text-xs ${
+                deformTool
+                  ? 'border-amber-400 bg-amber-500 font-semibold text-ink-950'
+                  : deformada
+                    ? 'border-amber-500/70 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                    : 'border-ink-700 bg-ink-950 text-ink-300 hover:bg-ink-800'
+              }`}
+            >
+              Deformar
             </button>
           </div>
           <button
@@ -694,7 +838,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         {/* Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700 bg-ink-950 px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            {mode === 'rect' ? (
+            {deformTool ? (
+              <span className="text-ink-300" data-ayuda="deformar">
+                Agarrá un <b className="text-amber-300">lado</b> de la pieza y arrastralo: la imagen se estira o se achica de ese lado solo. También podés escribir la medida abajo.
+              </span>
+            ) : mode === 'rect' ? (
               <>
                 <button
                   type="button"
@@ -798,6 +946,28 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
             <div className="flex items-center gap-0.5 rounded-md border border-ink-700 bg-ink-800 p-0.5">
               <button
                 type="button"
+                data-accion="deshacer"
+                onClick={historial.undo}
+                disabled={!historial.canUndo}
+                className="rounded px-2 py-0.5 text-ink-300 hover:bg-ink-700 hover:text-ink-100 disabled:opacity-40"
+                title="Deshacer el último cambio (Ctrl+Z)"
+              >
+                ↶ Deshacer
+              </button>
+              <button
+                type="button"
+                data-accion="rehacer"
+                onClick={historial.redo}
+                disabled={!historial.canRedo}
+                className="rounded px-2 py-0.5 text-ink-300 hover:bg-ink-700 hover:text-ink-100 disabled:opacity-40"
+                title="Rehacer lo que deshiciste (Ctrl+Y)"
+              >
+                Rehacer ↷
+              </button>
+            </div>
+            <div className="flex items-center gap-0.5 rounded-md border border-ink-700 bg-ink-800 p-0.5">
+              <button
+                type="button"
                 onClick={() => zoomBy(1 / 1.4)}
                 disabled={zoom <= 1.001}
                 className="rounded px-2 py-0.5 text-ink-300 hover:bg-ink-700 hover:text-ink-100 disabled:opacity-40"
@@ -856,13 +1026,18 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
               transition: panRef.current || dragRef.current ? 'none' : undefined,
             }}
           >
-            <div className="relative">
+            <div className="relative shrink-0">
               <img
                 src={image.dataUrl}
                 alt=""
                 draggable={false}
                 className="block max-h-[calc(100vh-220px)] max-w-[calc(100vw-100px)] object-contain"
-                style={{ userSelect: 'none' }}
+                style={(deformada || fitFijo != null)
+                  ? {
+                    userSelect: 'none', width: W * sx * fit, height: H * sy * fit,
+                    maxWidth: 'none', maxHeight: 'none', objectFit: 'fill',
+                  }
+                  : { userSelect: 'none' }}
               />
               {/* Modo Contorno: lo que se saca queda cuadriculado, encima de la imagen. */}
               {mode === 'contour' && (
@@ -929,9 +1104,11 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                   // Las barras de resize 1D cubren cada lado completo, salvo
                   // un tramo de `corner` en cada punta, que es de la esquina.
                   const corner = 12 * u;
+                  const cornerY = 12 * uy;
                   const hitThickness = 10 * u;
+                  const hitThicknessY = 10 * uy;
                   const barW = Math.max(0, rect.w - 2 * corner);
-                  const barH = Math.max(0, rect.h - 2 * corner);
+                  const barH = Math.max(0, rect.h - 2 * cornerY);
                   return (
                   <g>
                     {/* Línea de corte (no captura): 1 px de pantalla, negra con
@@ -956,12 +1133,14 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                         </g>
                       </>
                     )}
+                    {/* Con la herramienta Deformar el recorte queda quieto (solo se ve su línea) */}
+                    {!deformTool && (<>
                     {/* Move zone (interior, no invade los bordes) */}
                     <rect
                       x={rect.x + corner}
-                      y={rect.y + corner}
+                      y={rect.y + cornerY}
                       width={Math.max(1, rect.w - 2 * corner)}
-                      height={Math.max(1, rect.h - 2 * corner)}
+                      height={Math.max(1, rect.h - 2 * cornerY)}
                       fill="transparent"
                       style={{ cursor: 'move', pointerEvents: 'all' }}
                       onPointerDown={startMoveRect}
@@ -971,25 +1150,25 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                       let x, y, w, h, cursor;
                       if (side === 'n') {
                         x = rect.x + corner;
-                        y = rect.y - hitThickness / 2;
+                        y = rect.y - hitThicknessY / 2;
                         w = barW;
-                        h = hitThickness;
+                        h = hitThicknessY;
                         cursor = 'ns-resize';
                       } else if (side === 's') {
                         x = rect.x + corner;
-                        y = rect.y + rect.h - hitThickness / 2;
+                        y = rect.y + rect.h - hitThicknessY / 2;
                         w = barW;
-                        h = hitThickness;
+                        h = hitThicknessY;
                         cursor = 'ns-resize';
                       } else if (side === 'w') {
                         x = rect.x - hitThickness / 2;
-                        y = rect.y + corner;
+                        y = rect.y + cornerY;
                         w = hitThickness;
                         h = barH;
                         cursor = 'ew-resize';
                       } else {
                         x = rect.x + rect.w - hitThickness / 2;
-                        y = rect.y + corner;
+                        y = rect.y + cornerY;
                         w = hitThickness;
                         h = barH;
                         cursor = 'ew-resize';
@@ -1017,9 +1196,9 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                           key={`t-${side}`}
                           data-tirador={side}
                           x={hx - handleSize / 2}
-                          y={hy - handleSize / 2}
+                          y={hy - handleH / 2}
                           width={handleSize}
-                          height={handleSize}
+                          height={handleH}
                           fill="#ffffff"
                           stroke="#0b1220"
                           strokeWidth={strokeWidth}
@@ -1036,13 +1215,14 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                       const cursor =
                         h === 'nw' || h === 'se' ? 'nwse-resize' : 'nesw-resize';
                       const agarre = 18 * u;
+                      const agarreY = 18 * uy;
                       return (
                         <g key={h}>
                           <rect
                             x={hx - agarre / 2}
-                            y={hy - agarre / 2}
+                            y={hy - agarreY / 2}
                             width={agarre}
-                            height={agarre}
+                            height={agarreY}
                             fill="transparent"
                             style={{ cursor, pointerEvents: 'all' }}
                             onPointerDown={(e) => startResizeRect(e, h)}
@@ -1050,9 +1230,9 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                           <rect
                             data-tirador={h}
                             x={hx - handleSize / 2}
-                            y={hy - handleSize / 2}
+                            y={hy - handleH / 2}
                             width={handleSize}
-                            height={handleSize}
+                            height={handleH}
                             fill="#ffffff"
                             stroke="#0b1220"
                             strokeWidth={strokeWidth}
@@ -1061,6 +1241,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                         </g>
                       );
                     })}
+                    </>)}
                   </g>
                   );
                 })()}
@@ -1079,7 +1260,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                       />
                     )}
                     {/* Hitbox por arista (para insertar puntos) */}
-                    {polyClosed && poly.map((p, i) => {
+                    {!deformTool && polyClosed && poly.map((p, i) => {
                       const next = poly[(i + 1) % poly.length];
                       return (
                         <line
@@ -1096,12 +1277,13 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                       );
                     })}
                     {/* Vertices */}
-                    {poly.map((p, i) => (
-                      <circle
+                    {!deformTool && poly.map((p, i) => (
+                      <ellipse
                         key={`v-${i}`}
                         cx={p.x}
                         cy={p.y}
-                        r={vertexR}
+                        rx={vertexR}
+                        ry={vertexRY}
                         fill={i === 0 && !polyClosed ? '#fbbf24' : '#7dd3fc'}
                         stroke="#0c4a6e"
                         strokeWidth={strokeWidth * 0.6}
@@ -1113,6 +1295,53 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                   </g>
                 )}
 
+                {/* Herramienta Deformar: se agarra un lado de la pieza y la imagen se estira */}
+                {deformTool && (() => {
+                  const b = pieza;
+                  const tw = 11 * u;
+                  const th = 11 * uy;
+                  const gx = 14 * u;
+                  const gy = 14 * uy;
+                  return (
+                    <g data-herramienta="deformar">
+                      <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" stroke="#000000" strokeWidth={strokeWidth} style={{ pointerEvents: 'none' }} />
+                      <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" stroke="#fbbf24" strokeWidth={strokeWidth} strokeDasharray={dash} style={{ pointerEvents: 'none' }} data-caja="pieza" />
+                      {SIDE_KEYS.map((side) => {
+                        const vertical = side === 'n' || side === 's';
+                        const cursor = vertical ? 'ns-resize' : 'ew-resize';
+                        const hx = side === 'w' ? b.x : side === 'e' ? b.x + b.w : b.x + b.w / 2;
+                        const hy = side === 'n' ? b.y : side === 's' ? b.y + b.h : b.y + b.h / 2;
+                        return (
+                          <g key={`d-${side}`}>
+                            {/* todo el lado sirve para agarrar */}
+                            <rect
+                              x={vertical ? b.x : hx - gx / 2}
+                              y={vertical ? hy - gy / 2 : b.y}
+                              width={vertical ? b.w : gx}
+                              height={vertical ? gy : b.h}
+                              fill="transparent"
+                              style={{ cursor, pointerEvents: 'all' }}
+                              onPointerDown={(e) => startDeform(e, side)}
+                            />
+                            <rect
+                              data-deformar={side}
+                              x={hx - tw / 2}
+                              y={hy - th / 2}
+                              width={tw}
+                              height={th}
+                              fill="#fbbf24"
+                              stroke="#0b1220"
+                              strokeWidth={strokeWidth}
+                              style={{ cursor, pointerEvents: 'all' }}
+                              onPointerDown={(e) => startDeform(e, side)}
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
+
               </svg>
             </div>
           </div>
@@ -1121,14 +1350,47 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-ink-700 bg-ink-900 px-4 py-3 text-sm">
           <div className="text-xs text-ink-400">
-            {(mode === 'rect' || mode === 'circle') && rect && (
+            {deformTool && (
+              <span className="inline-flex items-center gap-1.5" data-campo="medidaDeformada">
+                Queda de:
+                <CropMm
+                  name="deformarAncho"
+                  title="Ancho de la pieza ya deformada, en milímetros. Escribí el número y Enter."
+                  px={pieza.w}
+                  mmPx={mmPxX}
+                  onCommitPx={(v) => ponerFactor('sx', (sx * v) / pieza.w)}
+                  onDeltaPx={(d) => ponerFactor('sx', (sx * (pieza.w + d)) / pieza.w)}
+                />
+                ×
+                <CropMm
+                  name="deformarAlto"
+                  title="Alto de la pieza ya deformada, en milímetros. Escribí el número y Enter."
+                  px={pieza.h}
+                  mmPx={mmPxY}
+                  onCommitPx={(v) => ponerFactor('sy', (sy * v) / pieza.h)}
+                  onDeltaPx={(d) => ponerFactor('sy', (sy * (pieza.h + d)) / pieza.h)}
+                />
+                mm
+                <button
+                  type="button"
+                  data-accion="sin-deformar"
+                  onClick={() => setDeform({ sx: 1, sy: 1 })}
+                  disabled={!deformada}
+                  className="ml-1 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-ink-200 hover:border-accent-500 disabled:opacity-40"
+                  title="Volver a la forma original de la imagen"
+                >
+                  Sin deformar
+                </button>
+              </span>
+            )}
+            {!deformTool && (mode === 'rect' || mode === 'circle') && rect && (
               <span className="inline-flex items-center gap-1.5" data-campo="medidaRecorte">
                 {mode === 'rect' ? 'Recorte:' : 'Círculo:'}
                 <CropMm
                   name="recorteAncho"
                   title="Ancho del recorte en milímetros. Escribí el número y Enter."
                   px={rect.w}
-                  mmPx={mmPx}
+                  mmPx={mmPxX}
                   onCommitPx={(v) => setRect((r) => (r ? setCropSize(r, { w: v }, W, H) : r))}
                   onDeltaPx={(d) => setRect((r) => (r ? setCropSize(r, { w: r.w + d }, W, H) : r))}
                 />
@@ -1137,21 +1399,21 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                   name="recorteAlto"
                   title="Alto del recorte en milímetros. Escribí el número y Enter."
                   px={rect.h}
-                  mmPx={mmPx}
+                  mmPx={mmPxY}
                   onCommitPx={(v) => setRect((r) => (r ? setCropSize(r, { h: v }, W, H) : r))}
                   onDeltaPx={(d) => setRect((r) => (r ? setCropSize(r, { h: r.h + d }, W, H) : r))}
                 />
                 mm{' '}
                 <span className="text-ink-500" data-campo="medidaEntera">
-                  (la imagen entera mide {fmtMm(W * mmPx)} × {fmtMm(H * mmPx)} mm
+                  (la imagen entera mide {fmtMm(W * mmPxX)} × {fmtMm(H * mmPxY)} mm
                   {lugar?.origen === 'hoja' ? ' en la hoja' : lugar?.origen === 'fisico' ? '' : ' impresa a 300 ppp'})
                 </span>
               </span>
             )}
-            {mode === 'poly' && (
+            {!deformTool && mode === 'poly' && (
               <>Polígono: {poly.length} {poly.length === 1 ? 'punto' : 'puntos'}{polyClosed ? ' (cerrado)' : ' (abierto)'}</>
             )}
-            {mode === 'contour' && (
+            {!deformTool && mode === 'contour' && (
               <span data-pie="contorno">Recorta por la silueta del dibujo. Borde {contourMm > 0 ? '+' : ''}{contourMm.toFixed(1).replace('.', ',')} mm{' '}
                 <span className="text-ink-500">
                   {lugar?.origen === 'hoja' ? '(medido como queda en la hoja)'
@@ -1159,6 +1421,9 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
                       : '(la imagen todavía no está en la hoja: medido como impresa a 300 ppp)'}
                 </span>
               </span>
+            )}
+            {deformada && (
+              <span data-aviso="deformada" className="ml-3 text-amber-300">Deformada: {deformText(sx, sy)}.</span>
             )}
             {bulkProgress && (
               <span className="ml-3 text-accent-300">Aplicando a todas… {bulkProgress.done}/{bulkProgress.total}</span>

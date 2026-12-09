@@ -582,6 +582,14 @@ export function useLayoutEditor(template, face = 'front') {
     [cellsPerPage, isMultiPage, totalCellsCount, applyMutation],
   );
 
+  // Suma imagenes al "pool" SIN ponerlas en ningun casillero. Lo usa la HOJA EN
+  // BLANCO: ahi no hay casilleros, cada imagen se ubica libremente (su lugar y
+  // tamano viven en template.freeSheet.items).
+  const addToPool = useCallback((newImages) => {
+    if (!Array.isArray(newImages) || newImages.length === 0) return;
+    setImages((prev) => [...prev, ...newImages]);
+  }, []);
+
   // Carga imagenes y asigna celdas explicitamente segun un mapping
   // cellIndex -> imageIndex (indices dentro del array newImages).
   // Pensado para auto-pack: las celdas se computaron sabiendo que imagen
@@ -967,6 +975,7 @@ export function useLayoutEditor(template, face = 'front') {
     duplicatePage,
     removePage,
     addImages,
+    addToPool,
     loadImagesWithMapping,
     addImageToCell,
     assignImageToCell,

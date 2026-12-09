@@ -192,7 +192,11 @@ export async function readAnyFileToImage(file) {
 // expande a UNA imagen por pagina (300 DPI), util para "muchos frentes/dorsos
 // en un PDF". Las imagenes pasan por el pipeline normal (HEIC, normalizacion,
 // downscale). Devuelve la lista plana en el orden de entrada.
-export async function readFilesToImages(fileList) {
+// opts.pdfRealSize: cada pagina de PDF queda con su MEDIDA REAL en mm (la de la
+// pagina), aunque por dentro se guarde con menos pixeles. Lo usa la hoja en
+// blanco, donde las cosas caen a tamano real.
+export async function readFilesToImages(fileList, opts = {}) {
+  const { pdfRealSize = false } = opts;
   const files = Array.from(fileList || []);
   const out = [];
   const skipped = [];
@@ -211,7 +215,10 @@ export async function readFilesToImages(fileList) {
           if (!pg?.buffer) continue;
           const label = pages.length > 1 ? ` p${pg.pageIndex}` : '';
           const pngFile = new File([pg.buffer], `${baseName}${label}.png`, { type: 'image/png' });
-          const img = await readImageFile(pngFile);
+          const medida = pdfRealSize && pg.widthMm > 0 && pg.heightMm > 0
+            ? { physicalSizeMmOverride: { w: pg.widthMm, h: pg.heightMm } }
+            : {};
+          const img = await readImageFile(pngFile, medida);
           registerPdfSource(img.dataUrl, { bytes, pageIndex: pg.pageIndex });
           out.push(img);
         }

@@ -724,6 +724,7 @@ export default function TopBar({
             </label>
           )}
 
+          {!template?.freeSheet && (
           <div
             className={`flex items-center gap-2 ${fitDisabled ? 'opacity-40' : ''}`}
             title="Cómo entran las fotos en las celdas"
@@ -756,6 +757,7 @@ export default function TopBar({
               </button>
             </div>
           </div>
+          )}
 
           </div>
 

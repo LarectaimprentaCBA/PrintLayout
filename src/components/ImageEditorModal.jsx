@@ -2,17 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { extendWithMethod, sampleColorAt, coverShrinkPercent } from '../lib/imageBleed.js';
 import { cutRectForCell, bleedMmForCell, safetyMm, cellsHomogeneous } from '../lib/templates.js';
 import {
-  contentBoxMm, boxToParams, validBox, resizeBox, setBoxSize, restoreAspect, stretchPercent,
+  contentBoxMm, boxToParams, validBox, resizeBox, setBoxSize,
 } from '../lib/imageBox.js';
+import { useEditHistory } from '../lib/useEditHistory.js';
 
 // Zoom de la vista: de 100 % (el casillero entero) a 16 veces.
 const ZOOM_MAX = 16;
-// Tiradores de la imagen (como en Corel): [nombre, x, y, cursor]. Las esquinas
-// agrandan/achican parejo; los lados estiran (deforman).
+// Tiradores de la imagen: [nombre, x, y, cursor]. Solo las esquinas, que
+// agrandan/achican PAREJO. Acá la imagen no se deforma: eso se hace en
+// "Recortar imagen" (botón Deformar), antes de venir a esta ventana.
 const TIRADORES = [
-  ['nw', 0, 0, 'nwse-resize'], ['n', 0.5, 0, 'ns-resize'], ['ne', 1, 0, 'nesw-resize'],
-  ['w', 0, 0.5, 'ew-resize'], ['e', 1, 0.5, 'ew-resize'],
-  ['sw', 0, 1, 'nesw-resize'], ['s', 0.5, 1, 'ns-resize'], ['se', 1, 1, 'nwse-resize'],
+  ['nw', 0, 0, 'nwse-resize'], ['ne', 1, 0, 'nesw-resize'],
+  ['sw', 0, 1, 'nesw-resize'], ['se', 1, 1, 'nwse-resize'],
 ];
 // Cambiar el tamaño a mano siempre trabaja en "Encoger / agrandar": con qué se
 // rellena lo que falta, según el método que estaba elegido.
@@ -80,10 +81,8 @@ export default function ImageEditorModal({
   const [imageOffsetMm, setImageOffsetMm] = useState({ x: 0, y: 0 });
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const imageDragStartRef = useRef(null);
-  // Deformar: proporción nueva / proporción del archivo (1 = sin deformar).
-  const [stretch, setStretch] = useState(1);
-  // Al escribir el ancho o el alto: ¿el otro lado acompaña (no deforma)?
-  const [keepAspect, setKeepAspect] = useState(true);
+  // En esta ventana la imagen nunca se deforma (eso va en "Recortar imagen").
+  const stretch = 1;
   // Tirador que se está arrastrando (null = ninguno).
   const [boxDrag, setBoxDrag] = useState(null);
   const boxDragRef = useRef(null);
@@ -223,8 +222,6 @@ export default function ImageEditorModal({
     setPan({ x: 0, y: 0 });
     setImageOffsetMm({ x: 0, y: 0 });
     previewOffsetMmRef.current = { x: 0, y: 0 };
-    setStretch(1);
-    setKeepAspect(true);
     setBoxDrag(null);
     setLiveSize(false);
     setSizeDraft({ w: null, h: null });
@@ -304,6 +301,39 @@ export default function ImageEditorModal({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+
+  // Deshacer / rehacer (Ctrl+Z / Ctrl+Y) de todo lo que se cambia en la ventana:
+  // tamaño, posición, deformación, método de relleno y sus ajustes.
+  const arrastrandoRef = useRef(false);
+  arrastrandoRef.current = !!(boxDrag || draggingHandle || isDraggingImage);
+  const historial = useEditHistory({
+    active: !!open && !!image,
+    resetKey: image?.id,
+    snapshot: {
+      actualW, actualH, targetW, targetH, method, stripPx, color, shrinkPercent, shrinkFillMode,
+      centerRectMm, cropPercent, radialStyle, edgeGrowStyle, imageOffsetMm,
+    },
+    restore: (s) => {
+      setActualW(s.actualW);
+      setActualH(s.actualH);
+      setTargetW(s.targetW);
+      setTargetH(s.targetH);
+      setMethod(s.method);
+      setStripPx(s.stripPx);
+      setColor(s.color);
+      setShrinkPercent(s.shrinkPercent);
+      setShrinkFillMode(s.shrinkFillMode);
+      setCenterRectMm(s.centerRectMm ?? null);
+      setCropPercent(s.cropPercent);
+      setRadialStyle(s.radialStyle);
+      setEdgeGrowStyle(s.edgeGrowStyle);
+      setImageOffsetMm(s.imageOffsetMm ?? { x: 0, y: 0 });
+      setSizeDraft({ w: null, h: null });
+      setPickingColor(false);
+      setLiveSize(false);
+    },
+    isHolding: () => arrastrandoRef.current,
+  });
 
   if (!open || !image) return null;
 
@@ -515,7 +545,6 @@ export default function ImageEditorModal({
       setMethod('shrinkBleed');
     }
     setShrinkPercent(p.shrinkPercent);
-    setStretch(Math.abs(p.stretch - 1) < 1e-6 ? 1 : p.stretch);
     setImageOffsetMm(p.offsetMm);
     sizeVersionRef.current += 1;
     setLiveSize(true);
@@ -548,7 +577,7 @@ export default function ImageEditorModal({
         y: ((e.clientY - st.top) / st.height) * st.th,
       };
       applyBoxRef.current(resizeBox(st.start, st.handle, p, {
-        shift: e.shiftKey, alt: e.altKey, minSize: 1,
+        shift: e.shiftKey, alt: false, minSize: 1,
         snapX: st.snapX, snapY: st.snapY,
         // Ctrl = sin imán (para dejarla a un pelito de la línea).
         snapDist: e.ctrlKey ? 0 : (IMAN_PX * st.tw) / st.width,
@@ -574,16 +603,15 @@ export default function ImageEditorModal({
     if (!box) return;
     const v = parseFloat(String(texto ?? '').replace(',', '.'));
     if (!Number.isFinite(v) || v <= 0) return;
-    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect }));
+    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect: true }));
   };
   const stepSize = (campo, delta) => {
     if (!box) return;
     const actual = campo === 'w' ? box.w : box.h;
     const v = Math.max(1, Math.round((actual + delta) * 2) / 2);
     setSizeDraft((d) => ({ ...d, [campo]: null }));
-    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect }));
+    applyBox(setBoxSize(box, { [campo]: v }, { keepAspect: true }));
   };
-  const deformPct = stretchPercent(stretch);
   const onPanStart = (e) => {
     if (pickingColor || draggingHandle) return;
     if (e.button !== 0 && e.button !== 1) return;
@@ -1014,15 +1042,37 @@ export default function ImageEditorModal({
                           top: `${pct(box.y + box.h * fy, th)}%`,
                           cursor: cur,
                         }}
-                        title={h.length === 2
-                          ? 'Esquina: agranda o achica parejo · Alt = libre · Shift = desde el centro'
-                          : 'Lado: estira la imagen · Shift = desde el centro'}
+                        title="Esquina: agranda o achica parejo · Shift = desde el centro"
                       >
                         <span className="block h-2 w-2 border border-black bg-white" />
                       </div>
                     ))}
                   </>
                 )}
+                </div>
+
+                {/* Deshacer / rehacer: fijo en la otra esquina */}
+                <div
+                  data-vista="historial"
+                  className="pointer-events-auto absolute bottom-2 left-2 flex cursor-default items-center gap-1 rounded bg-ink-900/85 px-2 py-1 text-[11px] text-ink-200 backdrop-blur"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    data-accion="deshacer"
+                    onClick={(e) => { e.stopPropagation(); historial.undo(); }}
+                    disabled={!historial.canUndo}
+                    className="rounded px-1.5 hover:bg-ink-700 disabled:opacity-30"
+                    title="Deshacer el último cambio (Ctrl+Z)"
+                  >↶ Deshacer</button>
+                  <button
+                    type="button"
+                    data-accion="rehacer"
+                    onClick={(e) => { e.stopPropagation(); historial.redo(); }}
+                    disabled={!historial.canRedo}
+                    className="rounded px-1.5 hover:bg-ink-700 disabled:opacity-30"
+                    title="Rehacer lo que deshiciste (Ctrl+Y)"
+                  >Rehacer ↷</button>
                 </div>
 
                 {/* Zoom: fijo en la esquina del área (no se mueve con la vista) */}
@@ -1190,22 +1240,12 @@ export default function ImageEditorModal({
               </div>
             </div>
 
-            {/* Tamano de la imagen (agrandar / achicar / deformar) */}
+            {/* Tamano de la imagen (agrandar / achicar, siempre parejo) */}
             <div data-panel="tamano-imagen">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-300">
                   Tamaño de la imagen
                 </h4>
-                {box && stretch !== 1 && (
-                  <button
-                    data-accion="proporcion-original"
-                    onClick={() => applyBox(restoreAspect(box, aspectFromImg))}
-                    className="rounded border border-ink-700 px-2 py-0.5 text-[10px] text-ink-200 hover:bg-ink-700"
-                    title="Deja de deformarla: vuelve a la proporción del archivo"
-                  >
-                    Sin deformar
-                  </button>
-                )}
               </div>
               {box ? (
                 <>
@@ -1243,44 +1283,9 @@ export default function ImageEditorModal({
                       </label>
                     ))}
                   </div>
-                  <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[11px] text-ink-200">
-                    <input
-                      type="checkbox"
-                      data-campo="mantener-proporcion"
-                      checked={keepAspect}
-                      onChange={(e) => setKeepAspect(e.target.checked)}
-                      className="cursor-pointer"
-                    />
-                    Mantener la proporción (no deformar)
-                  </label>
-                  <div className="mt-1.5 flex gap-1.5">
-                    <button
-                      data-accion="estirar-celda"
-                      onClick={() => applyBox({ x: 0, y: 0, w: tw, h: th })}
-                      className="flex-1 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[10px] text-ink-200 hover:bg-ink-700"
-                      title="Deforma la imagen lo justo para que llene toda la celda, de borde a borde"
-                    >
-                      Estirar a la celda
-                    </button>
-                    {cutBox && (
-                      <button
-                        data-accion="estirar-corte"
-                        onClick={() => applyBox(cutBox)}
-                        className="flex-1 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[10px] text-ink-200 hover:bg-ink-700"
-                        title="Deforma la imagen lo justo para que termine en la línea de corte; lo de afuera lo rellena el método elegido"
-                      >
-                        Estirar al corte
-                      </button>
-                    )}
-                  </div>
-                  {stretch !== 1 && (
-                    <p data-aviso="deformada" className="mt-1 text-[10px] text-amber-300">
-                      Deformada: {Math.abs(deformPct) < 0.05 ? 'menos de 0,1' : Math.abs(deformPct).toFixed(1).replace('.', ',')} % más {deformPct > 0 ? 'ancha' : 'alta'} que el original.
-                    </p>
-                  )}
-                  <p className="mt-1 text-[10px] text-ink-500">
-                    En la imagen: tirá de una <b>esquina</b> para agrandar o achicar parejo, o de un <b>lado</b> para
-                    estirarla. Alt = libre · Shift = desde el centro · Ctrl = sin imán.
+                  <p className="mt-1 text-[10px] text-ink-500" data-ayuda="tamano-imagen">
+                    En la imagen: tirá de una <b>esquina</b> para agrandarla o achicarla (siempre pareja).
+                    Shift = desde el centro · Ctrl = sin imán. Para <b>deformarla</b> usá «Recortar imagen» → Deformar.
                   </p>
                 </>
               ) : (

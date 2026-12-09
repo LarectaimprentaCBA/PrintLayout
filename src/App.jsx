@@ -56,7 +56,9 @@ import { useJobs } from './hooks/useJobs.js';
 import { useTabs } from './hooks/useTabs.js';
 import { BUILTIN_PAPER_PRESETS } from './lib/grid.js';
 import { useLayoutEditor } from './hooks/useLayoutEditor.js';
-import { readImageFiles, readImageFile } from './lib/images.js';
+import { readImageFiles, readImageFile, readFilesToImages } from './lib/images.js';
+import FreeSheet from './components/FreeSheet.jsx';
+import { buildFreeSheetPdfBytes } from './lib/freeSheetPdf.js';
 import { packImagesByFixedDimension } from './lib/imagePacking.js';
 import { prepareIncomingImageFiles } from './lib/heic.js';
 import { setImportSkipReporter, reportImportSkips } from './lib/importReport.js';
@@ -1734,6 +1736,59 @@ export default function App() {
     } catch (err) {
       console.error(err);
       setToast({ kind: 'error', text: `No se pudo guardar: ${err.message}` });
+    }
+  };
+
+  // HOJA EN BLANCO (estilo Corel): una hoja sin casilleros donde las imágenes se
+  // tiran y se mueven, agrandan y miden libremente. Lo que hay en la hoja vive
+  // en template.freeSheet.items; el papel es pageWidthMm × pageHeightMm.
+  const handleCreateBlankSheet = () => {
+    setNewTabModalOpen(false);
+    openInTab({
+      name: 'Hoja en blanco',
+      pdfBase64: null,
+      pageWidthMm: 210,
+      pageHeightMm: 297,
+      pageCount: 1,
+      singlePage: true,
+      celdas: [],
+      celdasDorso: [],
+      cortes: [],
+      markMarginMm: 0,
+      conQr: false,
+      freeSheet: { items: [] },
+    }, { name: 'Hoja en blanco', forceNew: true });
+  };
+
+  // Deshacer / Rehacer de la hoja en blanco: la hoja lleva su propia historia y
+  // la maneja con las flechas de la barra de arriba (las mismas de siempre).
+  const freeHistoryRef = useRef(null);
+  const [freeHistory, setFreeHistory] = useState({ canUndo: false, canRedo: false });
+
+  const handleFreeSheetChange = (doc) => {
+    updateActiveTab((tab) => (tab.template?.freeSheet ? {
+      template: {
+        ...tab.template,
+        pageWidthMm: doc.paper.w,
+        pageHeightMm: doc.paper.h,
+        freeSheet: { ...tab.template.freeSheet, items: doc.items },
+      },
+      isDirty: true,
+    } : {}));
+  };
+
+  // Lee los archivos (fotos, HEIC, PDF) y los suma a las imágenes del trabajo
+  // SIN ponerlos en casilleros ni girarlos: la hoja en blanco los ubica sola.
+  const handleFreeSheetAddFiles = async (files) => {
+    try {
+      const loaded = await readFilesToImages(files, { pdfRealSize: true });
+      if (!loaded.length) return [];
+      layout.addToPool(loaded);
+      return loaded;
+    } catch (err) {
+      console.error(err);
+      setToast({ kind: 'error', text: `No se pudieron cargar las imágenes: ${err.message}` });
+      return [];
     }
   };
 
@@ -4260,6 +4315,20 @@ export default function App() {
     setExporting(true);
     setToast(null);
     try {
+      // Hoja en blanco: un PDF de una hoja con cada imagen donde se la dejó.
+      if (selected.freeSheet) {
+        const bytes = await buildFreeSheetPdfBytes(
+          { w: selected.pageWidthMm, h: selected.pageHeightMm },
+          selected.freeSheet.items,
+          layout.imageMap,
+        );
+        const safe = `${(activeTab?.name || selected.name || 'Hoja en blanco').replace(/[\\/:*?"<>|]+/g, '_')}.pdf`;
+        const r = await window.printlayout.pdf.save(safe, bytes);
+        if (r?.canceled) setToast(null);
+        else if (r?.error) setToast({ kind: 'error', text: `Error al guardar: ${r.error}` });
+        else if (r?.path) setToast({ kind: 'success', text: 'PDF guardado', path: r.path });
+        return;
+      }
       // Rótulos: el PDF lo genera el MOTOR PROBADO (marcas L + QR + corte fijo),
       // no el render normal. Mismo camino de guardado que el resto.
       if (selected.rotulos) {
@@ -4448,6 +4517,15 @@ export default function App() {
     if (!selected || printing) return;
     const isBack = face === 'back';
     const assignments = isBack ? layout.assignmentsBack : layout.assignmentsFront;
+    // Hoja en blanco: no tiene casilleros; alcanza con que haya algo en la hoja.
+    if (selected.freeSheet) {
+      if (!selected.freeSheet.items?.length) {
+        setToast({ kind: 'error', text: 'La hoja está vacía: agregá alguna imagen.' });
+        return;
+      }
+      setPrintPrompt({ face: 'front' });
+      return;
+    }
     // Plancha de tags: el arte del frente y del dorso es fijo, así que siempre hay
     // algo para imprimir (el logo es opcional y va solo en el dorso).
     if (!isTagSheet(selected) && !assignments?.some((id) => id !== null)) {
@@ -4592,7 +4670,27 @@ export default function App() {
       // dialogo de Windows. Si el usuario eligio un subconjunto de paginas
       // en el modal, lo pasamos como `pages` (indices 0-based).
       let result;
-      if (selected.rotulos) {
+      if (selected.freeSheet) {
+        // Hoja en blanco: se arma el PDF de la hoja y va por el MISMO camino de
+        // impresión que el resto (mismo papel que se eligió en la hoja).
+        const bytes = await buildFreeSheetPdfBytes(
+          { w: selected.pageWidthMm, h: selected.pageHeightMm },
+          selected.freeSheet.items,
+          layout.imageMap,
+        );
+        const images = await renderPdfBytesToImages(bytes, 240);
+        result = await window.printlayout.pdf.print({
+          defaultName: `${tabName.replace(/[\\/:*?"<>|]+/g, '_')}.pdf`,
+          docName,
+          images,
+          pageWidthMm: selected.pageWidthMm * printScale,
+          pageHeightMm: selected.pageHeightMm * printScale,
+          deviceName,
+          copies,
+          collate,
+          showDialog: false,
+        });
+      } else if (selected.rotulos) {
         // Rótulos: el PDF lo genera el MOTOR PROBADO; lo rasterizamos y lo
         // mandamos por el MISMO camino de impresión silent que el resto. Si
         // destildaron "marcas de corte", el motor no dibuja marcas ni QR.
@@ -5003,14 +5101,14 @@ export default function App() {
           onCutTwice={() => handleCut(2)}
           onExportCutToQr={handleExportCutToQr}
           layoutFitMode={layoutFitMode}
-          onLayoutFitChange={selected ? setLayoutFitMode : undefined}
+          onLayoutFitChange={selected && !selected.freeSheet ? setLayoutFitMode : undefined}
           showCuts={showCuts}
           onShowCutsChange={hasCuts(selected) ? setShowCuts : undefined}
           showSafety={showSafety}
           onShowSafetyChange={hasCuts(selected) ? setShowSafety : undefined}
           template={selected}
           customPaper={customPaper}
-          onCustomPaperChange={selected ? setCustomPaper : undefined}
+          onCustomPaperChange={selected && !selected.freeSheet ? setCustomPaper : undefined}
           onSavePaperToTemplate={selected?.sourceTemplateId ? saveCustomPaperToTemplate : undefined}
           templateHasSavedPaper={!!selected?.customPaper}
           bladeOffsetMm={bladeOffsetMm}
@@ -5047,10 +5145,11 @@ export default function App() {
           onOpenQuantities={() => setQuantitiesOpen(true)}
           onOpenFrontBackPose={() => setPoseFrontBackOpen(true)}
           onOpenDeckSets={canPoseFrontBack ? () => setDeckSetsOpen(true) : undefined}
-          onUndo={layout.undo}
-          onRedo={layout.redo}
-          canUndo={layout.canUndo}
-          canRedo={layout.canRedo}
+          // La hoja en blanco lleva su propia historia (mover, agrandar, papel…).
+          onUndo={selected?.freeSheet ? () => freeHistoryRef.current?.undo?.() : layout.undo}
+          onRedo={selected?.freeSheet ? () => freeHistoryRef.current?.redo?.() : layout.redo}
+          canUndo={selected?.freeSheet ? freeHistory.canUndo : layout.canUndo}
+          canRedo={selected?.freeSheet ? freeHistory.canRedo : layout.canRedo}
           jobName={currentJobName}
           jobDirty={isDirty}
           canSaveJob={!!selected}
@@ -5100,6 +5199,21 @@ export default function App() {
           }}
         />
         <div className="flex flex-1 overflow-hidden">
+          {selected?.freeSheet ? (
+            <FreeSheet
+              key={activeTabId}
+              doc={{
+                paper: { w: selected.pageWidthMm, h: selected.pageHeightMm },
+                items: selected.freeSheet.items || [],
+              }}
+              images={layout.images}
+              onDocChange={handleFreeSheetChange}
+              onAddFiles={handleFreeSheetAddFiles}
+              onUpdateImage={layout.updateImage}
+              historyRef={freeHistoryRef}
+              onHistoryChange={setFreeHistory}
+            />
+          ) : (<>
           <LayoutCanvas
             template={selected}
             assignments={layout.assignments}
@@ -5233,6 +5347,7 @@ export default function App() {
             onResetFocalPoint={(imageId) => layout.updateImage(imageId, { focalPoint: null })}
             onSetImageFrame={(imageId, frame) => layout.updateImage(imageId, { frame })}
           />
+          </>)}
         </div>
 
         <input
@@ -5594,8 +5709,8 @@ export default function App() {
               ? (printPrompt.face === 'back' ? 'dorso' : 'frente')
               : undefined
           }
-          totalPages={layout.pageCount}
-          currentPage={currentPage}
+          totalPages={selected?.freeSheet ? 1 : layout.pageCount}
+          currentPage={selected?.freeSheet ? 0 : currentPage}
           jobKey={activeTabId}
           showCutMarksOption={selectedHasGeneratedMarks}
           colorRefreshTick={colorRefreshTick}
@@ -5668,6 +5783,7 @@ export default function App() {
           onClose={() => setNewTabModalOpen(false)}
           onPickTemplate={(id) => handleSelectTemplate(id)}
           onCreateGrid={() => { setNewTabModalOpen(false); setGridModalOpen(true); }}
+          onBlankSheet={handleCreateBlankSheet}
           onAutoPack={() => newTabAutoPickerRef.current?.click()}
           onCountPack={() => newTabCountPickerRef.current?.click()}
           onMultiSize={() => { setNewTabModalOpen(false); setMultiSizeOpen(true); }}
