@@ -35,6 +35,7 @@ import ColorCalModal from './components/ColorCalModal.jsx';
 import ImageEditorModal from './components/ImageEditorModal.jsx';
 import ImageCropModal from './components/ImageCropModal.jsx';
 import { setFileSizeMm } from './lib/packFiles.js';
+import { registerPdfSource, setFilePdfSource } from './lib/pdfRegion.js';
 import SaveTemplateModal from './components/SaveTemplateModal.jsx';
 import PublishMazoModal from './components/PublishMazoModal.jsx';
 import MazosPublicadosModal from './components/MazosPublicadosModal.jsx';
@@ -1878,7 +1879,9 @@ export default function App() {
   // imagenes embebidas (PDF "a curvas") y el boton "Usar paginas enteras"
   // cuando las imagenes embebidas son tiles que no representan lo que se ve.
   const rasterizeBytesToImageEntries = async (bytes) => {
-    const pages = await rasterizePdfPages(new Uint8Array(bytes), 300);
+    // Copia: pdfjs se queda con el buffer que recibe (lo deja vacío). Sin la
+    // copia, los bytes guardados del PDF no sirven para nada más después.
+    const pages = await rasterizePdfPages(new Uint8Array(bytes.slice(0)), 300);
     if (!pages || pages.length === 0) return null;
     return pages.map((p) => {
       const base64 = p.dataUrl.slice(p.dataUrl.indexOf(',') + 1);
@@ -2107,6 +2110,14 @@ export default function App() {
       // directo en vez de leer del tmpDir; si no, se lee el archivo extraido.
       const filesWithMeta = [];
       let counter = 1;
+      // Páginas enteras: cada imagen recuerda de qué página del PDF salió, así
+      // al RECORTARLA la zona se vuelve a dibujar desde el PDF (no se pixela).
+      let pdfU8 = null;
+      try {
+        if (ctx.mode === 'rasterized' && ctx.pdfBytes?.byteLength > 0) {
+          pdfU8 = new Uint8Array(ctx.pdfBytes.slice(0));
+        }
+      } catch { pdfU8 = null; } // sin el PDF a mano se recorta como siempre
       for (const img of chosen) {
         let bytes;
         if (img.dataUrl) {
@@ -2132,6 +2143,7 @@ export default function App() {
           filesWithMeta.push({
             file: new File([bytes], fileName, { type: mime }),
             placementMm: img.placementMm ?? null,
+            pageIndex: pdfU8 && img.pageIndex ? img.pageIndex : null,
           });
         }
         counter++;
@@ -2150,7 +2162,10 @@ export default function App() {
         }
         // El tamaño real de cada pieza del PDF viaja anotado: en el acomodar se
         // muestra en mm y, si se recorta, el recorte sabe cuánto mide.
-        for (const m of filesWithMeta) setFileSizeMm(m.file, m.placementMm);
+        for (const m of filesWithMeta) {
+          setFileSizeMm(m.file, m.placementMm);
+          if (m.pageIndex) setFilePdfSource(m.file, { bytes: pdfU8, pageIndex: m.pageIndex });
+        }
         const packFiles = [...pending, ...filesWithMeta.map((m) => m.file)];
         if (dest === 'autopack') setAutoPackFiles(packFiles);
         else setCountPackFiles(packFiles);
@@ -2165,6 +2180,7 @@ export default function App() {
             physicalSizeMmOverride: item.placementMm,
           });
           img.pdfGroup = pdfGroup;
+          if (item.pageIndex) registerPdfSource(img.dataUrl, { bytes: pdfU8, pageIndex: item.pageIndex });
           loaded.push(img);
         } catch (err) {
           console.warn('No se pudo cargar imagen extraida:', err);

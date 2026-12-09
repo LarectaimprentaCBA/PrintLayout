@@ -3,6 +3,7 @@
 import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { pageBackground } from './templates.js';
+import { regionRenderSize } from './pdfRegion.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -193,6 +194,48 @@ export async function rasterizePdfPagesAt(bytes, opts = {}) {
       onProgress?.(done, indices.length);
     }
     return out;
+  } finally {
+    doc.destroy();
+  }
+}
+
+// Dibuja SOLO una parte de una página, a alta definición. `region` = fracciones
+// (0..1) de la página: { x, y, w, h }. Lo usa el recorte (cropBest.js) para que
+// una pieza chica sacada de una hoja grande no quede pixelada: en vez de
+// recortar la página ya achicada, se vuelve a dibujar esa zona desde el PDF.
+//   maxPx / maxDpi: hasta dónde se agranda (lado largo en px, y tope de ppp).
+//   minPx: si el dibujo no llega a ese lado largo, no mejora nada → null.
+// Devuelve { canvas, dpi, widthMm, heightMm } o null.
+export async function renderPdfRegion(bytes, pageIndex, region, opts = {}) {
+  const { maxPx = 3000, maxDpi = 1200, minPx = 0 } = opts;
+  // Clonar: pdfjs se queda con el buffer que recibe.
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  try {
+    if (!(pageIndex >= 1) || pageIndex > doc.numPages) return null;
+    const page = await doc.getPage(pageIndex);
+    const vp1 = page.getViewport({ scale: 1 }); // unidades = pt
+    const t = regionRenderSize(vp1.width, vp1.height, region, { maxPx, maxDpi });
+    if (!t || Math.max(t.w, t.h) < minPx) return null;
+    const scale = t.dpi / 72;
+    const viewport = page.getViewport({
+      scale,
+      offsetX: -region.x * vp1.width * scale,
+      offsetY: -region.y * vp1.height * scale,
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = t.w;
+    canvas.height = t.h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const PT_TO_MM = 25.4 / 72;
+    return {
+      canvas,
+      dpi: t.dpi,
+      widthMm: vp1.width * region.w * PT_TO_MM,
+      heightMm: vp1.height * region.h * PT_TO_MM,
+    };
   } finally {
     doc.destroy();
   }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ImageCropModal from './ImageCropModal.jsx';
+import { cropBest } from '../lib/cropBest.js';
 import {
   autoTrimFile, croppedFile, fileToImage, formatSizeMm, originalOf, resolveFileSizeMm,
 } from '../lib/packFiles.js';
@@ -132,7 +133,7 @@ export default function PackFilesStrip({
       for (let k = 0; k < pendientes.length; k++) {
         const i = pendientes[k];
         try {
-          const nuevo = await autoTrimFile(files[i]);
+          const nuevo = await autoTrimFile(files[i], cropBest);
           if (nuevo) cambios.set(i, nuevo); else sinBorde++;
         } catch { sinBorde++; }
         setTrim({ done: k + 1, total: pendientes.length });

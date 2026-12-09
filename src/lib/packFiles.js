@@ -12,6 +12,7 @@
 
 import { readImageDpi } from './imageMetadata.js';
 import { cropRectFromDataUrl, detectUniformBorder } from './imageCropTools.js';
+import { filePdfSource, setFilePdfSource, pdfSourceOf, registerPdfSource } from './pdfRegion.js';
 
 const tamanoReal = new WeakMap(); // File → { w, h } mm
 const originalDe = new WeakMap(); // File recortado → File como lo subieron
@@ -116,10 +117,14 @@ export async function fileToImage(file) {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
   const mm = await resolveFileSizeMm(file, w0, h0);
+  const dataUrl = canvas.toDataURL('image/png');
+  // Página de PDF: al recortarla, la zona se vuelve a dibujar desde el PDF.
+  const fuente = filePdfSource(file);
+  if (fuente) registerPdfSource(dataUrl, fuente);
   return {
     id: `pf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     name: file.name,
-    dataUrl: canvas.toDataURL('image/png'),
+    dataUrl,
     width: canvas.width,
     height: canvas.height,
     mime: 'image/png',
@@ -137,19 +142,34 @@ export async function croppedFile(file, recorte) {
   const out = new File([blob], croppedName(file?.name), { type: 'image/png' });
   originalDe.set(out, originalOf(file) || file);
   setFileSizeMm(out, recorte.physicalSizeMm);
+  // Si el recorte sigue siendo una parte limpia de la página del PDF, el archivo
+  // nuevo lo recuerda (para poder recortarlo otra vez sin perder calidad).
+  const fuente = pdfSourceOf(recorte.dataUrl);
+  if (fuente) setFilePdfSource(out, fuente);
   return out;
 }
 
 /**
  * Saca el borde liso de alrededor (la hoja en blanco que rodea al diseño).
  * Devuelve el archivo recortado, o null si no encontró un borde claro.
+ * `recortar` = cropBest (lo pasa la pantalla): con él, una página de PDF se
+ * vuelve a dibujar a alta definición; sin él se recortan los píxeles.
  */
-export async function autoTrimFile(file) {
+export async function autoTrimFile(file, recortar = null) {
   const image = await fileToImage(file);
   // Más sensible que el "Detectar borde" de la ventana: un diseño chico en el
   // medio de una A4 ocupa pocas columnas/filas de la hoja.
   const r = await detectUniformBorder(image.dataUrl, { contentThreshold: 0.01 });
   if (!r || r.w < 4 || r.h < 4) return null;
+  if (typeof recortar === 'function') {
+    const mejor = await recortar(image, { mode: 'rect', rect: r });
+    return croppedFile(file, {
+      dataUrl: mejor.dataUrl,
+      physicalSizeMm: image.physicalSizeMm
+        ? { w: image.physicalSizeMm.w * mejor.frac.w, h: image.physicalSizeMm.h * mejor.frac.h }
+        : null,
+    });
+  }
   const res = await cropRectFromDataUrl(image.dataUrl, r);
   return croppedFile(file, {
     dataUrl: res.dataUrl,

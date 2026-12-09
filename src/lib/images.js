@@ -3,6 +3,7 @@ import { readImageDpi } from './imageMetadata.js';
 import { prepareIncomingImageFiles } from './heic.js';
 import { reportImportSkips } from './importReport.js';
 import { rasterizePdfPagesAt } from './pdfPreview.js';
+import { registerPdfSource } from './pdfRegion.js';
 
 // Re-codifica la imagen pasandola por canvas. Esto:
 // 1) Deja la imagen en sRGB: el perfil ICC embebido ya se aplicó al decodificar
@@ -176,7 +177,10 @@ export async function readAnyFileToImage(file) {
     if (!first?.buffer) throw new Error(`No se pudo leer el PDF: ${file.name}`);
     const baseName = (file.name || 'pdf').replace(/\.pdf$/i, '');
     const pngFile = new File([first.buffer], `${baseName}.png`, { type: 'image/png' });
-    return readImageFile(pngFile);
+    const img = await readImageFile(pngFile);
+    // Si después se recorta, la zona se vuelve a dibujar desde el PDF.
+    registerPdfSource(img.dataUrl, { bytes, pageIndex: 1 });
+    return img;
   }
   // Imagen: convierte HEIC si hace falta y procesa.
   const [converted] = await prepareIncomingImageFiles([file]);
@@ -207,7 +211,9 @@ export async function readFilesToImages(fileList) {
           if (!pg?.buffer) continue;
           const label = pages.length > 1 ? ` p${pg.pageIndex}` : '';
           const pngFile = new File([pg.buffer], `${baseName}${label}.png`, { type: 'image/png' });
-          out.push(await readImageFile(pngFile));
+          const img = await readImageFile(pngFile);
+          registerPdfSource(img.dataUrl, { bytes, pageIndex: pg.pageIndex });
+          out.push(img);
         }
       } else {
         const [converted] = await prepareIncomingImageFiles([file], {

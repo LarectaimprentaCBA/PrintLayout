@@ -12,6 +12,8 @@ export function rotateFaces90CW(faces, oldWidth, oldHeight) {
   }));
 }
 
+import { carryPdfSourceRotated90 } from './pdfRegion.js';
+
 // Rota una imagen (dataUrl) 90 grados en sentido horario y devuelve
 // el nuevo dataUrl, ancho y alto.
 export function rotateImageDataUrl90CW(dataUrl) {
@@ -31,8 +33,12 @@ export function rotateImageDataUrl90CW(dataUrl) {
       ctx.drawImage(img, -w / 2, -h / 2);
       // PNG para preservar el snap-a-blanco-puro que hace normalizeImageToSrgb.
       // JPEG corre (255,255,255) a (254,254,254) por compresion y vuelve el bug.
+      const girada = canvas.toDataURL('image/png');
+      // Si era una página de PDF, la girada lo sigue siendo (para recortarla
+      // después con toda la definición).
+      carryPdfSourceRotated90(dataUrl, girada);
       resolve({
-        dataUrl: canvas.toDataURL('image/png'),
+        dataUrl: girada,
         width: h,
         height: w,
       });

@@ -1,10 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  cropRectFromDataUrl,
-  cropPolygonFromDataUrl,
-  cropEllipseFromDataUrl,
-  detectUniformBorder,
-} from '../lib/imageCropTools.js';
+import { detectUniformBorder } from '../lib/imageCropTools.js';
+import { cropBest, hasBetterSource } from '../lib/cropBest.js';
 import { computeStickerContour, contoursToPixelPolys } from '../lib/stickerContour.js';
 import { resizeCropRect, nudgeCropRect, setCropSize } from '../lib/cropResize.js';
 import { marginMmToPx, placementFor, polysBBox, mmPerPx } from '../lib/contourCrop.js';
@@ -429,12 +425,12 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
           onClose?.();
           return;
         }
-        result = await cropRectFromDataUrl(image.dataUrl, rect);
+        result = await cropBest(image, { mode: 'rect', rect });
       } else if (mode === 'circle') {
         if (!rect || rect.w < 2 || rect.h < 2) {
           throw new Error('El círculo es demasiado chico.');
         }
-        result = await cropEllipseFromDataUrl(image.dataUrl, rect);
+        result = await cropBest(image, { mode: 'circle', rect });
       } else if (mode === 'contour') {
         const polys = await contourPolysFor(image, W, H, {
           tolerance: contourTol, includeHoles: contourHoles, marginMm: contourMm,
@@ -442,20 +438,22 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         if (polys.length === 0) {
           throw new Error('No quedó nada para recortar. Probá sacando menos fondo.');
         }
-        result = await cropPolygonFromDataUrl(image.dataUrl, polys, { evenOdd: true });
+        result = await cropBest(image, { mode: 'poly', polys, evenOdd: true });
       } else {
         if (!polyClosed || poly.length < 3) {
           throw new Error('Cerrá el polígono antes de aplicar.');
         }
-        result = await cropPolygonFromDataUrl(image.dataUrl, poly);
+        result = await cropBest(image, { mode: 'poly', polys: poly });
       }
       // Escalado del physicalSizeMm: si la imagen tenia tamaño fisico, lo
-      // adaptamos proporcionalmente al recorte.
+      // adaptamos proporcionalmente al recorte. Se usa la PARTE de la imagen que
+      // quedó (no los píxeles del resultado: si se volvió a dibujar desde el PDF
+      // tiene más píxeles que la zona recortada).
       let physicalSizeMm = image.physicalSizeMm ?? null;
       if (physicalSizeMm && W > 0 && H > 0) {
         physicalSizeMm = {
-          w: physicalSizeMm.w * (result.width / W),
-          h: physicalSizeMm.h * (result.height / H),
+          w: physicalSizeMm.w * result.frac.w,
+          h: physicalSizeMm.h * result.frac.h,
         };
       }
       onApply?.({
@@ -537,26 +535,26 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         let result;
         if (recipe.mode === 'rect') {
           const r = { x: recipe.nx * sw, y: recipe.ny * sh, w: recipe.nw * sw, h: recipe.nh * sh };
-          result = await cropRectFromDataUrl(img.dataUrl, r);
+          result = await cropBest(img, { mode: 'rect', rect: r });
         } else if (recipe.mode === 'circle') {
           const r = { x: recipe.nx * sw, y: recipe.ny * sh, w: recipe.nw * sw, h: recipe.nh * sh };
-          result = await cropEllipseFromDataUrl(img.dataUrl, r);
+          result = await cropBest(img, { mode: 'circle', rect: r });
         } else if (recipe.mode === 'contour') {
           const polys = await contourPolysFor(img, sw, sh, recipe);
           if (polys.length === 0) {
             setBulkProgress({ done: entries.length, total: targets.length });
             continue;
           }
-          result = await cropPolygonFromDataUrl(img.dataUrl, polys, { evenOdd: true });
+          result = await cropBest(img, { mode: 'poly', polys, evenOdd: true });
         } else {
           const pts = recipe.pts.map((p) => ({ x: p.nx * sw, y: p.ny * sh }));
-          result = await cropPolygonFromDataUrl(img.dataUrl, pts);
+          result = await cropBest(img, { mode: 'poly', polys: pts });
         }
         let physicalSizeMm = img.physicalSizeMm ?? null;
         if (physicalSizeMm && sw > 0 && sh > 0) {
           physicalSizeMm = {
-            w: physicalSizeMm.w * (result.width / sw),
-            h: physicalSizeMm.h * (result.height / sh),
+            w: physicalSizeMm.w * result.frac.w,
+            h: physicalSizeMm.h * result.frac.h,
           };
         }
         entries.push({
@@ -1166,6 +1164,15 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
               <span className="ml-3 text-accent-300">Aplicando a todas… {bulkProgress.done}/{bulkProgress.total}</span>
             )}
             {error && <span className="ml-3 text-red-300">{error}</span>}
+            {!error && hasBetterSource(image) && (
+              <span
+                data-aviso="fuente-pdf"
+                className="ml-3 text-emerald-300"
+                title="Esta imagen es una página de PDF. Al aplicar, la parte que recortes se vuelve a dibujar desde el PDF con toda la definición (no se recortan los píxeles de la hoja achicada)."
+              >
+                Viene de un PDF: el recorte sale con toda la definición.
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
