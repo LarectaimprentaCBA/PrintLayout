@@ -120,6 +120,7 @@ export default function CellSlot({
   return (
     <div
       ref={setRefs}
+      data-celda={cellIdx}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.(cellIdx);

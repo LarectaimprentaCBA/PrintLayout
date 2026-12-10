@@ -59,6 +59,7 @@ import { useLayoutEditor } from './hooks/useLayoutEditor.js';
 import { readImageFiles, readImageFile, readFilesToImages } from './lib/images.js';
 import FreeSheet from './components/FreeSheet.jsx';
 import StickerPdfModal from './components/StickerPdfModal.jsx';
+import { copyImage, clipboardImage, bakedImage, hasClipboardImage, subscribeClipboard } from './lib/imageClipboard.js';
 import { isStickerSheet } from './lib/stickerSheets.js';
 import { buildFreeSheetPdfBytes } from './lib/freeSheetPdf.js';
 import { packImagesByFixedDimension } from './lib/imagePacking.js';
@@ -96,6 +97,7 @@ import {
   upgradeTagSheet, withBackLayout,
 } from './lib/tagSheets.js';
 import { withNewSheet, withoutSheet, sheetOf } from './lib/labelText.js';
+import { plotterCutsForPage, normPerforations } from './lib/perforations.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
 import { contourCutsByAssignments } from './lib/stickerContour.js';
@@ -1814,6 +1816,80 @@ export default function App() {
       text: `${tpl.pageCount} ${tpl.pageCount === 1 ? 'hoja lista' : 'hojas listas'}${n < tpl.pageCount ? ` (${n} con corte)` : ''}. Imprimí y después cortá: cada hoja lleva su QR.`,
     });
   };
+
+  // COPIAR Y PEGAR IMÁGENES entre pestañas. En una plantilla: Ctrl+C copia la
+  // imagen del casillero elegido; Ctrl+V pega la copiada (venga de la hoja en
+  // blanco o de otra plantilla) en el casillero elegido o, si no hay ninguno
+  // elegido, en el primero libre. La hoja en blanco maneja sus propias teclas.
+  const [hayImagenCopiada, setHayImagenCopiada] = useState(hasClipboardImage());
+  useEffect(() => subscribeClipboard(() => setHayImagenCopiada(true)), []);
+
+  const handleCopyCellImage = () => {
+    if (!selected || selected.freeSheet || layout.selectedCell === null) return false;
+    const img = layout.imageMap.get(layout.assignments?.[layout.selectedCell]);
+    if (!img) return false;
+    copyImage(img, null);
+    setToast({ kind: 'success', text: 'Imagen copiada. Pegala en otra pestaña con Ctrl+V.' });
+    return true;
+  };
+
+  const handlePasteImage = async () => {
+    const clip = clipboardImage();
+    if (!clip || !selected || selected.freeSheet) return false;
+    if (isStickerSheet(selected) || selected.rotulos) {
+      setToast({ kind: 'error', text: 'En este tipo de trabajo no se pueden pegar imágenes.' });
+      return true;
+    }
+    try {
+      const img = await bakedImage(clip);
+      if (!img) return false;
+      if (isTagSheet(selected)) {
+        await handleAddImages([img]); // en los tags la imagen es el logo del dorso
+      } else if (layout.selectedCell !== null) {
+        layout.addImageToCell(layout.selectedCell, img);
+        setToast({ kind: 'success', text: 'Imagen pegada en el casillero elegido.' });
+      } else {
+        // Tal cual se copió: acá NO se gira sola para acomodarse a la plantilla
+        // (si la giraste en la hoja en blanco, es porque la querías así).
+        const libre = (layout.assignments || []).some((id) => id === null) || fixedPageCount(selected) === null;
+        layout.addImages([img]);
+        setToast(libre
+          ? { kind: 'success', text: 'Imagen pegada en el primer casillero libre.' }
+          : { kind: 'info', text: 'No quedan casilleros libres: la imagen quedó en la lista de la derecha.' });
+      }
+    } catch (err) {
+      console.error(err);
+      setToast({ kind: 'error', text: `No se pudo pegar la imagen: ${err.message}` });
+    }
+    return true;
+  };
+
+  const pegarRef = useRef(null);
+  pegarRef.current = { copiar: handleCopyCellImage, pegar: handlePasteImage, enHoja: !!selected?.freeSheet, hay: !!selected };
+  useEffect(() => {
+    const CAMPO = 'input, textarea, select, [contenteditable="true"]';
+    function onKey(e) {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const k = (e.key || '').toLowerCase();
+      if (k !== 'c' && k !== 'v') return;
+      const r = pegarRef.current;
+      if (!r.hay || r.enHoja) return; // la hoja en blanco tiene sus propias teclas
+      const t = e.target;
+      if (t && typeof t.closest === 'function' && t.closest(CAMPO)) return;
+      const a = document.activeElement;
+      if (a && typeof a.matches === 'function' && a.matches(CAMPO)) return;
+      // Con una ventana abierta encima (imprimir, recortar…) las teclas son de esa ventana.
+      if (document.querySelector('.fixed.inset-0.z-50')) return;
+      // Si hay texto seleccionado en la pantalla, Ctrl+C es para copiar ese texto.
+      if (k === 'c' && String(window.getSelection?.() || '').trim()) return;
+      if (k === 'c') { if (r.copiar()) e.preventDefault(); return; }
+      if (!clipboardImage()) return;
+      e.preventDefault();
+      r.pegar();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Deshacer / Rehacer de la hoja en blanco: la hoja lleva su propia historia y
   // la maneja con las flechas de la barra de arriba (las mismas de siempre).
@@ -4185,6 +4261,16 @@ export default function App() {
     }
     : null;
 
+  // Troquelado (líneas de puntos): se guarda en la plantilla de la pestaña sin
+  // tocar los cortes; se suma recién al mandar al plotter (plotterCutsForPage).
+  const [perfSel, setPerfSel] = useState(null);
+  const handleSetPerforations = (next) => {
+    updateActiveTab((tab) => (tab.template
+      ? { template: { ...tab.template, perforaciones: normPerforations(next) }, isDirty: true }
+      : {}));
+  };
+  const puedeTroquelar = !!selected && hasCuts(selected) && !selected.rotulos && !selected.freeSheet;
+
   const handleSetTagHole = (patch) => {
     updateActiveTab((tab) => {
       if (!tab.template || !isTagSheet(tab.template)) return {};
@@ -4642,7 +4728,8 @@ export default function App() {
       let saved = 0;
       let bytes = 0;
       for (let p = 0; p < nPages; p++) {
-        const cortes = cutsForPage(selected, p);
+        // Troquelado primero (si hay) y después los cortes de la hoja.
+        const { cortes, primeros } = plotterCutsForPage(selected, p);
         if (!cortes || cortes.length === 0) continue;
         const id = cutIdForPage(selected, p);
         if (!id) continue;
@@ -4655,6 +4742,7 @@ export default function App() {
           markMarginMm: selected.markMarginMm ?? 10,
           markType: plotterMarkType(selected),
           bladeOffsetMm,
+          primeros,
           outPath,
         });
         if (!result?.ok) return { ok: false, error: result?.error ?? 'desconocido', saved };
@@ -4682,7 +4770,8 @@ export default function App() {
     const conQr = selected.conQr ?? true;
     if (!id || !conQr || !qrConfig || !hasCuts(selected)) return;
     // PDF de stickers: cada hoja tiene su corte → se miran todas.
-    const sig = JSON.stringify(isStickerSheet(selected) ? (selected.cortesPorPagina || []) : (selected.cortes || []));
+    const sig = JSON.stringify(isStickerSheet(selected) ? (selected.cortesPorPagina || []) : (selected.cortes || []))
+      + (selected.perforaciones ? JSON.stringify(selected.perforaciones) : '');
     const seen = cutSyncSeenRef.current;
     if (seen[id] === undefined) { seen[id] = sig; return; } // primer valor: no reescribir
     if (seen[id] === sig) return;                            // sin cambios reales
@@ -4694,7 +4783,7 @@ export default function App() {
         .catch(() => {});
     }, 1000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.cutId, selected?.cortes, selected?.cortesPorPagina, selected?.conQr, selected?.cutShape, qrConfig]);
+  }, [selected?.cutId, selected?.cortes, selected?.cortesPorPagina, selected?.perforaciones, selected?.conQr, selected?.cutShape, qrConfig]);
 
   const runPrint = async ({ deviceName, copies, pages, cutMarks, registrationCross, collate }) => {
     const prompt = printPrompt;
@@ -4849,15 +4938,17 @@ export default function App() {
     const veces = pasadas === 2 ? 2 : 1;
     const margin = selected.markMarginMm ?? 10;
     // Envío directo: manda el corte de la HOJA ACTUAL (por-página si aplica).
-    const pageCortes = cutsForPage(selected, currentPage);
+    const { cortes: pageCortes, primeros } = plotterCutsForPage(selected, currentPage);
     if (!pageCortes || pageCortes.length === 0) {
       setToast({ kind: 'error', text: 'Esta hoja no tiene corte.' });
       return;
     }
+    const nLineasTroquel = primeros > 0 ? normPerforations(selected.perforaciones).lineas.length : 0;
     const multi = cutPageCount(selected) > 1;
     if (!confirm(
-      `Vas a enviar ${pageCortes.length} líneas de corte al plotter` +
+      `Vas a enviar ${pageCortes.length - primeros} líneas de corte al plotter` +
       (multi ? ` (hoja ${currentPage + 1}).\n` : `.\n`) +
+      (nLineasTroquel ? `Antes hace ${nLineasTroquel} ${nLineasTroquel === 1 ? 'línea' : 'líneas'} de troquelado (de a puntos).\n` : '') +
       (veces === 2 ? `CORTE x2: cada figura se corta DOS veces seguidas.\n` : '') +
       `Margen de marcas: ${margin} mm.\n` +
       `Asegurate de que la hoja ya esté impresa y posicionada en la máquina.`
@@ -4874,6 +4965,7 @@ export default function App() {
         markType: plotterMarkType(selected),
         bladeOffsetMm,
         pasadas: veces,
+        primeros,
       });
       if (result?.ok) {
         setToast({
@@ -5266,6 +5358,8 @@ export default function App() {
               images={layout.images}
               onDocChange={handleFreeSheetChange}
               onAddFiles={handleFreeSheetAddFiles}
+              onPasteImages={layout.addToPool}
+              onNotify={(text) => setToast({ kind: 'success', text })}
               onUpdateImage={layout.updateImage}
               historyRef={freeHistoryRef}
               onHistoryChange={setFreeHistory}
@@ -5307,6 +5401,9 @@ export default function App() {
             onSetTagHolePos={(dxMm, fromTopMm) => handleSetTagHole({ dxMm, fromTopMm })}
             labelBoxEditing={labelBoxEditing && !!labelTextPanel}
             onSetLabelBox={handleSetLabelBox}
+            perfSel={perfSel}
+            onSelectPerf={setPerfSel}
+            onSetPerforations={puedeTroquelar ? handleSetPerforations : undefined}
             onSetTroquelPos={(dxMm, fromTopMm) =>
               handleUpdateTemporalTemplate({ troquel: { ...(selected?.troquel || {}), dxMm, fromTopMm } })}
           />
@@ -5346,6 +5443,9 @@ export default function App() {
             onPublishMazo={handlePublishMazo}
             onToggleDoubleSided={isTagSheet(selected) ? undefined : handleToggleDoubleSided}
             onSetTagHole={handleSetTagHole}
+            perfSel={perfSel}
+            onSelectPerf={setPerfSel}
+            onSetPerforations={puedeTroquelar ? handleSetPerforations : undefined}
             onSetTagBackLayout={handleSetTagBackLayout}
             labelTextPanel={labelTextPanel}
             onChangeWhiteBorder={(v) => handlePatchActiveTemplate({ cellWhiteBorderMm: v })}
@@ -5353,6 +5453,7 @@ export default function App() {
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}
             onUpdateTemporal={handleUpdateTemporalTemplate}
             currentPage={currentPage}
+            onPasteImage={hayImagenCopiada ? handlePasteImage : undefined}
             onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : undefined}
             onApplyContour={computeContourNow}
             contourDirty={contourDirty}

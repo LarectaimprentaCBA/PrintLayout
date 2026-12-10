@@ -8,13 +8,6 @@ import { useEditHistory } from '../lib/useEditHistory.js';
 
 // Zoom de la vista: de 100 % (el casillero entero) a 16 veces.
 const ZOOM_MAX = 16;
-// Tiradores de la imagen: [nombre, x, y, cursor]. Solo las esquinas, que
-// agrandan/achican PAREJO. Acá la imagen no se deforma: eso se hace en
-// "Recortar imagen" (botón Deformar), antes de venir a esta ventana.
-const TIRADORES = [
-  ['nw', 0, 0, 'nwse-resize'], ['ne', 1, 0, 'nesw-resize'],
-  ['sw', 0, 1, 'nesw-resize'], ['se', 1, 1, 'nwse-resize'],
-];
 // Cambiar el tamaño a mano siempre trabaja en "Encoger / agrandar": con qué se
 // rellena lo que falta, según el método que estaba elegido.
 const RELLENO_DE = { mirror: 'mirror', replicate: 'replicate', color: 'color', edgeGrow: 'edgeGrow', crop: 'mirror' };
@@ -1016,39 +1009,8 @@ export default function ImageEditorModal({
                   </>
                 )}
 
-                {/* La imagen como objeto: marco fino + 8 tiradores (como Corel) */}
-                {box && !pickingColor && (
-                  <>
-                    <div
-                      data-caja="imagen"
-                      className="pointer-events-none absolute"
-                      style={{
-                        left: `${pct(box.x, tw)}%`,
-                        top: `${pct(box.y, th)}%`,
-                        width: `${pct(box.w, tw)}%`,
-                        height: `${pct(box.h, th)}%`,
-                        border: '1px solid rgba(255,255,255,0.95)',
-                        boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
-                      }}
-                    />
-                    {TIRADORES.map(([h, fx, fy, cur]) => (
-                      <div
-                        key={h}
-                        data-tirador={h}
-                        onPointerDown={onBoxHandleDown(h)}
-                        className="absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-                        style={{
-                          left: `${pct(box.x + box.w * fx, tw)}%`,
-                          top: `${pct(box.y + box.h * fy, th)}%`,
-                          cursor: cur,
-                        }}
-                        title="Esquina: agranda o achica parejo · Shift = desde el centro"
-                      >
-                        <span className="block h-2 w-2 border border-black bg-white" />
-                      </div>
-                    ))}
-                  </>
-                )}
+                {/* Sin marco ni tiradores sobre la imagen: molestaban a la vista. El
+                    tamaño se maneja con las medidas del panel de la derecha. */}
                 </div>
 
                 {/* Deshacer / rehacer: fijo en la otra esquina */}
@@ -1284,14 +1246,13 @@ export default function ImageEditorModal({
                     ))}
                   </div>
                   <p className="mt-1 text-[10px] text-ink-500" data-ayuda="tamano-imagen">
-                    En la imagen: tirá de una <b>esquina</b> para agrandarla o achicarla (siempre pareja).
-                    Shift = desde el centro · Ctrl = sin imán. Para <b>deformarla</b> usá «Recortar imagen» → Deformar.
+                    La imagen se agranda o achica siempre pareja. Para <b>deformarla</b> usá «Recortar imagen» → Deformar.
                   </p>
                 </>
               ) : (
                 <p className="mt-0.5 text-[10px] text-ink-500">
                   Con este método de relleno la imagen no se estira a mano. Elegí otro
-                  (por ejemplo «Encoger / agrandar + bleed») para usar los tiradores.
+                  (por ejemplo «Encoger / agrandar + bleed») para cambiarle el tamaño.
                 </p>
               )}
             </div>

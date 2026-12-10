@@ -13,6 +13,8 @@ Input JSON:
   "ip": "192.168.100.250",     // opcional
   "puerto": 8080,              // opcional
   "pasadas": 1,                // opcional: 2 = cada figura se corta 2 veces seguidas
+  "primeros": 0,               // opcional: las primeras N polilineas van ANTES que
+                               // todo y en el orden dado (troquelado de puntos)
   "dryRun": false              // si true, no abre TCP, solo arma el payload
 }
 
@@ -89,9 +91,25 @@ def main():
                           "error": f"Margen {margen}mm es demasiado grande para la hoja {page_w}x{page_h}mm."}))
         sys.exit(1)
 
+    # Troquelado (linea de puntos): las primeras `primeros` polilineas son los
+    # tramitos de las lineas de troquelado. Van ANTES que cualquier corte (con
+    # todas las piezas todavia agarradas a la hoja) y en el orden en que llegan
+    # (ya vienen ordenadas a lo largo de cada linea), sin el reordenado de abajo.
+    try:
+        primeros = max(0, int(data.get("primeros", 0) or 0))
+    except (TypeError, ValueError):
+        primeros = 0
+
     polilineas_plotter = []
-    for poly in cortes:
+    polilineas_primero = []
+    for idx, poly in enumerate(cortes):
         if len(poly) < 2:
+            continue
+        if idx < primeros:
+            polilineas_primero.append([
+                (page_h - y - margen, page_w - x - margen)
+                for x, y in poly
+            ])
             continue
         rotada = [
             (page_h - y - margen, page_w - x - margen)
@@ -99,7 +117,7 @@ def main():
         ]
         polilineas_plotter.append(rotada)
 
-    if not polilineas_plotter:
+    if not polilineas_plotter and not polilineas_primero:
         print(json.dumps({"ok": False, "error": "Polilineas vacias."}))
         sys.exit(1)
 
@@ -148,7 +166,7 @@ def main():
         return (round(rb[0]), round(rb[1]), -_depth[i], round(bi[0]), round(bi[1]))
 
     _order = sorted(range(_n), key=_orden_key)
-    polilineas_plotter = [polilineas_plotter[i] for i in _order]
+    polilineas_plotter = polilineas_primero + [polilineas_plotter[i] for i in _order]
 
     # "Cortar x2": cada figura se corta `pasadas` veces SEGUIDAS (termina una
     # pieza, la repasa, y recien ahi va a la siguiente), para materiales que no

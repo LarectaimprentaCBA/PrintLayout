@@ -5,6 +5,7 @@ import {
   alignToPaper, outsidePaper, duplicateItem, reorder, measure, snapPoint, rulerTicks, fitScale,
   fmtMm, parseMm,
 } from '../lib/freeSheet.js';
+import { copyImage, clipboardImage, plainCopy, hasClipboardImage, subscribeClipboard } from '../lib/imageClipboard.js';
 import { useEditHistory } from '../lib/useEditHistory.js';
 import ImageCropModal from './ImageCropModal.jsx';
 
@@ -48,7 +49,7 @@ function esCampo(el) {
 
 export default function FreeSheet({
   doc, images = [], onDocChange, onAddFiles, onUpdateImage, onPrint, onExport, mensaje = null,
-  historyRef = null, onHistoryChange,
+  historyRef = null, onHistoryChange, onPasteImages, onNotify,
 }) {
   const paper = doc?.paper ?? { w: 210, h: 297 };
   const items = Array.isArray(doc?.items) ? doc.items : [];
@@ -69,6 +70,9 @@ export default function FreeSheet({
   const [espacio, setEspacio] = useState(false);
   const [cropId, setCropId] = useState(null);
   const [cargando, setCargando] = useState(false);
+  // ¿Hay una imagen copiada (de esta hoja, de otra o de una plantilla)?
+  const [hayCopiado, setHayCopiado] = useState(hasClipboardImage());
+  useEffect(() => subscribeClipboard(() => setHayCopiado(true)), []);
   const [sobre, setSobre] = useState(false);    // arrastrando archivos encima
   const [medidaPapel, setMedidaPapel] = useState(null); // texto del papel "a medida"
 
@@ -267,6 +271,42 @@ export default function FreeSheet({
   };
   const ordenar = (donde) => { if (itemSel) cambiar({ items: reorder(items, itemSel.id, donde) }); };
 
+  // ---- Copiar y pegar (sirve entre pestañas: otra hoja en blanco o una plantilla) ----
+  const copiar = () => {
+    if (!itemSel || !imgSel) return;
+    if (copyImage(imgSel, itemSel)) onNotify?.('Imagen copiada. Pegala acá o en otra pestaña con Ctrl+V.');
+  };
+  const pegar = () => {
+    const clip = clipboardImage();
+    if (!clip) return;
+    const hoja = alDia.current;
+    // Si la imagen ya está en esta hoja (misma, sin cambios), no se guarda dos veces.
+    const propia = imgDe.get(clip.image.id);
+    let img = propia && propia.dataUrl === clip.image.dataUrl ? propia : null;
+    if (!img) {
+      if (!onPasteImages) return;
+      img = plainCopy(clip);
+      onPasteImages([img]);
+    }
+    let caja;
+    if (clip.box) {
+      // Mismo tamaño y giro que tenía; centrada, un poco corrida de las anteriores.
+      const corr = (hoja.items.length % 6) * 5;
+      caja = {
+        x: Math.round(((hoja.paper.w - clip.box.w) / 2 + corr) * 100) / 100,
+        y: Math.round(((hoja.paper.h - clip.box.h) / 2 + corr) * 100) / 100,
+        w: clip.box.w, h: clip.box.h, rot: clip.box.rot,
+      };
+    } else {
+      const lugar = placeNew(hoja.paper, img, hoja.items.length);
+      caja = { x: lugar.x, y: lugar.y, w: lugar.w, h: lugar.h, rot: 0 };
+    }
+    const nuevo = { id: nuevoId(), imageId: img.id, ...caja };
+    onDocChange?.({ paper: hoja.paper, items: [...hoja.items, nuevo] });
+    setSel(nuevo.id);
+    setTool('select');
+  };
+
   // ---- Agregar imágenes ----
   const agregar = async (files, puntoMm = null) => {
     const lista = Array.from(files || []);
@@ -308,7 +348,11 @@ export default function FreeSheet({
       if (k === 'm') { setTool('measure'); return; }
       if (k === 'f4' || k === '0') { verHoja(); return; }
     }
+    // Copiar / pegar: no con otra ventana abierta encima (nuevo trabajo, imprimir…).
+    const hayVentana = () => !!document.querySelector('.fixed.inset-0.z-50');
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'v') { if (clipboardImage() && !hayVentana()) { e.preventDefault(); pegar(); } return; }
     if (!itemSel) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'c') { if (!hayVentana()) { e.preventDefault(); copiar(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); borrar(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); duplicar(); return; }
     if (!e.ctrlKey && !e.metaKey && k === 'p') { poner(alignToPaper(itemSel, paper, 'centro')); return; }
@@ -532,6 +576,12 @@ export default function FreeSheet({
           </Accion>
           <Accion id="duplicar" titulo="Duplicar (Ctrl+D)" disabled={!itemSel} onClick={duplicar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="5" width="10" height="11" rx="1" /><path d="M6 5V2h10v11h-4" /></svg>
+          </Accion>
+          <Accion id="copiar" titulo="Copiar (Ctrl+C): después se pega acá, en otra hoja o en una plantilla" disabled={!itemSel || !imgSel} onClick={copiar}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="6" y="6" width="10" height="10" rx="1" /><path d="M12 6V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h3" /></svg>
+          </Accion>
+          <Accion id="pegar" titulo="Pegar la imagen copiada (Ctrl+V)" disabled={!hayCopiado} onClick={pegar}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 3H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-2" /><rect x="6" y="1.5" width="6" height="3" rx="0.8" /><path d="M9 8v5M6.5 10.5h5" /></svg>
           </Accion>
           <Accion id="al-frente" titulo="Traer al frente" disabled={!itemSel} onClick={() => ordenar('frente')}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="7" y="7" width="9" height="9" /><rect x="2" y="2" width="9" height="9" fill="currentColor" /></svg>

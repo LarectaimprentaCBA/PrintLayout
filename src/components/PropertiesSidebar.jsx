@@ -13,6 +13,10 @@ import {
 import { readImageFiles } from '../lib/images.js';
 import { isTagSheet, tagSheetInfo, normTagHole, tagBackLayout } from '../lib/tagSheets.js';
 import { isStickerSheet } from '../lib/stickerSheets.js';
+import {
+  normPerforations, newPerfLine, perfBounds, orientLine, lineLength, describeLine,
+  setLineLength, setLineStart, rotateLine90, duplicateLine,
+} from '../lib/perforations.js';
 import SidebarImageItem from './SidebarImageItem.jsx';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
@@ -115,11 +119,15 @@ export default function PropertiesSidebar({
   onChangeBorderColor,
   onToggleDoubleSided,
   onSetTagHole,
+  perfSel = null,
+  onSelectPerf,
+  onSetPerforations,
   onSetTagBackLayout,
   labelTextPanel = null,
   onUpdateTemporal,
   currentPage,
   onEditStickerCuts,
+  onPasteImage,
   onApplyContour,
   contourDirty = false,
   contourComputing = false,
@@ -346,6 +354,17 @@ export default function PropertiesSidebar({
                 ? (images?.length ? 'Cambiar logo' : '+ Cargar logo')
                 : '+ Cargar'}
           </button>
+          {onPasteImage && template && (
+            <button
+              type="button"
+              data-accion="pegar-imagen"
+              onClick={onPasteImage}
+              title="Pegar la imagen copiada (Ctrl+V): reemplaza la del casillero elegido o, si no hay ninguno elegido, va al primero libre"
+              className="rounded border border-accent-500/50 bg-accent-500/10 px-2 py-1 text-[11px] text-accent-200 hover:bg-accent-500/20"
+            >
+              Pegar
+            </button>
+          )}
           {images && images.length > 0 && (
             <button
               onClick={() => {
@@ -927,6 +946,9 @@ export default function PropertiesSidebar({
             {isTagSheet(template) && onSetTagHole && (
               <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
             )}
+            {onSetPerforations && hasCuts(template) && (
+              <PerforationControls template={template} selId={perfSel} onSelect={onSelectPerf} onChange={onSetPerforations} />
+            )}
             </PanelSection>
             {hasCuts(template) && (onSetConQr || onSetCutId) && (
               <PanelSection id="qr" title="QR de corte" summary={template.conQr !== false ? (template.cutId || 'automático') : 'no se dibuja'}>
@@ -1187,6 +1209,70 @@ function TroquelControls({ template, onUpdate }) {
           </div>
           <p className="text-[10px] leading-snug text-ink-500">
             El plotter corta primero el agujero y después el contorno de cada pieza. Se ve en rojo en la vista previa.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Troquelado: líneas de puntos (un tramo cortado, un tramo sin cortar) para
+// arrancar a mano. Se agregan las que hagan falta; cada una se mueve y se
+// alarga arrastrándola en la hoja, o con las medidas de acá.
+function PerforationControls({ template, selId, onSelect, onChange }) {
+  const p = normPerforations(template.perforaciones);
+  const zona = perfBounds(template);
+  const W = template.pageWidthMm;
+  const H = template.pageHeightMm;
+  const poner = (linea) => onChange({ ...p, lineas: p.lineas.map((l) => (l.id === linea.id ? linea : l)) });
+  const agregar = () => {
+    const nueva = newPerfLine(template);
+    onChange({ ...p, lineas: [...p.lineas, nueva] });
+    onSelect?.(nueva.id);
+  };
+  const btn = 'rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-[10px] text-ink-200 hover:border-accent-500 hover:text-white';
+  return (
+    <div className="space-y-2 rounded border border-ink-700 bg-ink-800/40 p-2" data-panel="troquelado">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-ink-300" title="Línea de puntos para arrancar a mano">Troquelado</span>
+        <button type="button" data-accion="agregar-troquelado" onClick={agregar} className={`${btn} whitespace-nowrap`}>+ Agregar línea</button>
+      </div>
+      {p.lineas.length === 0 ? (
+        <p className="text-[10px] leading-snug text-ink-500">
+          Para que una parte se pueda arrancar a mano: el plotter corta de a puntos en vez de corrido.
+        </p>
+      ) : (
+        <>
+          <CStepNum label="Cortado" title="Largo de cada tramo que el plotter corta" value={p.corteMm} step={0.5} min={0.5} max={50} onChange={(v) => onChange({ ...p, corteMm: v })} />
+          <CStepNum label="Sin cortar" title="Largo de cada tramo que queda sin cortar (lo que sostiene el papel)" value={p.puenteMm} step={0.5} min={0.5} max={50} onChange={(v) => onChange({ ...p, puenteMm: v })} />
+          <div className="space-y-1">
+            {p.lineas.map((raw, i) => {
+              const l = orientLine(raw);
+              const sel = raw.id === selId;
+              return (
+                <div key={raw.id} data-linea-troquelado={i + 1} className={`rounded border ${sel ? 'border-accent-500 bg-ink-900/60' : 'border-ink-700'} p-1.5`}>
+                  <button type="button" onClick={() => onSelect?.(sel ? null : raw.id)} className="flex w-full items-center justify-between gap-2 text-left">
+                    <span className={sel ? 'text-white' : 'text-ink-300'}>Línea {i + 1}</span>
+                    <span className="text-[10px] text-ink-500">{describeLine(l)}</span>
+                  </button>
+                  {sel && (
+                    <div className="mt-1.5 space-y-1.5">
+                      <CStepNum label="Largo" value={Math.round(lineLength(l) * 10) / 10} step={1} min={1} max={2000} onChange={(v) => poner(setLineLength(l, v, zona))} />
+                      <CStepNum label="Desde la izq." title="Distancia desde el borde izquierdo de la hoja" value={l.x1} step={0.5} min={0} max={W} onChange={(v) => poner(setLineStart(l, v, l.y1, zona))} />
+                      <CStepNum label="Desde arriba" title="Distancia desde el borde de arriba de la hoja" value={l.y1} step={0.5} min={0} max={H} onChange={(v) => poner(setLineStart(l, l.x1, v, zona))} />
+                      <div className="flex flex-wrap gap-1">
+                        <button type="button" data-accion="girar-troquelado" className={btn} title="Pasa de vertical a horizontal (o al revés)" onClick={() => poner(rotateLine90(l, zona))}>Girar</button>
+                        <button type="button" data-accion="duplicar-troquelado" className={btn} title="Otra igual, 10 mm al lado" onClick={() => { const c = duplicateLine(l, zona); onChange({ ...p, lineas: [...p.lineas, c] }); onSelect?.(c.id); }}>Duplicar</button>
+                        <button type="button" data-accion="borrar-troquelado" className={`${btn} hover:border-red-500`} onClick={() => { onChange({ ...p, lineas: p.lineas.filter((x) => x.id !== raw.id) }); onSelect?.(null); }}>Borrar</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-[10px] leading-snug text-ink-500">
+            En la hoja: arrastrá la línea para moverla y sus puntas para alargarla o acortarla. El plotter hace primero el troquelado y después corta las piezas.
           </p>
         </>
       )}

@@ -18,6 +18,7 @@ import { qrMatrix, qrPlacementMm } from '../lib/exportPdf.js';
 import CellSlot from './CellSlot.jsx';
 import { isStickerSheet } from '../lib/stickerSheets.js';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
+import PerforationLayer from './PerforationLayer.jsx';
 import { isFixedShape } from '../lib/contour/fixedShape.js';
 import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
@@ -197,6 +198,9 @@ export default function LayoutCanvas({
   onSetTagHolePos,
   labelBoxEditing = false,
   onSetLabelBox,
+  perfSel = null,
+  onSelectPerf,
+  onSetPerforations,
 }) {
   // QR de corte para la vista previa (SVG). Mismo texto/posición que la
   // impresión (qrMatrix + qrPlacementMm compartidos con exportPdf). Solo en el
@@ -765,6 +769,19 @@ export default function LayoutCanvas({
                   onChange={onSetTroquelPos}
                 />
               ))}
+            {/* Troquelado (líneas de puntos): se ven siempre que la hoja se corte
+                y se arrastran a mano. Solo en el frente, que es desde donde está
+                dibujado el corte. */}
+            {face !== 'back' && template.perforaciones && cutsForPage(template, currentPage ?? 0).length > 0 && (
+              <PerforationLayer
+                template={template}
+                cells={cells}
+                pxPerMm={pxPerMm}
+                selId={perfSel}
+                onSelect={onSelectPerf}
+                onChange={onSetPerforations}
+              />
+            )}
             {/* Tags: mismo tirador para el agujero que agrega la app (solo en el
                 frente, que es desde donde está dibujado el corte). */}
             {onSetTagHolePos && isTags && face !== 'back' && tagHole.cut && tagHole.diameterMm > 0

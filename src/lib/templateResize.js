@@ -9,6 +9,8 @@
 // El escalado es por-eje (la hoja se llena exacta); la diferencia entre ejes es
 // de décimas de porciento, imperceptible en tarjetas.
 
+import { scalePerforations } from './perforations.js';
+
 const round4 = (n) => Math.round(n * 10000) / 10000;
 
 function scaleCeldas(celdas, sx, sy) {
@@ -51,6 +53,8 @@ export function scaleTemplateToSheet(template, newWmm, newHmm) {
     cortes: scaleCortes(template.cortes, sx, sy),
     cortesDorso: scaleCortes(template.cortesDorso, sx, sy),
   };
+  // Las líneas de troquelado están en mm de la hoja: acompañan el cambio.
+  if (template.perforaciones) out.perforaciones = scalePerforations(template.perforaciones, sx, sy);
   // Las marcas de registro (inset en mm) acompañan el mismo encogido.
   if (Number.isFinite(Number(template.markMarginMm))) {
     out.markMarginMm = round4(template.markMarginMm * savg);
