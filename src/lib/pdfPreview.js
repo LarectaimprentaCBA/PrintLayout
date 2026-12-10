@@ -1,7 +1,7 @@
 // Renderiza la pagina 1 de un PDF (en base64) a un dataURL JPEG para
 // usar como fondo visual del canvas. Cachea por hoja (id + bgKey).
-import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import { pageBackground } from './templates.js';
 import { regionRenderSize } from './pdfRegion.js';
 import { stickerPdfKey, stickerPdfBytes } from './stickerPdfStore.js';
