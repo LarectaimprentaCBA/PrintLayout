@@ -929,9 +929,7 @@ export default function PropertiesSidebar({
                     </dd>
                   </div>
                 )}
-                {template.cutShape !== 'contour' && (
-                  <TroquelControls template={template} onUpdate={onUpdateTemporal} />
-                )}
+                <TroquelControls template={template} onUpdate={onUpdateTemporal} />
                 {template.cutShape === 'contour' && (
                   <ContourControls
                     template={template}
@@ -1200,7 +1198,7 @@ function TroquelControls({ template, onUpdate }) {
             <TroquelNumber value={diameterMm} min={0} onChange={(v) => patch({ diameterMm: Math.max(0, v) })} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-ink-400" title="Distancia desde el borde de arriba de la pieza hasta el centro del agujero">Desde arriba (mm)</span>
+            <span className="text-ink-400" title={template.cutShape === 'contour' ? 'Distancia desde el punto más alto de la figura hasta el centro del agujero' : 'Distancia desde el borde de arriba de la pieza hasta el centro del agujero'}>Desde arriba (mm)</span>
             <TroquelNumber value={fromTopMm} min={0} onChange={(v) => patch({ fromTopMm: Math.max(0, v) })} />
           </div>
           <div className="flex items-center justify-between">

@@ -132,5 +132,32 @@ const chico = scaleTemplateToSheet(tpl, 160, 225);
 check('al adaptar la plantilla a otra hoja las líneas acompañan', chico.perforaciones.lineas[1].x1 === 100 && chico.perforaciones.lineas[1].y2 === 70);
 check('…y la plantilla sin troquelado sigue sin el campo', !('perforaciones' in scaleTemplateToSheet({ ...tpl, perforaciones: undefined }, 160, 225)) || scaleTemplateToSheet({ ...tpl, perforaciones: undefined }, 160, 225).perforaciones === undefined);
 
+console.log('\n7) Agujero interno con corte con forma (Contorno)');
+{
+  const { contourPieces, contourHoleCuts } = await import('../perforations.js');
+  const rombo = (cx, cy, r) => [[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy], [cx, cy - r]];
+  const tc = {
+    pageWidthMm: W, pageHeightMm: H, markMarginMm: 10, cutShape: 'contour',
+    cortes: [rombo(80, 100, 40), rombo(80, 100, 5), rombo(220, 120, 30), rombo(280, 300, 1.5)],
+    troquel: { enabled: true, diameterMm: 4, fromTopMm: 8, dxMm: 2 },
+  };
+  const pz = contourPieces(tc, 0);
+  check('piezas: las de afuera, no los huecos', pz.length === 3 && pz[0].x === 40 && pz[0].w === 80, JSON.stringify(pz));
+  const ag = contourHoleCuts(tc, 0);
+  check('un agujero por pieza donde entra (la de 3 mm no)', ag.length === 2, ag.length);
+  const centro = (p) => [p.reduce((a, q) => a + q[0], 0) / p.length, (Math.min(...p.map((q) => q[1])) + Math.max(...p.map((q) => q[1]))) / 2];
+  const c0 = centro(ag[0].slice(0, -1)); const c1 = centro(ag[1].slice(0, -1));
+  check('medido desde la pieza: centro + 2 mm, 8 mm desde su punto más alto', near(c0[0], 82, 0.05) && near(c0[1], 68, 0.05) && near(c1[0], 222, 0.05) && near(c1[1], 98, 0.05), JSON.stringify([c0, c1]));
+  check('diámetro 4 mm', near(Math.max(...ag[0].map((q) => q[0])) - Math.min(...ag[0].map((q) => q[0])), 4, 0.02));
+  let pp = plotterCutsForPage(tc, 0);
+  check('al plotter: agujeros primero, piezas después', pp.primeros === 2 && pp.cortes.length === 6 && JSON.stringify(pp.cortes.slice(2)) === JSON.stringify(tc.cortes));
+  pp = plotterCutsForPage({ ...tc, perforaciones: { lineas: [{ id: 'a', x1: 20, y1: 20, x2: 20, y2: 40 }] } }, 0);
+  check('con líneas de puntos: puntos, agujeros, piezas', pp.primeros === 7 && pp.cortes[0].length === 2 && pp.cortes[5].length > 10);
+  check('agujero apagado: nada', contourHoleCuts({ ...tc, troquel: { ...tc.troquel, enabled: false } }, 0).length === 0 && plotterCutsForPage({ ...tc, troquel: null }, 0).primeros === 0);
+  check('en grilla común no se suma acá (ya viene en los cortes)', contourHoleCuts({ ...tc, cutShape: 'rect' }, 0).length === 0 && contourPieces({ ...tc, cutShape: 'rect' }, 0).length === 0);
+  const ph = { ...tc, cortesPorPagina: [tc.cortes.slice(0, 2), tc.cortes.slice(2, 3), []] };
+  check('por hoja: cada una con sus piezas', contourHoleCuts(ph, 0).length === 1 && contourHoleCuts(ph, 1).length === 1 && contourHoleCuts(ph, 2).length === 0);
+}
+
 console.log(`\nTROQUELADO: ${pass} OK, ${fail} fallas`);
 process.exit(fail ? 1 : 0);

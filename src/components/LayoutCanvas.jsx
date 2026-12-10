@@ -19,6 +19,7 @@ import CellSlot from './CellSlot.jsx';
 import { isStickerSheet } from '../lib/stickerSheets.js';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
 import PerforationLayer from './PerforationLayer.jsx';
+import { contourPieces, contourHoleCuts } from '../lib/perforations.js';
 import { isFixedShape } from '../lib/contour/fixedShape.js';
 import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
@@ -653,8 +654,10 @@ export default function LayoutCanvas({
             })()}
             {showCuts && (() => {
               // Corte de la HOJA ACTUAL (por-página si la plantilla lo trae).
-              const cortesHoja = cutsForPage(template, currentPage ?? 0);
-              if (!cortesHoja.length) return null;
+              // + los agujeros que se suman aparte cuando el corte es con forma.
+              const soloCortes = cutsForPage(template, currentPage ?? 0);
+              if (!soloCortes.length) return null;
+              const cortesHoja = [...soloCortes, ...contourHoleCuts(template, currentPage ?? 0)];
               // Tags mirando el dorso: el corte está dibujado desde el frente, así
               // que se muestra espejado (como queda al dar vuelta la hoja) para
               // poder controlar que el dorso y el logo caigan adentro de cada tag.
@@ -760,7 +763,10 @@ export default function LayoutCanvas({
                 grillas editables con troquel activo (no en plantillas de PDF). */}
             {onSetTroquelPos && template.temporal && !template.pdfBase64
               && template.troquel?.enabled && Number(template.troquel.diameterMm) > 0
-              && cells.map((cell, i) => (
+              && (template.cutShape === 'contour'
+                ? (face !== 'back' ? contourPieces(template, currentPage ?? 0).filter((b) => b.w > template.troquel.diameterMm && b.h > template.troquel.diameterMm) : [])
+                : cells
+              ).map((cell, i) => (
                 <TroquelHandle
                   key={`troquel-${i}`}
                   cell={cell}

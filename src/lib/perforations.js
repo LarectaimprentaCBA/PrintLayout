@@ -14,6 +14,7 @@
 // a la hoja. Todo acá es puro (sin DOM) para poder probarlo suelto.
 
 import { cutsForPage } from './templates.js';
+import { troquelCutForCell } from './grid.js';
 
 export const PERF_DEFAULTS = { corteMm: 2, puenteMm: 2 };
 export const PERF_MIN_LEN_MM = 1;
@@ -98,14 +99,58 @@ export function perforationCuts(template, pageIdx = 0) {
   return out;
 }
 
+// ---- Agujero interno con el corte "Contorno" (con forma) ----
+// En Contorno los cortes los arma el trazado de cada imagen y no se tocan: el
+// agujero se suma aparte, uno por PIEZA, medido desde la pieza misma (no desde
+// el casillero, que suele ser más grande que la figura): centro de la pieza +
+// dxMm, y fromTopMm desde su punto más alto.
+function troquelOn(template) {
+  const t = template?.troquel;
+  return !!t && t.enabled === true && Number(t.diameterMm) > 0;
+}
+
+// Piezas de una hoja en Contorno: el rectángulo que envuelve cada corte externo
+// (los cortes que caen adentro de otro —huecos— no cuentan como pieza).
+export function contourPieces(template, pageIdx = 0) {
+  if (!template || template.cutShape !== 'contour') return [];
+  const boxes = cutsForPage(template, pageIdx).map((poly) => {
+    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+    for (const pt of (poly || [])) {
+      if (pt[0] < x0) x0 = pt[0];
+      if (pt[0] > x1) x1 = pt[0];
+      if (pt[1] < y0) y0 = pt[1];
+      if (pt[1] > y1) y1 = pt[1];
+    }
+    return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  }).filter(Boolean);
+  const T = 0.5;
+  const dentro = (a, b) => a !== b && b.x <= a.x + T && b.y <= a.y + T
+    && b.x + b.w >= a.x + a.w - T && b.y + b.h >= a.y + a.h - T && b.w * b.h > a.w * a.h + 1e-6;
+  return boxes.filter((a) => !boxes.some((b) => dentro(a, b)));
+}
+
+// Los agujeros de esa hoja (uno por pieza donde entre).
+export function contourHoleCuts(template, pageIdx = 0) {
+  if (!troquelOn(template) || template.cutShape !== 'contour') return [];
+  const t = template.troquel;
+  const d = Number(t.diameterMm);
+  return contourPieces(template, pageIdx)
+    .filter((b) => b.w > d && b.h > d)
+    .map((b) => troquelCutForCell(b, { diameterMm: d, fromTopMm: t.fromTopMm, dxMm: t.dxMm }))
+    .filter(Boolean)
+    .map((poly) => poly.map(([x, y]) => [r2(x), r2(y)]));
+}
+
 // Lo que va al plotter para una hoja: el troquelado PRIMERO (en ese orden, sin
 // reacomodar) y después los cortes de siempre. `primeros` le dice al armador del
 // corte cuántas líneas del principio no tiene que reordenar.
 export function plotterCutsForPage(template, pageIdx = 0) {
   const cortes = cutsForPage(template, pageIdx);
   if (!cortes.length) return { cortes: [], primeros: 0 };
-  const perf = perforationCuts(template, pageIdx);
-  return { cortes: [...perf, ...cortes], primeros: perf.length };
+  // Primero las líneas de puntos, después los agujeros (Contorno) y recién
+  // ahí las piezas: todo lo de adentro se corta con la pieza todavía agarrada.
+  const antes = [...perforationCuts(template, pageIdx), ...contourHoleCuts(template, pageIdx)];
+  return { cortes: [...antes, ...cortes], primeros: antes.length };
 }
 
 // Zona donde puede haber troquelado: la que queda ENTRE las marcas de registro
