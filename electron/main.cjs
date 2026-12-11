@@ -2490,10 +2490,10 @@ ipcMain.handle('intake:dobble-order-built', (_evt, payload) => intakeService.dob
 ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rotuloOrderBuilt(payload));
 // Guardado SILENCIOSO del PDF de un pedido de rótulos (sin diálogo): lo deja
 // directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre>.pdf".
-ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes }) => {
+ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes, cantidad }) => {
   try {
     if (!dir) return { ok: false, error: 'Falta la carpeta de salida.' };
-    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre);
+    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad);
     const filePath = path.join(dir, fileName);
     writePdfSilent(filePath, bytes);
     return { ok: true, path: filePath, fileName };

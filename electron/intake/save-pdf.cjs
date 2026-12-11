@@ -41,16 +41,28 @@ function dobblePdfFileName(numeroPresupuesto, nombreMazo) {
   return `PR-${pr} - ${nombre}.pdf`.slice(0, 180);
 }
 
+// Cantidad de planchas iguales de un pedido de rótulos (columna `cantidad` de
+// pedido_rotulo). La web deja pedir de 1 a 10; cualquier otra cosa (sin dato,
+// decimal, 0, 11, texto) vale 1, que es lo que se armaba siempre.
+const ROTULO_CANTIDAD_MAX = 10;
+function rotuloCantidad(v) {
+  const n = typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v;
+  return Number.isInteger(n) && n >= 1 && n <= ROTULO_CANTIDAD_MAX ? n : 1;
+}
+
 // Nombre de archivo del PDF de un pedido de rótulos: "PR-<numero> - <nombre>.pdf"
-// (mismo formato que Dobble; sólo cambia el fallback del nombre).
-function rotuloPdfFileName(numeroPresupuesto, nombre) {
+// (mismo formato que Dobble; sólo cambia el fallback del nombre). Con más de
+// una plancha suma " x<N>" antes del .pdf, para que se vea al imprimir.
+function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1) {
   const clean = (s, fallback) => {
     const t = String(s == null ? '' : s).replace(INVALID_WIN, '_').replace(/\s+/g, ' ').trim();
     return t || fallback;
   };
   const pr = clean(numeroPresupuesto, 'sin-presupuesto');
   const nom = clean(nombre, 'Rotulos');
-  return `PR-${pr} - ${nom}.pdf`.slice(0, 180);
+  const n = rotuloCantidad(cantidad);
+  const extra = n > 1 ? ` x${n}` : '';
+  return `PR-${pr} - ${nom}`.slice(0, 180 - extra.length - 4) + `${extra}.pdf`;
 }
 
-module.exports = { writePdfSilent, dobblePdfFileName, rotuloPdfFileName };
+module.exports = { writePdfSilent, dobblePdfFileName, rotuloPdfFileName, rotuloCantidad, ROTULO_CANTIDAD_MAX };

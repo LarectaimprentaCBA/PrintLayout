@@ -49,6 +49,7 @@ import { scaleTemplateToSheet } from './lib/templateResize.js';
 import RotulosManagerModal from './components/RotulosManagerModal.jsx';
 import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
+import { repeatPdfPage, rotuloCantidad } from './rotulos/repeatPages.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
 import { usePaperPresets } from './hooks/usePaperPresets.js';
@@ -3681,10 +3682,15 @@ export default function App() {
       // local, buildRotulosPdfBytes lanza → cae al catch → NO se marca procesado
       // (se reintenta cuando el modelo se publique/copie a esta PC). El QR queda
       // en automático (config del server QR + qrId de la plancha), igual que a mano.
-      const bytes = await buildRotulosPdfBytes(spec);
+      // Pedido de varias planchas iguales: el PDF lleva una página por plancha
+      // (cada una con sus marcas y su QR), así imprimir el archivo ya da todas.
+      // El .plt es el mismo para todas (mismo QR).
+      const cantidad = rotuloCantidad(order.cantidad);
+      const bytes = await repeatPdfPage(await buildRotulosPdfBytes(spec), cantidad);
+      const planchas = cantidad > 1 ? ` · ${cantidad} planchas` : '';
 
       const saved = await window.printlayout.intake.saveRotuloPdf(
-        outDir, order.numero_presupuesto, order.nombre, bytes,
+        outDir, order.numero_presupuesto, order.nombre, bytes, cantidad,
       );
       if (!saved?.ok) throw new Error(saved?.error || 'No se pudo guardar el PDF.');
       const fileName = saved.fileName || 'PDF';
@@ -3693,10 +3699,10 @@ export default function App() {
       try {
         // eslint-disable-next-line no-new
         new Notification('Pedido de rótulos procesado', {
-          body: `${label}: PDF guardado en la carpeta (${fileName}).`,
+          body: `${label}${planchas}: PDF guardado en la carpeta (${fileName}).`,
         });
       } catch (_) { /* sin permiso de notificaciones */ }
-      setToast({ kind: 'success', text: `${label}: PDF de rótulos guardado (${fileName}).` });
+      setToast({ kind: 'success', text: `${label}${planchas}: PDF de rótulos guardado (${fileName}).` });
     } catch (err) {
       console.error('[intake-rotulos] armado falló:', err);
       try {

@@ -347,6 +347,8 @@ async function tickDobble(manual = false) {
 // confirma con `intake:rotulo-order-built` → recién ahí marcamos procesado.
 async function processRotuloOrder(cfg, order) {
   const id = String(order.id);
+  // Planchas iguales del mismo nombre (1 a 10; sin dato o inválido = 1).
+  const cantidad = savePdf.rotuloCantidad(order.cantidad);
   inFlightRotulos.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null });
   emit('intake:rotulo-order-ready', {
     id: order.id,
@@ -359,8 +361,9 @@ async function processRotuloOrder(cfg, order) {
     // al armar la spec (App.jsx), para no tener dos defaults del mismo campo.
     color: order.color ?? null,
     overrides: order.overrides ?? null,
+    cantidad,
   });
-  log(`Pedido de rótulos ${order.numero_presupuesto || id}: enviado a armar.`);
+  log(`Pedido de rótulos ${order.numero_presupuesto || id}${cantidad > 1 ? ` (${cantidad} planchas)` : ''}: enviado a armar.`);
 }
 
 // Un ciclo de poll de pedidos de Rótulos. Molde de tickDobble pero SIN descarga

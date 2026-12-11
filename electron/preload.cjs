@@ -174,8 +174,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     rotuloOrderBuilt: (payload) => ipcRenderer.invoke('intake:rotulo-order-built', payload),
     // Guarda silencioso el PDF de un pedido de rótulos. El main arma el nombre
     // "PR-<presupuesto> - <nombre>.pdf".
-    saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes) =>
-      ipcRenderer.invoke('intake:save-rotulo-pdf', { dir, numeroPresupuesto, nombre, bytes }),
+    saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1) =>
+      ipcRenderer.invoke('intake:save-rotulo-pdf', { dir, numeroPresupuesto, nombre, bytes, cantidad }),
     // Guarda silencioso el PDF listo-para-imprimir de un pedido de fotos.
     savePhotoPdf: (filePath, bytes) =>
       ipcRenderer.invoke('intake:save-photo-pdf', { filePath, bytes }),
