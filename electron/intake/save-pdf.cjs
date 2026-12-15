@@ -42,12 +42,22 @@ function dobblePdfFileName(numeroPresupuesto, nombreMazo) {
 }
 
 // Cantidad de planchas iguales de un pedido de rótulos (columna `cantidad` de
-// pedido_rotulo). La web deja pedir de 1 a 10; cualquier otra cosa (sin dato,
-// decimal, 0, 11, texto) vale 1, que es lo que se armaba siempre.
+// pedido_rotulo). ÚNICA regla (el renderer usa lo que manda el main):
+//   - null / undefined (pedidos de antes de la columna) → 1;
+//   - entero de 1 a 10 (número, como lo devuelve Supabase) → ese;
+//   - cualquier otra cosa (0, 11, 2.5, "3", "abc") → INVÁLIDA: el pedido no se
+//     arma ni se marca procesado. Nunca se baja a 1 en silencio (sería entregar
+//     de menos sin que nadie se entere).
 const ROTULO_CANTIDAD_MAX = 10;
-function rotuloCantidad(v) {
-  const n = typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v;
-  return Number.isInteger(n) && n >= 1 && n <= ROTULO_CANTIDAD_MAX ? n : 1;
+function validarCantidadRotulo(v) {
+  if (v === null || v === undefined) return { ok: true, cantidad: 1 };
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= ROTULO_CANTIDAD_MAX) {
+    return { ok: true, cantidad: v };
+  }
+  let mostrado;
+  try { mostrado = typeof v === 'string' ? `"${v}"` : JSON.stringify(v); } catch { mostrado = String(v); }
+  if (mostrado === undefined) mostrado = String(v);
+  return { ok: false, valor: mostrado, error: `cantidad de planchas inválida (${mostrado})` };
 }
 
 // Nombre de archivo del PDF de un pedido de rótulos: "PR-<numero> - <nombre>.pdf"
@@ -60,9 +70,8 @@ function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1) {
   };
   const pr = clean(numeroPresupuesto, 'sin-presupuesto');
   const nom = clean(nombre, 'Rotulos');
-  const n = rotuloCantidad(cantidad);
-  const extra = n > 1 ? ` x${n}` : '';
+  const extra = Number.isInteger(cantidad) && cantidad > 1 ? ` x${cantidad}` : '';
   return `PR-${pr} - ${nom}`.slice(0, 180 - extra.length - 4) + `${extra}.pdf`;
 }
 
-module.exports = { writePdfSilent, dobblePdfFileName, rotuloPdfFileName, rotuloCantidad, ROTULO_CANTIDAD_MAX };
+module.exports = { writePdfSilent, dobblePdfFileName, rotuloPdfFileName, validarCantidadRotulo, ROTULO_CANTIDAD_MAX };

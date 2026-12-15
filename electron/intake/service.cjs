@@ -95,11 +95,21 @@ function resetAttempts() {
   }
 }
 
+// Pedidos de rótulos con `cantidad` inválida: NO se arman ni se marcan
+// procesados; quedan pendientes y se vuelven a mirar en cada vuelta (si en la
+// web corrigen el valor, salen solos). Se avisa UNA vez por pedido y valor:
+// id → texto del valor ya avisado. Aparte de `attempts` a propósito: el backoff
+// de ahí deja el pedido "en error" tras 5 vueltas y dejaría de mirarlo.
+const cantidadInvalida = new Map();
+
 // Publica al panel la lista de pedidos "en error" (para mostrarlos, no en el log).
 function emitErrored() {
   const errored = [];
   for (const [id, a] of attempts) {
     if (a.poisoned) errored.push({ id, numero: a.numero, error: a.lastError });
+  }
+  for (const [id, c] of cantidadInvalida) {
+    if (!attempts.get(id)?.poisoned) errored.push({ id, numero: c.numero, error: c.error });
   }
   status({ errored });
 }
@@ -347,8 +357,15 @@ async function tickDobble(manual = false) {
 // confirma con `intake:rotulo-order-built` → recién ahí marcamos procesado.
 async function processRotuloOrder(cfg, order) {
   const id = String(order.id);
-  // Planchas iguales del mismo nombre (1 a 10; sin dato o inválido = 1).
-  const cantidad = savePdf.rotuloCantidad(order.cantidad);
+  // Planchas iguales del mismo nombre: 1 a 10 (sin dato = 1). Una cantidad
+  // inválida NO se arma: se avisa una vez y el pedido queda pendiente.
+  const cant = savePdf.validarCantidadRotulo(order.cantidad);
+  if (!cant.ok) {
+    avisarCantidadInvalida(id, order.numero_presupuesto, cant);
+    return false;
+  }
+  if (cantidadInvalida.delete(id)) emitErrored(); // la corrigieron en la web
+  const { cantidad } = cant;
   inFlightRotulos.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null });
   emit('intake:rotulo-order-ready', {
     id: order.id,
@@ -364,6 +381,20 @@ async function processRotuloOrder(cfg, order) {
     cantidad,
   });
   log(`Pedido de rótulos ${order.numero_presupuesto || id}${cantidad > 1 ? ` (${cantidad} planchas)` : ''}: enviado a armar.`);
+  return true;
+}
+
+// Aviso de cantidad inválida: log + evento a la pantalla (toast y notificación),
+// una sola vez por pedido y valor. Si el valor cambia por otro también inválido,
+// se vuelve a avisar.
+function avisarCantidadInvalida(id, numero, cant) {
+  if (cantidadInvalida.get(id)?.valor === cant.valor) return;
+  const pr = `PR-${numero || id}`;
+  const mensaje = `${pr}: cantidad de planchas inválida (${cant.valor}). No se armó; revisalo.`;
+  cantidadInvalida.set(id, { valor: cant.valor, numero: numero || null, error: cant.error });
+  log(mensaje, 'error');
+  emit('intake:rotulo-order-invalid', { id, numero_presupuesto: numero || null, valor: cant.valor, mensaje });
+  emitErrored();
 }
 
 // Un ciclo de poll de pedidos de Rótulos. Molde de tickDobble pero SIN descarga
@@ -387,9 +418,8 @@ async function tickRotulos(manual = false) {
       if (shouldSkip(id, now)) continue; // en error o esperando backoff
       const entry = inFlightRotulos.get(id);
       if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
-      found += 1;
       try {
-        await processRotuloOrder(cfg, order);
+        if (await processRotuloOrder(cfg, order)) found += 1;
       } catch (err) {
         recordFailure(id, order.numero_presupuesto, err.message);
         log(`Error preparando el pedido de rótulos ${order.numero_presupuesto || id}: ${err.message}`, 'error');

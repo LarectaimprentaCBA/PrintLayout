@@ -1,29 +1,29 @@
 // Pedidos de rótulos de la web con más de una plancha igual (columna `cantidad`
-// de pedido_rotulo, 1 a 10). El PDF del pedido lleva una página por plancha,
-// todas iguales —cada una con sus marcas y su QR—, así al imprimir el archivo
-// salen todas sin tener que acordarse de poner copias. Puro (sin DOM) para
-// poder probarlo en node.
+// de pedido_rotulo). El PDF del pedido lleva una página por plancha, todas
+// iguales —cada una con sus marcas y su QR—, así al imprimir el archivo salen
+// todas sin tener que acordarse de poner copias. Puro (sin DOM) para poder
+// probarlo en node.
+//
+// La cantidad la valida el main (validarCantidadRotulo en
+// electron/intake/save-pdf.cjs) y llega ya como entero: acá no se recalcula.
 import { PDFDocument } from 'pdf-lib';
 
-export const ROTULO_CANTIDAD_MAX = 10;
-
-// Misma regla que rotuloCantidad de electron/intake/save-pdf.cjs (el main ya la
-// manda normalizada; acá se vuelve a mirar por las dudas): entero de 1 a 10, y
-// cualquier otra cosa vale 1, que es lo que se armaba siempre.
-export function rotuloCantidad(v) {
-  const n = typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v;
-  return Number.isInteger(n) && n >= 1 && n <= ROTULO_CANTIDAD_MAX ? n : 1;
-}
-
-// Devuelve un PDF con la primera página de `bytes` repetida `cantidad` veces.
-// Con 1 (o inválido) devuelve los mismos bytes, sin tocarlos. Las copias
-// comparten las imágenes y fuentes de la original (no pesa N veces más).
+// Devuelve un PDF con la plancha repetida `cantidad` veces. El PDF de entrada
+// tiene que ser de UNA página (una plancha); si no, error: copiar solo la
+// primera perdería las demás sin avisar. Con cantidad 1 devuelve los mismos
+// bytes. Las copias comparten imágenes y fuentes (no pesa N veces más).
 export async function repeatPdfPage(bytes, cantidad) {
-  const n = rotuloCantidad(cantidad);
-  if (n <= 1) return bytes;
+  if (!Number.isInteger(cantidad) || cantidad < 1) {
+    throw new Error(`cantidad de planchas inválida (${String(cantidad)})`);
+  }
   const src = await PDFDocument.load(bytes);
+  const n = src.getPageCount();
+  if (n !== 1) {
+    throw new Error(`el PDF de la plancha tiene ${n} páginas, se esperaba 1`);
+  }
+  if (cantidad === 1) return bytes;
   const out = await PDFDocument.create();
-  const pages = await out.copyPages(src, new Array(n).fill(0));
+  const pages = await out.copyPages(src, new Array(cantidad).fill(0));
   for (const p of pages) out.addPage(p);
   return out.save();
 }

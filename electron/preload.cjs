@@ -192,6 +192,12 @@ contextBridge.exposeInMainWorld('printlayout', {
       ipcRenderer.on('intake:dobble-order-ready', handler);
       return () => ipcRenderer.removeListener('intake:dobble-order-ready', handler);
     },
+    // Pedido de rótulos con cantidad inválida (no se armó): para avisar en pantalla.
+    onRotuloOrderInvalid: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('intake:rotulo-order-invalid', handler);
+      return () => ipcRenderer.removeListener('intake:rotulo-order-invalid', handler);
+    },
     onRotuloOrderReady: (cb) => {
       const handler = (_evt, payload) => cb(payload);
       ipcRenderer.on('intake:rotulo-order-ready', handler);

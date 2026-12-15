@@ -49,7 +49,7 @@ import { scaleTemplateToSheet } from './lib/templateResize.js';
 import RotulosManagerModal from './components/RotulosManagerModal.jsx';
 import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
-import { repeatPdfPage, rotuloCantidad } from './rotulos/repeatPages.js';
+import { repeatPdfPage } from './rotulos/repeatPages.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
 import { usePaperPresets } from './hooks/usePaperPresets.js';
@@ -3685,7 +3685,8 @@ export default function App() {
       // Pedido de varias planchas iguales: el PDF lleva una página por plancha
       // (cada una con sus marcas y su QR), así imprimir el archivo ya da todas.
       // El .plt es el mismo para todas (mismo QR).
-      const cantidad = rotuloCantidad(order.cantidad);
+      // La cantidad ya viene VALIDADA por el main (la única regla vive allá).
+      const cantidad = order.cantidad;
       const bytes = await repeatPdfPage(await buildRotulosPdfBytes(spec), cantidad);
       const planchas = cantidad > 1 ? ` · ${cantidad} planchas` : '';
 
@@ -3709,6 +3710,10 @@ export default function App() {
         await window.printlayout.intake.rotuloOrderBuilt({ id, ok: false, error: err.message });
       } catch (_) { /* ignore */ }
       setToast({ kind: 'error', text: `Error procesando el pedido de rótulos ${label}: ${err.message}` });
+      try {
+        // eslint-disable-next-line no-new
+        new Notification('Pedido de rótulos sin armar', { body: `${label}: ${err.message}` });
+      } catch (_) { /* sin permiso de notificaciones */ }
     }
   }, [bladeOffsetMm]);
 
@@ -3717,6 +3722,21 @@ export default function App() {
     if (!api?.onRotuloOrderReady) return undefined;
     return api.onRotuloOrderReady((order) => { handleRotuloIntakeOrder(order); });
   }, [handleRotuloIntakeOrder]);
+
+  // Pedido de rótulos con cantidad inválida: el main no lo arma ni lo marca
+  // procesado; acá solo se avisa (una vez por pedido y valor, lo controla el main).
+  useEffect(() => {
+    const api = window.printlayout?.intake;
+    if (!api?.onRotuloOrderInvalid) return undefined;
+    return api.onRotuloOrderInvalid((p) => {
+      const text = p?.mensaje || 'Pedido de rótulos con cantidad de planchas inválida. No se armó; revisalo.';
+      setToast({ kind: 'error', text });
+      try {
+        // eslint-disable-next-line no-new
+        new Notification('Pedido de rótulos sin armar', { body: text });
+      } catch (_) { /* sin permiso de notificaciones */ }
+    });
+  }, []);
 
   // Estado del modo La Recta + atajo OCULTO para la configuración inicial (en
   // las demás PCs el botón "Pedidos" no se muestra). Ctrl+Shift+L abre el panel.
