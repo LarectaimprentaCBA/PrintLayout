@@ -3437,7 +3437,10 @@ export default function App() {
       }
       const skippedMsg = skipped.map((s) => `${s.label}: ${s.reason}`).join('; ');
 
-      await window.printlayout.intake.orderBuilt({
+      // `marca`: lo que contestó el main al marcar procesado en la web. Si las
+      // hojas quedaron hechas pero la marca falló, NO se anuncia "llegó/listo":
+      // el main reintenta solo la marca (sin rearmar) y avisa cuando la logra.
+      const marca = await window.printlayout.intake.orderBuilt({
         id: order.id,
         ok,
         // Números para el log del main (qué se esperaba vs qué se entregó).
@@ -3447,7 +3450,12 @@ export default function App() {
         error: ok ? undefined : ([...problems, skippedMsg].filter(Boolean).join('; ') || 'nada para armar'),
       });
 
-      if (ok) {
+      if (ok && marca?.ok === false) {
+        setToast({
+          kind: 'error',
+          text: `${label}: ${delivered} hoja(s) armada(s) pero no se pudo marcar el pedido en la web; se reintenta (no se vuelve a armar).`,
+        });
+      } else if (ok) {
         const enCarpeta = modo === 'carpeta';
         try {
           // eslint-disable-next-line no-new
@@ -3596,7 +3604,17 @@ export default function App() {
         throw new Error(`Faltan elementos en el mazo: ${warning}`);
       }
 
-      await window.printlayout.intake.dobbleOrderBuilt({ id, ok: true, pages: gotPages, expectedPages });
+      // Si el PDF quedó hecho pero la web no deja marcarlo, NO se anuncia
+      // "procesado": el main reintenta solo la marca (sin rearmar) y avisa
+      // (intake:order-done) cuando la logra.
+      const marca = await window.printlayout.intake.dobbleOrderBuilt({ id, ok: true, pages: gotPages, expectedPages });
+      if (marca?.ok === false) {
+        setToast({
+          kind: 'error',
+          text: `${label}: PDF busca2 armado (${fileName}) pero no se pudo marcar en la web; se reintenta (no se vuelve a armar).`,
+        });
+        return;
+      }
       try {
         // eslint-disable-next-line no-new
         new Notification('Pedido busca2 procesado', {
@@ -3644,6 +3662,29 @@ export default function App() {
     const api = window.printlayout?.intake;
     if (!api?.onRotuloOrderReady) return undefined;
     return api.onRotuloOrderReady((order) => { handleRotuloIntakeOrder(order); });
+  }, [handleRotuloIntakeOrder]);
+
+  // El main avisa (única fuente) qué pedidos quedaron marcados procesados y
+  // cuáles dejaron de venir. Rótulos: se olvidan sus avisos ya dados. Fotos y
+  // busca2: si estaban armados y recién ahora se pudieron marcar, se anuncia.
+  useEffect(() => {
+    const api = window.printlayout?.intake;
+    if (!api?.onOrderDone || !api?.onOrdersGone) return undefined;
+    const offDone = api.onOrderDone((p) => {
+      if (p?.cola === 'rotulos') { handleRotuloIntakeOrder.ordenHecha(p); return; }
+      if (!p?.remarcado) return;
+      const label = `PR-${p.numero_presupuesto || p.id}`;
+      const que = p.cola === 'dobble' ? 'busca2' : 'de fotos';
+      setToast({ kind: 'success', text: `${label}: pedido ${que} marcado procesado en la web (ya estaba armado).` });
+      try {
+        // eslint-disable-next-line no-new
+        new Notification(`Pedido ${que} procesado`, { body: `${label}: quedó marcado en la web.` });
+      } catch (_) { /* sin permiso de notificaciones */ }
+    });
+    const offGone = api.onOrdersGone((p) => {
+      if (p?.cola === 'rotulos') handleRotuloIntakeOrder.ordenesIdas(p.ids);
+    });
+    return () => { offDone(); offGone(); };
   }, [handleRotuloIntakeOrder]);
 
   // Pedido de rótulos con cantidad inválida: el main no lo arma ni lo marca

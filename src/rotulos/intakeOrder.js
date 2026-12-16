@@ -24,27 +24,56 @@
 //   log(...)                       → opcional, para errores en consola
 //
 // La notificación de Windows de un armado que FALLA sale una sola vez por
-// pedido y motivo: el main reintenta hasta 5 veces (y "Buscar ahora" habilita
-// otras 5) y no tiene sentido sonar en cada una. El toast sí sale siempre.
+// pedido y MOTIVO: el main reintenta hasta 5 veces (y "Buscar ahora" habilita
+// otras 5) y no tiene sentido sonar en cada una. El toast sí sale siempre. El
+// motivo es un CÓDIGO FIJO (err.code: PDF_PAGINAS, PDF_INCOMPLETO,
+// FALTA_TIPOGRAFIA…), nunca el texto, que puede traer números que cambian en
+// cada intento ("PDF guardado incompleto: X de Y bytes").
+//
+// El registro de "ya avisado" se limpia cuando el pedido se procesa bien o deja
+// de venir entre los pendientes. Quién decide eso es el main (única fuente):
+// App.jsx le pasa al manejador sus eventos con `ordenHecha` (intake:order-done)
+// y `ordenesIdas` (intake:orders-gone). Si después el pedido vuelve a fallar,
+// se vuelve a notificar.
+//
+// "Procesado" se anuncia SOLO si el main pudo marcarlo en la web. Si el PDF se
+// guardó pero la marca falló, se avisa eso; el main no lo vuelve a mandar a
+// armar: solo reintenta marcarlo, y cuando lo logra llega `ordenHecha` con
+// remarcado:true → recién ahí "procesado".
+
+// Error con código fijo de motivo.
+const fallo = (code, message) => Object.assign(new Error(message), { code });
+// Código del motivo de un error: el suyo si lo trae; si no, uno genérico.
+const motivoDe = (err) => (err && typeof err.code === 'string' && /^[A-Z_]+$/.test(err.code) ? err.code : 'ARMADO');
+
 export function createRotuloIntakeHandler(deps) {
-  const notificados = new Set(); // `${id}\n${motivo}`
+  const notificados = new Map(); // id → Set(código de motivo ya avisado)
 
   const notifyOnce = (id, motivo, title, body) => {
-    const k = `${id}\n${motivo}`;
-    if (notificados.has(k)) return false;
-    notificados.add(k);
+    const k = String(id);
+    const ya = notificados.get(k) || new Set();
+    if (ya.has(motivo)) return false;
+    ya.add(motivo);
+    notificados.set(k, ya);
     try { deps.notify(title, body); } catch (_) { /* sin permiso de notificaciones */ }
     return true;
   };
+  const olvidar = (id) => { notificados.delete(String(id)); };
 
-  return async function handleRotuloIntakeOrder(order) {
+  const avisarProcesado = (label, detalle) => {
+    try {
+      deps.notify('Pedido de rótulos procesado', `${label}${detalle}`);
+    } catch (_) { /* sin permiso de notificaciones */ }
+  };
+
+  async function handleRotuloIntakeOrder(order) {
     const id = order?.id;
     const label = `PR-${order?.numero_presupuesto || id}`;
     try {
       deps.toast({ kind: 'info', text: `Procesando pedido de rótulos ${label}…` });
       const cfg = await deps.intake.getConfig().catch(() => null);
       const outDir = (cfg?.rotulosOutputDir || '').replace(/[\\/]+$/, '');
-      if (!outDir) throw new Error('No hay carpeta de salida de rótulos configurada (elegila en Pedidos).');
+      if (!outDir) throw fallo('SIN_CARPETA', 'No hay carpeta de salida de rótulos configurada (elegila en Pedidos).');
 
       // overrides puede venir como objeto jsonb o como string JSON.
       let ov = order?.overrides ?? {};
@@ -68,9 +97,9 @@ export function createRotuloIntakeHandler(deps) {
         textScales: ov.textScales || {},
         boxOverrides: ov.boxOverrides || {},
       };
-      if (!spec.planchaId) throw new Error('El pedido no trae plancha_id.');
-      if (!spec.modeloId) throw new Error('El pedido no trae modelo_id.');
-      if (!spec.fontId) throw new Error('El pedido no trae tipografia_id.');
+      if (!spec.planchaId) throw fallo('FALTA_PLANCHA', 'El pedido no trae plancha_id.');
+      if (!spec.modeloId) throw fallo('FALTA_MODELO', 'El pedido no trae modelo_id.');
+      if (!spec.fontId) throw fallo('FALTA_TIPOGRAFIA', 'El pedido no trae tipografia_id.');
 
       // Asegurar el corte base .plt de la plancha (idempotente), igual que el
       // flujo manual. best-effort: no bloquea generar el PDF.
@@ -98,13 +127,23 @@ export function createRotuloIntakeHandler(deps) {
       const saved = await deps.intake.saveRotuloPdf(
         outDir, order.numero_presupuesto, order.nombre, bytes, cantidad,
       );
-      if (!saved?.ok) throw new Error(saved?.error || 'No se pudo guardar el PDF.');
+      if (!saved?.ok) throw fallo(saved?.code || 'GUARDAR', saved?.error || 'No se pudo guardar el PDF.');
       const fileName = saved.fileName || 'PDF';
 
-      await deps.intake.rotuloOrderBuilt({ id, ok: true });
+      // El PDF ya está guardado: de acá en adelante un error NO es "no se armó".
+      let marca;
       try {
-        deps.notify('Pedido de rótulos procesado', `${label}${planchas}: PDF guardado en la carpeta (${fileName}).`);
-      } catch (_) { /* sin permiso de notificaciones */ }
+        marca = await deps.intake.rotuloOrderBuilt({ id, ok: true });
+      } catch (e) {
+        marca = { ok: false, error: e?.message || String(e) };
+      }
+      if (marca && marca.ok === false) {
+        const texto = `${label}${planchas}: PDF armado (${fileName}) pero no se pudo marcar en la web; se reintenta.`;
+        deps.toast({ kind: 'error', text: texto });
+        notifyOnce(id, 'MARCAR_FALLO', 'Pedido de rótulos sin marcar', texto);
+        return { ok: false, armado: true, fileName, code: 'MARCAR_FALLO', error: marca.error || 'no se pudo marcar' };
+      }
+      avisarProcesado(label, `${planchas}: PDF guardado en la carpeta (${fileName}).`);
       deps.toast({ kind: 'success', text: `${label}${planchas}: PDF de rótulos guardado (${fileName}).` });
       return { ok: true, fileName };
     } catch (err) {
@@ -113,8 +152,27 @@ export function createRotuloIntakeHandler(deps) {
         await deps.intake.rotuloOrderBuilt({ id, ok: false, error: err.message });
       } catch (_) { /* ignore */ }
       deps.toast({ kind: 'error', text: `Error procesando el pedido de rótulos ${label}: ${err.message}` });
-      notifyOnce(id, err.message, 'Pedido de rótulos sin armar', `${label}: ${err.message}`);
-      return { ok: false, error: err.message };
+      const code = motivoDe(err);
+      notifyOnce(id, code, 'Pedido de rótulos sin armar', `${label}: ${err.message}`);
+      return { ok: false, code, error: err.message };
+    }
+  }
+
+  // El main avisó que el pedido quedó marcado procesado (intake:order-done).
+  // Si estaba armado y recién ahora se pudo marcar, es el momento de anunciarlo.
+  handleRotuloIntakeOrder.ordenHecha = (p) => {
+    if (!p || p.id == null) return;
+    olvidar(p.id);
+    if (p.remarcado) {
+      const label = `PR-${p.numero_presupuesto || p.id}`;
+      avisarProcesado(label, ': quedó marcado en la web (el PDF ya estaba en la carpeta).');
+      deps.toast({ kind: 'success', text: `${label}: pedido de rótulos marcado procesado en la web.` });
     }
   };
+  // El main avisó que estos pedidos ya no vienen entre los pendientes.
+  handleRotuloIntakeOrder.ordenesIdas = (ids) => { for (const id of ids || []) olvidar(id); };
+  // Para los tests: cuántos pedidos tienen avisos registrados.
+  handleRotuloIntakeOrder.avisosRegistrados = () => notificados.size;
+
+  return handleRotuloIntakeOrder;
 }

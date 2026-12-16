@@ -198,6 +198,19 @@ contextBridge.exposeInMainWorld('printlayout', {
       ipcRenderer.on('intake:rotulo-order-invalid', handler);
       return () => ipcRenderer.removeListener('intake:rotulo-order-invalid', handler);
     },
+    // Pedidos que dejaron de venir entre los pendientes de su cola: { cola, ids }.
+    onOrdersGone: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('intake:orders-gone', handler);
+      return () => ipcRenderer.removeListener('intake:orders-gone', handler);
+    },
+    // Pedido marcado procesado en la web: { cola, id, numero_presupuesto,
+    // remarcado } (remarcado = estaba armado y recién ahora se pudo marcar).
+    onOrderDone: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('intake:order-done', handler);
+      return () => ipcRenderer.removeListener('intake:order-done', handler);
+    },
     onRotuloOrderReady: (cb) => {
       const handler = (_evt, payload) => cb(payload);
       ipcRenderer.on('intake:rotulo-order-ready', handler);

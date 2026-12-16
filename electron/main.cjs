@@ -22,7 +22,7 @@ const intakeService = require('./intake/service.cjs');
 const supabase = require('./intake/supabase.cjs');
 const qrCutServer = require('./qrcut/server.cjs');
 const qrCutRelay = require('./qrcut/relay.cjs');
-const { writePdfSilent, dobblePdfFileName, rotuloPdfFileName } = require('./intake/save-pdf.cjs');
+const { writePdfSilent, dobblePdfFileName, saveRotuloPdf } = require('./intake/save-pdf.cjs');
 const colorStore = require('./color/store.cjs');
 const colorPrinters = require('./color/printers.cjs');
 const colorSync = require('./color/sync.cjs');
@@ -2490,17 +2490,11 @@ ipcMain.handle('intake:dobble-order-built', (_evt, payload) => intakeService.dob
 ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rotuloOrderBuilt(payload));
 // Guardado SILENCIOSO del PDF de un pedido de rótulos (sin diálogo): lo deja
 // directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre>.pdf".
-ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes, cantidad }) => {
-  try {
-    if (!dir) return { ok: false, error: 'Falta la carpeta de salida.' };
-    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad);
-    const filePath = path.join(dir, fileName);
-    writePdfSilent(filePath, bytes);
-    return { ok: true, path: filePath, fileName };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
-});
+// Si falla devuelve también `code` (motivo fijo: PDF_INCOMPLETO, PDF_INVALIDO…),
+// que la pantalla usa para no repetir la notificación por un número que cambia.
+ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes, cantidad }) => (
+  saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad)
+));
 // Elegir el PDF ya armado de un mazo de catálogo (mapa mazo_id → PDF).
 ipcMain.handle('dobble:choose-pdf', async () => {
   try {

@@ -47,13 +47,20 @@ const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 60 * 1000;      // 1 min tras el 1er fallo
 const RETRY_MAX_MS = 30 * 60 * 1000;  // techo del backoff
-// id → { count, nextAt, lastError, poisoned, numero }
+
+// Las tres colas de pedidos de la web. Cada una es una tabla distinta de
+// Supabase, así que el mismo id puede existir en dos: todo lo que se recuerda
+// por pedido va con la clave `${cola}:${id}`.
+const COLAS = ['fotos', 'dobble', 'rotulos'];
+const clave = (cola, id) => `${cola}:${id}`;
+
+// `${cola}:${id}` → { cola, id, count, nextAt, lastError, poisoned, numero }
 const attempts = new Map();
 
 // ¿Saltear este pedido en este ciclo? true si está "en error" (poisoned) o si
 // todavía no venció su backoff.
-function shouldSkip(id, now) {
-  const a = attempts.get(id);
+function shouldSkip(cola, id, now) {
+  const a = attempts.get(clave(cola, id));
   if (!a) return false;
   if (a.poisoned) return true;
   return now < a.nextAt;
@@ -61,8 +68,9 @@ function shouldSkip(id, now) {
 
 // Registra un fallo del pedido: sube el contador, programa el próximo intento
 // (backoff) o lo marca "en error" tras MAX_ATTEMPTS (log una sola vez).
-function recordFailure(id, numero, error) {
-  const a = attempts.get(id) || { count: 0, nextAt: 0, poisoned: false, numero: null };
+function recordFailure(cola, id, numero, error) {
+  id = String(id);
+  const a = attempts.get(clave(cola, id)) || { cola, id, count: 0, nextAt: 0, poisoned: false, numero: null };
   a.count += 1;
   a.lastError = error;
   if (numero != null) a.numero = numero;
@@ -78,13 +86,8 @@ function recordFailure(id, numero, error) {
     log(`Pedido ${a.numero || id}: intento ${a.count}/${MAX_ATTEMPTS} falló (${error}). `
       + `Reintenta en ${Math.round(backoff / 1000)}s.`, 'warn');
   }
-  attempts.set(id, a);
+  attempts.set(clave(cola, id), a);
   emitErrored();
-}
-
-// Un pedido salió bien: se olvida su historial de fallos.
-function recordSuccess(id) {
-  if (attempts.delete(id)) emitErrored();
 }
 
 // Da una chance limpia a TODOS los pedidos (reconfiguración o "Buscar ahora").
@@ -102,16 +105,135 @@ function resetAttempts() {
 // de ahí deja el pedido "en error" tras 5 vueltas y dejaría de mirarlo.
 const cantidadInvalida = new Map();
 
-// Publica al panel la lista de pedidos "en error" (para mostrarlos, no en el log).
+// Pedidos ARMADOS (PDF/hojas ya guardados) que no se pudieron marcar procesados
+// en la web. No se vuelven a armar: en las vueltas siguientes solo se reintenta
+// marcarlos (con el mismo backoff de `attempts`).
+// `${cola}:${id}` → { cola, id, numero, paths, tmpDir, retener, error }
+const sinMarcar = new Map();
+const TEXTO_SIN_MARCAR = 'PDF armado pero no se pudo marcar en la web; se reintenta';
+
+// Último lote de pendientes visto por cola (ids), para saber cuáles dejaron
+// de venir entre una vuelta y la otra.
+const ultimosPendientes = new Map(); // cola → Set(id)
+
+// ¿La cola está encendida? Servicio activo + (para busca2 y rótulos) su
+// casilla propia. Los errores de una cola apagada no se muestran como actuales.
+function colaEncendida(cfg, cola) {
+  if (!cfg || !cfg.activo) return false;
+  if (cola === 'dobble') return !!cfg.dobbleActive;
+  if (cola === 'rotulos') return !!cfg.rotulosActive;
+  return true;
+}
+
+// Publica al panel la lista de pedidos "en error" (para mostrarlos, no en el
+// log). Solo los de colas encendidas.
 function emitErrored() {
+  let cfg = null;
+  try { cfg = getConfig(); } catch (_) { /* sin config: no mostrar nada */ }
   const errored = [];
-  for (const [id, a] of attempts) {
-    if (a.poisoned) errored.push({ id, numero: a.numero, error: a.lastError });
+  const vistos = new Set();
+  const push = (cola, id, numero, error) => {
+    const k = clave(cola, id);
+    if (vistos.has(k) || !colaEncendida(cfg, cola)) return;
+    vistos.add(k);
+    errored.push({ id, cola, numero, error });
+  };
+  for (const a of attempts.values()) {
+    if (a.poisoned) push(a.cola, a.id, a.numero, a.lastError);
   }
-  for (const [id, c] of cantidadInvalida) {
-    if (!attempts.get(id)?.poisoned) errored.push({ id, numero: c.numero, error: c.error });
-  }
+  for (const [id, c] of cantidadInvalida) push('rotulos', id, c.numero, c.error);
+  for (const s of sinMarcar.values()) push(s.cola, s.id, s.numero, `${TEXTO_SIN_MARCAR} (${s.error})`);
   status({ errored });
+}
+
+// Una cola apagada (o el servicio en pausa) no deja errores viejos colgados:
+// se olvidan sus fallos y sus cantidades inválidas. Al volver a encenderla, la
+// primera vuelta recalcula todo desde cero. Lo que NO se olvida es `sinMarcar`
+// (el PDF ya está hecho: al volver solo hay que marcarlo, no rehacerlo); con la
+// cola apagada simplemente no se muestra.
+function limpiarColasApagadas(cfg) {
+  for (const cola of COLAS) {
+    if (colaEncendida(cfg, cola)) continue;
+    for (const [k, a] of attempts) if (a.cola === cola) attempts.delete(k);
+    if (cola === 'rotulos') cantidadInvalida.clear();
+  }
+  emitErrored();
+}
+
+// Pedidos que YA NO vienen entre los pendientes de su cola (los marcaron
+// procesados, los borraron en la web, o se marcaron solos tras un fallo): salen
+// de los fallos, de las cantidades inválidas, de "sin marcar" y del panel, y se
+// le avisa a la pantalla (`intake:orders-gone`) para que olvide qué
+// notificaciones ya sonaron. Si un pedido vuelve, se lo trata como nuevo.
+function olvidarLosQueYaNoVienen(cola, orders) {
+  const vienen = new Set(orders.map((o) => String(o.id)));
+  const idos = new Set();
+  for (const id of ultimosPendientes.get(cola) || []) if (!vienen.has(id)) idos.add(id);
+  ultimosPendientes.set(cola, vienen);
+  for (const [k, a] of attempts) {
+    if (a.cola === cola && !vienen.has(a.id)) { attempts.delete(k); idos.add(a.id); }
+  }
+  for (const [k, s] of sinMarcar) {
+    if (s.cola === cola && !vienen.has(s.id)) { sinMarcar.delete(k); idos.add(s.id); }
+  }
+  if (cola === 'rotulos') {
+    for (const id of [...cantidadInvalida.keys()]) {
+      if (!vienen.has(id)) { cantidadInvalida.delete(id); idos.add(id); }
+    }
+  }
+  if (idos.size) {
+    emit('intake:orders-gone', { cola, ids: [...idos] });
+    emitErrored();
+  }
+}
+
+// Cómo se marca procesado en cada cola.
+const MARCAR = {
+  fotos: (cfg, id) => supabase.markProcessed(cfg, id),
+  dobble: (cfg, id) => supabase.markProcessedDobble(cfg, id),
+  rotulos: (cfg, id) => supabase.markProcessedRotulos(cfg, id),
+};
+
+// Marca un pedido ya ARMADO como procesado en la web. Si sale bien: retención
+// de los originales (si corresponde), se olvidan sus fallos y se avisa a la
+// pantalla (`intake:order-done`). Si falla: queda en `sinMarcar` (la vuelta
+// siguiente SOLO reintenta marcar, no rearma) y cuenta como intento fallido.
+// info: { numero, paths, tmpDir, retener, remarcado }
+async function marcarProcesado(cola, id, info) {
+  id = String(id);
+  const k = clave(cola, id);
+  const cfg = getConfig();
+  try {
+    await MARCAR[cola](cfg, id);
+  } catch (err) {
+    sinMarcar.set(k, {
+      cola, id, numero: info.numero || null, paths: info.paths || [], tmpDir: info.tmpDir || null,
+      retener: !!info.retener, error: err.message,
+    });
+    recordFailure(cola, id, info.numero, `${TEXTO_SIN_MARCAR} (${err.message})`);
+    return { ok: false, code: 'MARCAR_FALLO', error: err.message };
+  }
+  const estabaSinMarcar = sinMarcar.delete(k);
+  // RETENCIÓN (ORDEN 2): los originales del bucket NO se borran en el acto; se
+  // anotan para que el barrido los borre recién a los N días.
+  if (info.retener) {
+    retention.enqueue({ id, kind: cola, paths: info.paths || [], numero: info.numero, processedAt: Date.now() });
+  }
+  const teniaFallos = attempts.delete(k);
+  if (teniaFallos || estabaSinMarcar) emitErrored();
+  emit('intake:order-done', { cola, id, numero_presupuesto: info.numero || null, remarcado: !!info.remarcado });
+  return { ok: true };
+}
+
+// Un pedido que quedó armado pero sin marcar: en la vuelta siguiente solo se
+// reintenta marcarlo. Devuelve true si el pedido estaba en esa situación (y por
+// lo tanto NO hay que volver a armarlo).
+async function remarcarSiFalta(cola, id) {
+  const s = sinMarcar.get(clave(cola, id));
+  if (!s) return false;
+  const r = await marcarProcesado(cola, id, { ...s, remarcado: true });
+  if (r.ok) log(`Pedido ${s.numero || id}: quedó marcado procesado en la web (ya estaba armado, no se rehizo).`);
+  return true;
 }
 
 function emit(channel, payload) {
@@ -139,6 +261,8 @@ function setConfig(patch) {
   // El operador cambió algo (p.ej. mapeó un mazo→PDF que faltaba): dale una
   // chance limpia a los pedidos que estaban en backoff o en error.
   resetAttempts();
+  // Pausa o cola apagada: sus errores no quedan colgados como si fueran de ahora.
+  limpiarColasApagadas(cfg);
   reschedule(cfg);
   return cfg;
 }
@@ -290,8 +414,14 @@ async function processCatalogoOrder(cfg, order) {
   // el archivo generado aparezca como nuevo (sino, ordenado por fecha, queda
   // mezclado con los viejos y parece que no se generó).
   try { const stamp = new Date(); fs.utimesSync(dest, stamp, stamp); } catch (_) { /* best-effort */ }
-  await supabase.markProcessedDobble(cfg, id);
-  log(`Pedido de catálogo ${order.numero_presupuesto || id}: copiado "${path.basename(dest)}" y marcado procesado.`);
+  // Si la web no deja marcarlo, queda "sin marcar": la vuelta siguiente solo
+  // reintenta marcar (no vuelve a copiar el PDF).
+  const r = await marcarProcesado('dobble', id, { numero: order.numero_presupuesto || null });
+  if (r.ok) {
+    log(`Pedido de catálogo ${order.numero_presupuesto || id}: copiado "${path.basename(dest)}" y marcado procesado.`);
+  } else {
+    log(`Pedido de catálogo ${order.numero_presupuesto || id}: copiado "${path.basename(dest)}" pero no se pudo marcar procesado en la web (${r.error}). Se reintenta marcar, sin volver a copiar.`, 'error');
+  }
 }
 
 // Un ciclo de poll de pedidos Dobble. Igual que `tick` pero contra pedido_dobble
@@ -300,41 +430,42 @@ async function tickDobble(manual = false) {
   if (busyDobble) return { ok: false, error: 'Ya hay un ciclo Dobble en curso.' };
   const cfg = getConfig();
   if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
-  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
-  if (!cfg.dobbleActive) return { ok: false, skipped: true };
+  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
+  if (!cfg.dobbleActive) { limpiarColasApagadas(cfg); return { ok: false, skipped: true }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
 
   busyDobble = true;
   let found = 0;
   try {
     const orders = await supabase.listPendingDobble(cfg);
+    olvidarLosQueYaNoVienen('dobble', orders);
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
+      if (shouldSkip('dobble', id, now)) continue; // en error o esperando backoff
+      // Ya armado pero sin marcar en la web: solo se reintenta marcar.
+      if (await remarcarSiFalta('dobble', id)) continue;
       // Mazo NUESTRO (origen 'catalogo'): copiar el PDF ya armado, sin bajar nada
       // ni renderizar. Se resuelve entero acá y se marca procesado en el acto.
       if (order.origen === 'catalogo') {
-        if (shouldSkip(id, now)) continue; // en error o esperando backoff
         found += 1;
         try {
           await processCatalogoOrder(cfg, order);
-          recordSuccess(id);
         } catch (err) {
-          recordFailure(id, order.numero_presupuesto, err.message);
+          recordFailure('dobble', id, order.numero_presupuesto, err.message);
           log(`Error copiando el pedido de catálogo ${order.numero_presupuesto || id}: ${err.message}`, 'error');
         }
         continue;
       }
       // Mazo del cliente (origen 'propio' u otro): generar sobre la plantilla
       // combo (baja receta/caja → renderer posa/exporta → confirma).
-      if (shouldSkip(id, now)) continue; // en error o esperando backoff
       const entry = inFlightDobble.get(id);
       if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
       found += 1;
       try {
         await processDobbleOrder(cfg, order);
       } catch (err) {
-        recordFailure(id, order.numero_presupuesto, err.message);
+        recordFailure('dobble', id, order.numero_presupuesto, err.message);
         log(`Error bajando el pedido Dobble ${order.numero_presupuesto || id}: ${err.message}`, 'error');
       }
     }
@@ -397,21 +528,6 @@ function avisarCantidadInvalida(id, numero, cant) {
   emitErrored();
 }
 
-// Un pedido con cantidad inválida que YA NO viene entre los pendientes (lo
-// marcaron procesado a mano o lo borraron en Supabase) sale de la lista de
-// errores del panel y del registro de avisos. Si vuelve a aparecer, aunque sea
-// con el mismo valor, se avisa de nuevo. Corre en cada vuelta y en "Buscar
-// ahora" (que también pasa por tickRotulos).
-function olvidarCantidadesQueYaNoVienen(orders) {
-  if (!cantidadInvalida.size) return;
-  const vienen = new Set(orders.map((o) => String(o.id)));
-  let cambio = false;
-  for (const id of [...cantidadInvalida.keys()]) {
-    if (!vienen.has(id)) { cantidadInvalida.delete(id); cambio = true; }
-  }
-  if (cambio) emitErrored();
-}
-
 // Un ciclo de poll de pedidos de Rótulos. Molde de tickDobble pero SIN descarga
 // de bucket; gateado por `rotulosActive` (toggle propio). `manual` ignora el
 // flag activo.
@@ -419,25 +535,29 @@ async function tickRotulos(manual = false) {
   if (busyRotulos) return { ok: false, error: 'Ya hay un ciclo de rótulos en curso.' };
   const cfg = getConfig();
   if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
-  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
-  if (!cfg.rotulosActive) return { ok: false, skipped: true };
+  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
+  if (!cfg.rotulosActive) { limpiarColasApagadas(cfg); return { ok: false, skipped: true }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
 
   busyRotulos = true;
   let found = 0;
   try {
     const orders = await supabase.listPendingRotulos(cfg);
-    olvidarCantidadesQueYaNoVienen(orders);
+    // Los que dejaron de venir (procesados a mano, borrados en la web) salen
+    // del panel y de los avisos. Corre también en "Buscar ahora".
+    olvidarLosQueYaNoVienen('rotulos', orders);
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
-      if (shouldSkip(id, now)) continue; // en error o esperando backoff
+      if (shouldSkip('rotulos', id, now)) continue; // en error o esperando backoff
+      // Ya armado pero sin marcar en la web: solo se reintenta marcar.
+      if (await remarcarSiFalta('rotulos', id)) continue;
       const entry = inFlightRotulos.get(id);
       if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
       try {
         if (await processRotuloOrder(cfg, order)) found += 1;
       } catch (err) {
-        recordFailure(id, order.numero_presupuesto, err.message);
+        recordFailure('rotulos', id, order.numero_presupuesto, err.message);
         log(`Error preparando el pedido de rótulos ${order.numero_presupuesto || id}: ${err.message}`, 'error');
       }
     }
@@ -515,7 +635,7 @@ async function retentionSweep(cfgArg) {
       }
     };
     pushChildren(root, false);
-    const enVuelo = [...inFlight.values(), ...inFlightDobble.values()]
+    const enVuelo = [...inFlight.values(), ...inFlightDobble.values(), ...sinMarcar.values()]
       .map((e) => e.tmpDir && path.resolve(e.tmpDir))
       .filter(Boolean);
     let limpiadas = 0;
@@ -538,6 +658,9 @@ async function pollBoth(manual = false) {
   const rotulos = await tickRotulos(manual).catch((e) => ({ ok: false, error: e.message }));
   // Barrido de retención al final de cada ciclo (best-effort: no debe tumbar el poll).
   await retentionSweep().catch((e) => log(`Retención: error en el barrido: ${e.message}`, 'warn'));
+  // Al final de cada vuelta, el panel recibe la lista de errores al día (si se
+  // abrió el panel después de un error, igual lo ve).
+  emitErrored();
   return {
     ok: photos.ok || dobble.ok || rotulos.ok,
     found: (photos.found || 0) + (dobble.found || 0) + (rotulos.found || 0),
@@ -555,7 +678,7 @@ async function tick(manual = false) {
   if (!configStore.isLaRecta(cfg)) {
     return { ok: false, error: 'Esta PC no está en modo La Recta.' };
   }
-  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
+  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) {
     log('Falta URL o service key.', 'warn');
     return { ok: false, error: 'Falta URL o service key.' };
@@ -566,17 +689,21 @@ async function tick(manual = false) {
   let found = 0;
   try {
     const orders = await supabase.listPendingOrders(cfg);
+    olvidarLosQueYaNoVienen('fotos', orders);
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
-      if (shouldSkip(id, now)) continue; // en error o esperando backoff
+      if (shouldSkip('fotos', id, now)) continue; // en error o esperando backoff
+      // Ya armado pero sin marcar en la web: solo se reintenta marcar (no se
+      // vuelven a bajar las fotos ni a armar las hojas).
+      if (await remarcarSiFalta('fotos', id)) continue;
       const entry = inFlight.get(id);
       if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
       found += 1;
       try {
         await processOrder(cfg, order);
       } catch (err) {
-        recordFailure(id, order.numero_presupuesto, err.message);
+        recordFailure('fotos', id, order.numero_presupuesto, err.message);
         log(`Error bajando el pedido ${order.numero_presupuesto || id}: ${err.message}`, 'error');
       }
     }
@@ -660,8 +787,10 @@ async function readFile(localPath) {
 }
 
 // El renderer confirma el resultado del armado:
-//   { id, ok: true }  → marcar procesado + borrar fotos del bucket + temp.
+//   { id, ok: true }  → marcar procesado (fotos retenidas N días en el bucket).
 //   { id, ok: false } → no marcar (se reintenta), liberar el in-flight.
+// Si las hojas quedaron hechas pero la web no deja marcarlo → { ok: false,
+// code: 'MARCAR_FALLO' } y la vuelta siguiente solo reintenta marcar.
 async function orderBuilt(payload) {
   const id = payload && payload.id != null ? String(payload.id) : null;
   if (!id) return { ok: false, error: 'Falta id.' };
@@ -669,25 +798,23 @@ async function orderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlight.delete(id);
-    recordFailure(id, entry?.numero, payload.error || 'sin detalle');
+    recordFailure('fotos', id, entry?.numero, payload.error || 'sin detalle');
     log(`El armado del pedido ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}. `
       + 'Las fotos siguen en el bucket (se reintenta).', 'error');
     return { ok: true };
   }
 
   const cfg = getConfig();
-  try {
-    await supabase.markProcessed(cfg, id);
-  } catch (err) {
-    log(`No se pudo marcar procesado el pedido ${entry?.numero || id}: ${err.message}`, 'error');
-    return { ok: false, error: err.message };
-  }
-  // RETENCIÓN (ORDEN 2): NO borramos las fotos del bucket ni el temp en el acto.
-  // Anotamos el pedido para que el barrido las borre recién a los N días — así,
-  // si algo salió mal, hay una ventana para darse cuenta en vez de cero segundos.
-  retention.enqueue({ id, kind: 'fotos', paths: entry?.paths || [], numero: entry?.numero, processedAt: Date.now() });
   inFlight.delete(id);
-  recordSuccess(id);
+  // Fotos retenidas N días antes de borrar del bucket (retener: true).
+  const r = await marcarProcesado('fotos', id, {
+    numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
+  });
+  if (!r.ok) {
+    log(`Pedido ${entry?.numero || id}: hojas armadas pero no se pudo marcar procesado en la web (${r.error}). `
+      + 'Se reintenta marcar, sin volver a armar.', 'error');
+    return r;
+  }
   const b = payload.built;
   const d = payload.delivered;
   const nums = (b != null && d != null)
@@ -698,8 +825,10 @@ async function orderBuilt(payload) {
 }
 
 // El renderer confirma el resultado del armado del pedido Dobble:
-//   { id, ok: true }  → marcar procesado + borrar receta/caja del bucket + temp.
+//   { id, ok: true }  → marcar procesado (receta/caja retenidas N días).
 //   { id, ok: false } → no marcar (se reintenta), liberar el in-flight.
+// Si el PDF quedó hecho pero la web no deja marcarlo → { ok: false, code:
+// 'MARCAR_FALLO' } y la vuelta siguiente solo reintenta marcar.
 async function dobbleOrderBuilt(payload) {
   const id = payload && payload.id != null ? String(payload.id) : null;
   if (!id) return { ok: false, error: 'Falta id.' };
@@ -707,24 +836,22 @@ async function dobbleOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightDobble.delete(id);
-    recordFailure(id, entry?.numero, payload.error || 'sin detalle');
+    recordFailure('dobble', id, entry?.numero, payload.error || 'sin detalle');
     log(`El armado del pedido busca2 ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}. `
       + 'La receta sigue en el bucket (se reintenta).', 'error');
     return { ok: true };
   }
 
   const cfg = getConfig();
-  try {
-    await supabase.markProcessedDobble(cfg, id);
-  } catch (err) {
-    log(`No se pudo marcar procesado el pedido busca2 ${entry?.numero || id}: ${err.message}`, 'error');
-    return { ok: false, error: err.message };
-  }
-  // RETENCIÓN (ORDEN 2): NO borramos receta/caja del bucket ni el temp en el
-  // acto. Se anotan para el barrido, que los borra recién a los N días.
-  retention.enqueue({ id, kind: 'dobble', paths: entry?.paths || [], numero: entry?.numero, processedAt: Date.now() });
   inFlightDobble.delete(id);
-  recordSuccess(id);
+  const r = await marcarProcesado('dobble', id, {
+    numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
+  });
+  if (!r.ok) {
+    log(`Pedido busca2 ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
+      + 'Se reintenta marcar, sin volver a armar.', 'error');
+    return r;
+  }
   const nums = (payload.pages != null && payload.expectedPages != null)
     ? ` (${payload.pages}/${payload.expectedPages} pág.)`
     : '';
@@ -735,6 +862,8 @@ async function dobbleOrderBuilt(payload) {
 // El renderer confirma el resultado del armado del pedido de Rótulos:
 //   { id, ok: true }  → marcar procesado (no hay bucket ni temp que limpiar).
 //   { id, ok: false } → no marcar (se reintenta con backoff), liberar in-flight.
+// Si el PDF quedó guardado pero la web no deja marcarlo → { ok: false, code:
+// 'MARCAR_FALLO' } y la vuelta siguiente solo reintenta marcar.
 async function rotuloOrderBuilt(payload) {
   const id = payload && payload.id != null ? String(payload.id) : null;
   if (!id) return { ok: false, error: 'Falta id.' };
@@ -742,21 +871,19 @@ async function rotuloOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightRotulos.delete(id);
-    recordFailure(id, entry?.numero, payload.error || 'sin detalle');
+    recordFailure('rotulos', id, entry?.numero, payload.error || 'sin detalle');
     log(`El armado del pedido de rótulos ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
     return { ok: true };
   }
 
-  const cfg = getConfig();
-  try {
-    await supabase.markProcessedRotulos(cfg, id);
-  } catch (err) {
-    log(`No se pudo marcar procesado el pedido de rótulos ${entry?.numero || id}: ${err.message}`, 'error');
-    return { ok: false, error: err.message };
-  }
   inFlightRotulos.delete(id);
-  recordSuccess(id);
   // Rótulos no baja nada del bucket (receta inline) → no hay original que retener.
+  const r = await marcarProcesado('rotulos', id, { numero: entry?.numero });
+  if (!r.ok) {
+    log(`Pedido de rótulos ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
+      + 'Se reintenta marcar, sin volver a armar.', 'error');
+    return r;
+  }
   log(`Pedido de rótulos ${entry?.numero || id} procesado (1 PDF entregado).`);
   return { ok: true };
 }
@@ -803,4 +930,7 @@ module.exports = {
   retentionSweep,
   publishCatalog,
   publishConfig,
+  // Una vuelta AUTOMÁTICA (la del timer, sin limpiar los reintentos como hace
+  // "Buscar ahora"). La usan los tests.
+  pollCycle: () => pollBoth(false),
 };

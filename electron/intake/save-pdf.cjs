@@ -6,15 +6,26 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Error con un código FIJO por motivo (`err.code`). El texto puede llevar
+// números que cambian en cada intento (p.ej. los bytes); para saber si es "el
+// mismo problema" (y no repetir avisos) se mira el código, nunca el texto.
+function fallo(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
 // Escribe `bytes` (Uint8Array/Buffer/ArrayBuffer) en `filePath`, creando la
 // carpeta destino si no existe. Devuelve el path escrito. Lanza si falta el path.
+// Códigos: PDF_INVALIDO (no empieza con %PDF-), PDF_INCOMPLETO (en disco quedó
+// de otro tamaño).
 function writePdfSilent(filePath, bytes) {
-  if (!filePath || typeof filePath !== 'string') throw new Error('path vacío');
+  if (!filePath || typeof filePath !== 'string') throw fallo('SIN_RUTA', 'path vacío');
   const buf = Buffer.from(bytes);
   // El derivado tiene que ser un PDF de verdad: si los bytes no arrancan con
   // %PDF- algo salió mal al generarlo → no lo guardamos como entregado.
   if (buf.length < 5 || buf.slice(0, 5).toString('latin1') !== '%PDF-') {
-    throw new Error('los bytes a guardar no son un PDF válido (falta %PDF-)');
+    throw fallo('PDF_INVALIDO', 'los bytes a guardar no son un PDF válido (falta %PDF-)');
   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, buf);
@@ -22,7 +33,7 @@ function writePdfSilent(filePath, bytes) {
   // dejaría un PDF corrupto que se daría por entregado y borraría el original.
   const st = fs.statSync(filePath);
   if (st.size !== buf.length) {
-    throw new Error(`PDF guardado incompleto: ${st.size} de ${buf.length} bytes`);
+    throw fallo('PDF_INCOMPLETO', `PDF guardado incompleto: ${st.size} de ${buf.length} bytes`);
   }
   return filePath;
 }
@@ -86,4 +97,21 @@ function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1) {
   return `PR-${pr} - ${nom}`.slice(0, 180 - extra.length - 4) + `${extra}.pdf`;
 }
 
-module.exports = { writePdfSilent, dobblePdfFileName, rotuloPdfFileName, validarCantidadRotulo, ROTULO_CANTIDAD_MAX };
+// Guarda el PDF de un pedido de rótulos en `dir` sin diálogo (lo que hace el
+// main con 'intake:save-rotulo-pdf'). Nunca lanza: devuelve { ok, path,
+// fileName } o { ok: false, error, code } con el código fijo del motivo.
+function saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad) {
+  try {
+    if (!dir) return { ok: false, error: 'Falta la carpeta de salida.', code: 'SIN_CARPETA' };
+    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad);
+    const filePath = path.join(dir, fileName);
+    writePdfSilent(filePath, bytes);
+    return { ok: true, path: filePath, fileName };
+  } catch (err) {
+    return { ok: false, error: err.message, code: err.code && /^[A-Z_]+$/.test(err.code) ? err.code : 'GUARDAR' };
+  }
+}
+
+module.exports = {
+  writePdfSilent, dobblePdfFileName, rotuloPdfFileName, saveRotuloPdf, validarCantidadRotulo, ROTULO_CANTIDAD_MAX,
+};
