@@ -47,10 +47,11 @@ function hojasDeTarjetas(cantidad) {
  *
  * Faz: 'simple' | 'doble' | null (no se pudo saber).
  *
- * Laminado: el catálogo no tiene una columna "laminado"; lo dice el NOMBRE del
- * papel en el catálogo ("Laminado brillo", "Laminado mate", "OPP mate": el OPP
- * es el film del laminado). Si la web suma una columna, se usa esa.
- *   → { id, nombre, etiqueta, laminado } | null
+ * Laminado: lo dice la columna `tarjetas_web.laminado` (la crea un SQL de la web
+ * y la publica el CRM). Mientras esa columna no exista (o venga vacía), se
+ * decide por el NOMBRE del papel ("Laminado brillo", "OPP mate"…) y se devuelve
+ * `laminadoPorNombre: true` para que el servicio lo avise en el log.
+ *   → { id, nombre, etiqueta, laminado, laminadoPorNombre, faz } | null
  */
 function papelDelPedido(order, catalogo) {
   const filas = Array.isArray(catalogo) ? catalogo : [];
@@ -68,10 +69,14 @@ function papelDelPedido(order, catalogo) {
   if (!fila) return null;
   const nombre = String(fila.papel || fila.papel_label || fila.papel_id || '').trim();
   const etiqueta = String(fila.papel_label || nombre).trim();
-  const laminado = typeof fila.laminado === 'boolean'
-    ? fila.laminado
-    : /lamin|\bopp\b/i.test(`${fila.papel || ''} ${fila.papel_label || ''} ${fila.papel_id || ''}`);
-  return { id: fila.papel_id, nombre, etiqueta, laminado, faz };
+  const porColumna = typeof fila.laminado === 'boolean';
+  const laminado = porColumna ? fila.laminado : laminadoPorNombre(fila);
+  return { id: fila.papel_id, nombre, etiqueta, laminado, laminadoPorNombre: !porColumna, faz };
+}
+
+// Respaldo SOLO mientras el catálogo no tenga la columna `laminado`.
+function laminadoPorNombre(fila) {
+  return /lamin|\bopp\b/i.test(`${fila.papel || ''} ${fila.papel_label || ''} ${fila.papel_id || ''}`);
 }
 
 function normalizarFaz(f) {

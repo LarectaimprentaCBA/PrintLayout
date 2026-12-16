@@ -41,6 +41,8 @@
 // armar: solo reintenta marcarlo, y cuando lo logra llega `ordenHecha` con
 // remarcado:true → recién ahí "procesado".
 
+import { existePlancha } from './planchas.js';
+
 // Error con código fijo de motivo.
 const fallo = (code, message) => Object.assign(new Error(message), { code });
 // Código del motivo de un error: el suyo si lo trae; si no, uno genérico.
@@ -101,11 +103,17 @@ export function createRotuloIntakeHandler(deps) {
       if (!spec.modeloId) throw fallo('FALTA_MODELO', 'El pedido no trae modelo_id.');
       if (!spec.fontId) throw fallo('FALTA_TIPOGRAFIA', 'El pedido no trae tipografia_id.');
 
+      if (!existePlancha(spec.planchaId)) {
+        throw fallo('PLANCHA_INEXISTENTE', `La plancha "${spec.planchaId}" del pedido no existe en esta versión de la app.`);
+      }
+
       // Asegurar el corte base .plt de la plancha (idempotente), igual que el
-      // flujo manual. best-effort: no bloquea generar el PDF.
+      // flujo manual. Si no se puede dejar, el pedido NO se da por hecho: sin
+      // ese .plt el plotter no tiene qué cortar al leer el QR.
+      let corte;
       try {
         const tpl = deps.buildTemplate(spec.planchaId, spec);
-        await deps.qrcut.ensureBaseCut({
+        corte = await deps.qrcut.ensureBaseCut({
           planchaId: tpl.cutId,
           cortes: tpl.cortes,
           pageWidthMm: tpl.pageWidthMm,
@@ -114,7 +122,12 @@ export function createRotuloIntakeHandler(deps) {
           markType: deps.markType,
           bladeOffsetMm: deps.getBladeOffsetMm(),
         });
-      } catch { /* best-effort: el .plt no bloquea generar el PDF */ }
+      } catch (err) {
+        throw fallo('CORTE', `No se pudo dejar el corte base del plotter (${err?.message || err}).`);
+      }
+      if (!corte || corte.ok === false) {
+        throw fallo('CORTE', `No se pudo dejar el corte base del plotter (${corte?.error || 'sin respuesta'}).`);
+      }
 
       // Genera con el motor probado. Si el modelo/fuente no están en el catálogo
       // local, buildPdf lanza → catch → NO se marca procesado. Varias planchas
@@ -148,11 +161,11 @@ export function createRotuloIntakeHandler(deps) {
       return { ok: true, fileName };
     } catch (err) {
       try { deps.log?.('[intake-rotulos] armado falló:', err); } catch (_) { /* ignore */ }
+      const code = motivoDe(err);
       try {
-        await deps.intake.rotuloOrderBuilt({ id, ok: false, error: err.message });
+        await deps.intake.rotuloOrderBuilt({ id, ok: false, error: `[${code}] ${err.message}` });
       } catch (_) { /* ignore */ }
       deps.toast({ kind: 'error', text: `Error procesando el pedido de rótulos ${label}: ${err.message}` });
-      const code = motivoDe(err);
       notifyOnce(id, code, 'Pedido de rótulos sin armar', `${label}: ${err.message}`);
       return { ok: false, code, error: err.message };
     }

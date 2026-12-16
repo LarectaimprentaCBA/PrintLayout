@@ -10,6 +10,32 @@ const { net } = require('electron');
 
 const SERVER_UA = 'PrintLayout-Desktop/1.0 (+server)';
 
+// TIEMPO MÁXIMO de cada llamada a la web. Sin esto, un PATCH o una lista que se
+// cuelga deja el pedido "marcándose" o la cola "ocupada" para siempre (sin
+// reintento y sin guardarse en disco). Vencido el tiempo, la llamada falla con
+// code 'TIMEOUT' y el servicio la trata como cualquier otro fallo (la marca va
+// a "sin marcar" y se reintenta). Listas y marcas: 30 s. Archivos: 5 min.
+let TIEMPO_MS = 30 * 1000;
+let TIEMPO_ARCHIVOS_MS = 5 * 60 * 1000;
+
+function errorTiempo(ms) {
+  return Object.assign(new Error(`la web no respondió en ${Math.round(ms / 1000)} s (timeout)`), { code: 'TIMEOUT' });
+}
+
+function fetchConTiempo(url, opts = {}, ms) {
+  if (!(ms > 0)) ms = TIEMPO_MS;
+  const signal = opts.signal
+    || (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined);
+  let timer = null;
+  // Respaldo por si el fetch no respeta la señal: corta igual, un segundo después.
+  const limite = new Promise((_, reject) => { timer = setTimeout(() => reject(errorTiempo(ms)), ms + 1000); });
+  const pedido = net.fetch(url, signal ? { ...opts, signal } : opts).catch((err) => {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw errorTiempo(ms);
+    throw err;
+  });
+  return Promise.race([pedido, limite]).finally(() => clearTimeout(timer));
+}
+
 function assertCfg(cfg) {
   if (!cfg || !cfg.supabaseUrl) throw new Error('Falta la URL de Supabase.');
   if (!cfg.serviceKey) throw new Error('Falta la service key de Supabase.');
@@ -54,7 +80,7 @@ async function listPendingOrders(cfg, { limit } = {}) {
   q.set('select', '*');
   if (limit) q.set('limit', String(limit));
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_fotos?${q.toString()}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -79,7 +105,7 @@ function assertComplete(res, buf, objectPath) {
 async function downloadObject(cfg, objectPath) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/storage/v1/object/fotos/${encodeObjectPath(objectPath)}`;
-  const res = await net.fetch(url, { method: 'GET', headers: authHeaders(cfg) });
+  const res = await fetchConTiempo(url, { method: 'GET', headers: authHeaders(cfg) }, TIEMPO_ARCHIVOS_MS);
   if (!res.ok) throw await readErr(res, `Storage GET (${objectPath})`);
   const buf = Buffer.from(await res.arrayBuffer());
   assertComplete(res, buf, objectPath);
@@ -90,7 +116,7 @@ async function downloadObject(cfg, objectPath) {
 async function markProcessed(cfg, id) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_fotos?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'PATCH',
     headers: {
       ...authHeaders(cfg),
@@ -110,7 +136,7 @@ async function removeObjects(cfg, paths) {
   const list = (paths || []).filter(Boolean);
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/storage/v1/object/fotos`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'DELETE',
     headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
     body: JSON.stringify({ prefixes: list }),
@@ -135,7 +161,7 @@ async function listPendingDobble(cfg, { limit } = {}) {
   q.set('select', '*');
   if (limit) q.set('limit', String(limit));
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_dobble?${q.toString()}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -148,7 +174,7 @@ async function listPendingDobble(cfg, { limit } = {}) {
 async function downloadDobbleObject(cfg, objectPath) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/storage/v1/object/dobble/${encodeObjectPath(objectPath)}`;
-  const res = await net.fetch(url, { method: 'GET', headers: authHeaders(cfg) });
+  const res = await fetchConTiempo(url, { method: 'GET', headers: authHeaders(cfg) }, TIEMPO_ARCHIVOS_MS);
   if (!res.ok) throw await readErr(res, `Storage GET dobble (${objectPath})`);
   const buf = Buffer.from(await res.arrayBuffer());
   assertComplete(res, buf, objectPath);
@@ -159,7 +185,7 @@ async function downloadDobbleObject(cfg, objectPath) {
 async function markProcessedDobble(cfg, id) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_dobble?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'PATCH',
     headers: {
       ...authHeaders(cfg),
@@ -178,7 +204,7 @@ async function removeDobbleObjects(cfg, paths) {
   const list = (paths || []).filter(Boolean);
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/storage/v1/object/dobble`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'DELETE',
     headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
     body: JSON.stringify({ prefixes: list }),
@@ -203,7 +229,7 @@ async function listPendingRotulos(cfg, { limit } = {}) {
   q.set('select', '*');
   if (limit) q.set('limit', String(limit));
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_rotulo?${q.toString()}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -216,7 +242,7 @@ async function listPendingRotulos(cfg, { limit } = {}) {
 async function markProcessedRotulos(cfg, id) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/pedido_rotulo?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'PATCH',
     headers: {
       ...authHeaders(cfg),
@@ -240,7 +266,7 @@ async function upsertCatalog(cfg, rows) {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/rest/v1/planchas_catalogo`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -260,7 +286,7 @@ async function upsertCatalog(cfg, rows) {
 async function uploadPublicObject(cfg, bucket, objectPath, buffer, contentType) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/storage/v1/object/${bucket}/${encodeObjectPath(objectPath)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -268,7 +294,7 @@ async function uploadPublicObject(cfg, bucket, objectPath, buffer, contentType) 
       'x-upsert': 'true',
     },
     body: buffer,
-  });
+  }, TIEMPO_ARCHIVOS_MS);
   if (!res.ok) throw await readErr(res, `Storage upload (${objectPath})`);
   return true;
 }
@@ -284,7 +310,7 @@ async function upsertModelosRotulos(cfg, rows) {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/rest/v1/modelos_rotulos`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -303,7 +329,7 @@ async function upsertTipografiasRotulos(cfg, rows) {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/rest/v1/tipografias_rotulos`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -323,7 +349,7 @@ async function upsertMazosBusca2(cfg, rows) {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/rest/v1/mazos_busca2`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -343,7 +369,7 @@ async function listMazosBusca2(cfg) {
   q.set('select', '*');
   q.set('order', 'orden.asc');
   const url = `${cfg.supabaseUrl}/rest/v1/mazos_busca2?${q.toString()}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -356,7 +382,7 @@ async function listMazosBusca2(cfg) {
 async function patchMazoBusca2(cfg, id, fields) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/mazos_busca2?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'PATCH',
     headers: {
       ...authHeaders(cfg),
@@ -373,7 +399,7 @@ async function patchMazoBusca2(cfg, id, fields) {
 async function deleteMazoBusca2(cfg, id) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/mazos_busca2?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'DELETE',
     headers: { ...authHeaders(cfg), Prefer: 'return=minimal' },
   });
@@ -387,7 +413,7 @@ async function removePublicObject(cfg, bucket, objectPaths) {
   const list = (Array.isArray(objectPaths) ? objectPaths : [objectPaths]).filter(Boolean);
   if (list.length === 0) return true;
   const url = `${cfg.supabaseUrl}/storage/v1/object/${bucket}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'DELETE',
     headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
     body: JSON.stringify({ prefixes: list }),
@@ -400,7 +426,7 @@ async function removePublicObject(cfg, bucket, objectPaths) {
 async function upsertConfig(cfg, clave, valor) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/config_fotos`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'POST',
     headers: {
       ...authHeaders(cfg),
@@ -426,7 +452,7 @@ async function listPendingTarjetas(cfg, { limit } = {}) {
   q.set('select', '*');
   if (limit) q.set('limit', String(limit));
   const url = `${cfg.supabaseUrl}/rest/v1/pedidos?${q.toString()}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -440,7 +466,7 @@ async function listPendingTarjetas(cfg, { limit } = {}) {
 async function markProcessedTarjetas(cfg, id) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/pedidos?id=eq.${encodeURIComponent(id)}`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'PATCH',
     headers: {
       ...authHeaders(cfg),
@@ -458,7 +484,7 @@ async function markProcessedTarjetas(cfg, id) {
 async function listCatalogoTarjetas(cfg) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/rest/v1/tarjetas_web?select=*`;
-  const res = await net.fetch(url, {
+  const res = await fetchConTiempo(url, {
     method: 'GET',
     headers: { ...authHeaders(cfg), Accept: 'application/json' },
   });
@@ -472,7 +498,7 @@ async function downloadBucketObject(cfg, bucket, objectPath) {
   assertCfg(cfg);
   if (!/^[a-z0-9_-]+$/i.test(String(bucket || ''))) throw new Error(`bucket inválido: ${bucket}`);
   const url = `${cfg.supabaseUrl}/storage/v1/object/${bucket}/${encodeObjectPath(objectPath)}`;
-  const res = await net.fetch(url, { method: 'GET', headers: authHeaders(cfg) });
+  const res = await fetchConTiempo(url, { method: 'GET', headers: authHeaders(cfg) }, TIEMPO_ARCHIVOS_MS);
   if (!res.ok) throw await readErr(res, `Storage GET (${bucket}/${objectPath})`);
   const buf = Buffer.from(await res.arrayBuffer());
   assertComplete(res, buf, `${bucket}/${objectPath}`);
@@ -481,6 +507,9 @@ async function downloadBucketObject(cfg, bucket, objectPath) {
 
 module.exports = {
   SERVER_UA,
+  fetchConTiempo,
+  // Solo para los tests: achicar los tiempos máximos.
+  __setTiempos: (ms, msArchivos = ms) => { TIEMPO_MS = ms; TIEMPO_ARCHIVOS_MS = msArchivos; },
   listPendingOrders,
   downloadObject,
   markProcessed,

@@ -120,7 +120,7 @@ const pedido = {
   fotos: (id) => ({ id, numero_presupuesto: `F${id}`, items: [{ tamano: '10x15', fotos: [{ path: `f/${id}/1.jpg` }] }] }),
   dobble: (id) => ({ id, numero_presupuesto: `D${id}`, origen: 'propio', receta_path: `d/${id}/receta.json`, nombre_mazo: 'Mazo' }),
   rotulos: (id) => ({
-    id, numero_presupuesto: `R${id}`, plancha_id: 'p1', modelo_id: 'm1', nombre: 'Juan',
+    id, numero_presupuesto: `R${id}`, plancha_id: 'plancha1', modelo_id: 'm1', nombre: 'Juan',
     tipografia_id: 'f1', color: '#000000', overrides: null, cantidad: 1,
   }),
 };

@@ -14,8 +14,10 @@
 // sangre completa.
 //
 // Si falta algo NO se dibuja nada: error con un CÓDIGO fijo de motivo
-// (PLANTILLA, FUENTE, FONDO, LOGO, DISENO, MEDIDA_DISENO, MEDIDA_TARJETA, MOTOR).
-// Nunca cae a una fuente o un fondo de reemplazo.
+// (PLANTILLA, FUENTE, FONDO, LOGO, DISENO, MEDIDA_DISENO, MEDIDA_TARJETA, DORSO,
+// CARACTER, PALETA, MOTOR). Nunca cae a una fuente o un fondo de reemplazo.
+// DORSO: la plantilla trae dorso (`back`) y la web todavía no vende doble faz:
+// no se tira el dorso en silencio, el pedido se frena hasta decidir qué hacer.
 //
 // Sin React ni `window`: todo lo de afuera llega por `deps` → se prueba en node.
 //   deps.asset(rel)        → Promise<{ ok, bytes?, error? }>   (recursos de la web)
@@ -60,13 +62,21 @@ async function jsonDeLaWeb(deps, rel, code, queEs) {
   }
 }
 
-// Mensaje del motor → código de motivo.
-function codigoDelMotor(msg) {
-  const m = String(msg || '');
+// Códigos que el motor de TarjetasApp ya trae en err.code (versiones nuevas):
+// se usan tal cual. CARACTER = un texto tiene letras que la fuente no tiene;
+// PALETA = la paleta del pedido no está en la plantilla.
+const CODIGOS_DEL_MOTOR = new Set(['FUENTE', 'FONDO', 'LOGO', 'PLANTILLA', 'CARACTER', 'PALETA']);
+
+// Error del motor → código de motivo (el suyo si lo trae; si no, por el texto).
+function codigoDelMotor(err) {
+  if (err && typeof err.code === 'string' && CODIGOS_DEL_MOTOR.has(err.code)) return err.code;
+  const m = String(err?.message || err || '');
+  if (/car[aá]cter|glyph|no puede (dibujar|codificar)|cannot encode|WinAnsi/i.test(m)) return 'CARACTER';
+  if (/paleta|palette/i.test(m)) return 'PALETA';
   if (/fuente|font/i.test(m)) return 'FUENTE';
   if (/fondo/i.test(m)) return 'FONDO';
   if (/logo|imagen del campo/i.test(m)) return 'LOGO';
-  if (/plantilla|medida válida|paletas/i.test(m)) return 'PLANTILLA';
+  if (/plantilla|medida válida/i.test(m)) return 'PLANTILLA';
   return 'MOTOR';
 }
 
@@ -120,6 +130,12 @@ export async function dibujarTarjetaPedido(order, deps) {
   if (typeof values === 'string') { try { values = JSON.parse(values); } catch (_) { values = {}; } }
 
   const fontCatalog = await jsonDeLaWeb(deps, 'fonts/catalog.json', 'FUENTE', 'el catálogo de fuentes');
+  // Dorso: la web todavía no vende doble faz; si la plantilla trae uno, no se
+  // imprime solo el frente sin avisar.
+  if (plantilla.back) {
+    throw fallo('DORSO', 'la plantilla del pedido trae DORSO y la web todavía no vende doble faz: armalo a mano');
+  }
+
   let necesarios;
   try {
     necesarios = recursosNecesarios(plantilla, { backgroundOverride: bgOverride, fontCatalog });
@@ -165,7 +181,10 @@ export async function dibujarTarjetaPedido(order, deps) {
       fondos,
     });
   } catch (err) {
-    throw fallo(codigoDelMotor(err.message), err.message);
+    throw fallo(codigoDelMotor(err), err.message);
+  }
+  if (r.dorso) {
+    throw fallo('DORSO', 'el motor dibujó un DORSO y la web todavía no vende doble faz: armalo a mano');
   }
   revisarMedida(r.medidas);
   return { frente: r.frente, medidas: r.medidas, origen: plantilla.id || order.template_id || 'plantilla' };

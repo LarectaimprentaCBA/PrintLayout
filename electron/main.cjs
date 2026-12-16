@@ -2493,6 +2493,12 @@ ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rot
 // PDF ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR].pdf") y recursos de la web
 // (fuentes, fondos, plantillas) con caché.
 ipcMain.handle('intake:tarjeta-order-built', (_evt, payload) => intakeService.tarjetaOrderBuilt(payload));
+// Panel de Pedidos: lista de pedidos con error, "Ya lo resolví a mano" y el
+// resguardo contra el doble procesamiento al prender la cola de tarjetas.
+ipcMain.handle('intake:get-errored', () => intakeService.getErrored());
+ipcMain.handle('intake:resolver-a-mano', (_evt, payload) => intakeService.resolverAMano(payload));
+ipcMain.handle('intake:tarjetas-ya-impresas', () => intakeService.tarjetasYaImpresas());
+ipcMain.handle('intake:marcar-tarjetas-ya-impresas', () => intakeService.marcarTarjetasYaImpresas());
 ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }) => (
   saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes)
 ));

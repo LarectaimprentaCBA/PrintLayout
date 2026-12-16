@@ -335,7 +335,7 @@ async function main() {
       getConfig: async () => ({ qrSizeMm: 8, qrBottomMm: 9.5, qrCentered: true }),
       ensureBaseCut: async (a) => { baseCuts.push(a); return { ok: true }; },
     },
-    buildPdf,
+    buildPdf: (...a) => { ultimoArmado = a; return buildPdf(...a); },
     countPdfPages,
     markType: 5,
     getBladeOffsetMm: () => 0.25,
@@ -344,6 +344,7 @@ async function main() {
     log: () => {},
   });
   const baseCuts = [];
+  let ultimoArmado = null;
   // Igual que App.jsx: el evento del main llama al manejador.
   const resultados = new Map();
   const correrListos = async () => {
@@ -504,6 +505,112 @@ async function main() {
   ok(r.ok && r.bytes.length > 100 && webPedidos === antes + 1, 'pide a la web (con If-None-Match) y devuelve los bytes');
   const nada = await service.tarjetasAsset('../secreto.txt');
   ok(!nada.ok, 'ruta fuera de fonts/backgrounds/templates → rechazada');
+
+  // =====================================================================
+  console.log('\n7) QR que no pisa ninguna celda (todas las planchas oficiales del código)');
+  const { qrPisaCeldas, qrFootprintMm } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'lib', 'qrGeometry.js')).href);
+  const tplT = plancha.tarjetasWebTemplate();
+  const qrOpts8 = { pageWmm: 322, pageHmm: 472, text: 'tarjetas-web', showText: true, centered: true };
+  ok(qrPisaCeldas(tplT.celdas, { ...qrOpts8, sizeMm: 8, bottomMm: 9.5 }).length === 1, 'con la config general (8 mm a 9,5) el recuadro pisaba la tarjeta central de abajo (lo que se arregla)');
+  for (const s of [6, 7, 8, 9, 10, 12]) {
+    const q = plancha.qrDeLaPlancha(s);
+    const f = q && qrFootprintMm({ ...qrOpts8, sizeMm: q.sizeMm, bottomMm: q.bottomMm });
+    const bajoCeldas = f && (472 - Math.max(...tplT.celdas.map((c) => c.y + c.h))) - (472 - f.recuadro.y) >= 0.2;
+    ok(q && qrPisaCeldas(tplT.celdas, { ...qrOpts8, sizeMm: q.sizeMm, bottomMm: q.bottomMm }).length === 0 && bajoCeldas && (q.bottomMm - q.sizeMm / 2) >= 4.5 - 1e-9,
+      `QR de ${s} mm → ${q && q.sizeMm} mm a ${q && q.bottomMm.toFixed(3)} mm: ni módulos, ni recuadro, ni texto tocan una celda; módulos a ≥ 4,5 mm del borde`);
+  }
+  ok(plancha.qrDeLaPlancha(8).sizeMm === 7.75 && plancha.qrDeLaPlancha(8).bottomMm === 8.375, 'con la config de hoy (8 mm): 7,75 mm, centro a 8,375 mm');
+  const { PLANCHAS, planchaCeldas } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'rotulos', 'planchas.js')).href);
+  for (const id of Object.keys(PLANCHAS)) {
+    const p = planchaCeldas(id);
+    ok(qrPisaCeldas(p.celdas, { pageWmm: p.pageWidthMm, pageHmm: p.pageHeightMm, sizeMm: 8, bottomMm: 9.5, centered: true, text: p.qrId, showText: true }).length === 0, `rótulos ${id}: el QR (8 mm a 9,5) no pisa ninguna celda`);
+  }
+  // El pedido armado usó la altura propia de la plancha.
+  const qrUsado = ultimoArmado && ultimoArmado[3] && ultimoArmado[3].qr;
+  ok(qrUsado && qrUsado.sizeMm === 7.75 && qrUsado.bottomMm === 8.375 && qrUsado.centered === true, `el PDF del pedido lleva el QR a la altura de la plancha (${JSON.stringify(qrUsado)})`);
+  const aQr = await analizarPdf(fs.readFileSync(archivo('PR-2040 - Tarjetas 25u Obra.pdf')));
+  // pdf-lib dibuja el rectángulo como: 1 0 0 1 x y cm (+ giros nulos)  0 0 m  0 h l  w h l  w 0 l  h f
+  const blancos = [...aQr.paginas[0].src.matchAll(/1 1 1 rg\s+[^]*?1 0 0 1 ([-\d.]+) ([-\d.]+) cm\s+(?:1 0 0 1 0 0 cm\s+)*0 0 m\s+0 ([-\d.]+) l\s+([-\d.]+) [-\d.]+ l/g)]
+    .map((m) => [Number(m[1]), Number(m[2]), Number(m[4]), Number(m[3])]);
+  const recuadro = blancos.find((r) => Math.abs(r[2] - 9.75 * MM) < 0.05 && Math.abs(r[3] - 9.75 * MM) < 0.05);
+  ok(recuadro && (recuadro[1] + recuadro[3]) / MM <= 13.5 - 0.2 + 1e-6 && recuadro[1] / MM >= 3 - 1e-6, `en el PDF el recuadro blanco termina a ${recuadro && ((recuadro[1] + recuadro[3]) / MM).toFixed(2)} mm del borde (las tarjetas empiezan a 13,5)`);
+
+  console.log('\n8) Nombres de corte reservados');
+  const { esCorteReservado, CORTES_RESERVADOS } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'lib', 'cortesReservados.js')).href);
+  ok(esCorteReservado('tarjetas-web') && esCorteReservado(' Tarjetas-Web ') && esCorteReservado('plancha1'), '"tarjetas-web" y las planchas de rótulos están reservadas');
+  ok(!esCorteReservado('tarjetas-doble-faz') && !esCorteReservado('') && !esCorteReservado(null), 'los demás nombres, no');
+  ok(CORTES_RESERVADOS.includes(plancha.TARJETAS_CATALOGO_ID), 'el catalogoId de la plancha de tarjetas está en la lista');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'App.jsx'), 'utf8');
+  ok((appSrc.match(/esCorteReservado\(/g) || []).length >= 4, 'la app lo controla al hacer oficial, al editar el id, al derivar y al escribir el nombre de corte');
+  const jobSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'intake', 'buildOrderJob.js'), 'utf8');
+  ok(/esCorteReservado\(planchaId\)/.test(jobSrc), 'los pedidos de fotos no usan una plantilla con id reservado');
+
+  console.log('\n9) CORTE, DORSO y códigos del motor');
+  const confirm2 = [];
+  const mk = (ensure) => createTarjetasIntakeHandler({
+    intake: {
+      getConfig: async () => ({ ...cfg }),
+      saveTarjetasPdf: async (...a) => T.saveTarjetasPdf(...a),
+      tarjetaOrderBuilt: async (p) => { confirm2.push(p); return { ok: true }; },
+      readFile: async (p) => new Uint8Array(fs.readFileSync(p)),
+      tarjetasAsset: depsLocal.asset,
+    },
+    qrcut: { getConfig: async () => ({ qrSizeMm: 8 }), ensureBaseCut: ensure },
+    buildPdf, countPdfPages, markType: 5, getBladeOffsetMm: () => 0,
+    toast: () => {}, notify: () => {}, log: () => {},
+  });
+  const pedidoBase = { numero_presupuesto: '7001', cantidad: 25, hojas: 1, papel: { nombre: 'Obra', laminado: false }, template_id: 'corporativo-geometrico', values: { name: 'Corte' } };
+  const rc1 = await mk(async () => ({ ok: false, error: 'No hay carpeta de cortes configurada.' }))({ ...pedidoBase, id: 'c1' });
+  ok(rc1.ok === false && rc1.code === 'CORTE' && confirm2.at(-1).ok === false && /\[CORTE\]/.test(confirm2.at(-1).error), `ensureBaseCut {ok:false} → CORTE, confirmación ok:false (${confirm2.at(-1).error})`);
+  ok(!fs.existsSync(archivo('PR-7001 - Tarjetas 25u Obra.pdf')), 'y no deja el PDF');
+  const rc2 = await mk(async () => { throw new Error('python no anda'); })({ ...pedidoBase, id: 'c2' });
+  ok(rc2.code === 'CORTE', 'ensureBaseCut que tira error → CORTE');
+  const rc3 = await mk(async () => undefined)({ ...pedidoBase, id: 'c3' });
+  ok(rc3.code === 'CORTE', 'ensureBaseCut sin respuesta → CORTE');
+  const tJson = JSON.parse(fs.readFileSync(path.join(SHARED, 'templates', 'public', 'corporativo-geometrico.json'), 'utf8'));
+  const conDorso = { ...tJson, back: { background: { type: 'color', colorRef: 'background' }, fields: [] } };
+  const rd = await mk(async () => ({ ok: true }))({ ...pedidoBase, id: 'd1', client_template: conDorso });
+  ok(rd.ok === false && rd.code === 'DORSO', `plantilla con dorso → DORSO (no se tira el dorso en silencio): ${rd.error}`);
+  const motor = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'tarjetas', 'dibujarTarjetaPedido.js')).href);
+  ok(typeof motor.dibujarTarjetaPedido === 'function', 'módulo del dibujo cargado');
+  const dSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'tarjetas', 'dibujarTarjetaPedido.js'), 'utf8');
+  ok(/CODIGOS_DEL_MOTOR = new Set\(\[[^\]]*'CARACTER'[^\]]*'PALETA'/.test(dSrc), 'los códigos nuevos del motor (CARACTER, PALETA) se toman tal cual');
+  // Un texto con una letra que la fuente no tiene: el motor actual lo dice por mensaje.
+  const rcar = await mk(async () => ({ ok: true }))({ ...pedidoBase, id: 'k1', values: { name: 'Ana \u{1F600}' } }).catch((e) => ({ ok: false, code: e.code }));
+  ok(rcar.ok === true || ['CARACTER', 'FUENTE', 'MOTOR'].includes(rcar.code), `texto con un emoji → ${rcar.ok ? 'el motor lo resuelve' : rcar.code}`);
+
+  console.log('\n10) Caché de recursos (tarjetas-assets.cjs)');
+  const { crearAssets } = require('../tarjetas-assets.cjs');
+  const CACHE = path.join(TMP, 'cache-prueba');
+  let respuesta = null; const pedidosWeb = []; const logsA = [];
+  const assets = crearAssets({ cacheDir: CACHE, fetch: async (url, opts) => { pedidosWeb.push({ url, opts }); return respuesta(url, opts); }, log: (m, l) => logsA.push({ m, l }) });
+  respuesta = () => new Response('v1', { status: 200, headers: { etag: '"e1"', 'content-length': '2' } });
+  const a1 = await assets.get('fonts/x.ttf');
+  ok(a1.ok && a1.origen === 'web' && Buffer.from(a1.bytes).toString() === 'v1' && fs.existsSync(path.join(CACHE, 'fonts', 'x.ttf')), '200: lo baja y lo guarda con su ETag');
+  respuesta = (_u, o) => (o.headers['If-None-Match'] === '"e1"' ? new Response(null, { status: 304 }) : new Response('mal', { status: 200 }));
+  const a2 = await assets.get('fonts/x.ttf');
+  ok(a2.ok && a2.origen === 'cache' && Buffer.from(a2.bytes).toString() === 'v1', '304: manda If-None-Match y usa la copia guardada');
+  respuesta = () => new Response('v2', { status: 200, headers: { etag: '"e2"' } });
+  const a3 = await assets.get('fonts/x.ttf');
+  ok(a3.ok && a3.origen === 'web' && Buffer.from(a3.bytes).toString() === 'v2', 'si cambió en la web (200 con otro ETag): baja la nueva');
+  respuesta = () => { throw new Error('getaddrinfo ENOTFOUND'); };
+  const a4 = await assets.get('fonts/x.ttf');
+  ok(a4.ok && a4.origen === 'cache' && Buffer.from(a4.bytes).toString() === 'v2' && logsA.some((l) => /no contestó/.test(l.m)), 'sin internet: usa la copia guardada (avisa en el log)');
+  respuesta = () => new Response('no', { status: 404 });
+  const a5 = await assets.get('fonts/x.ttf');
+  ok(a5.ok && a5.origen === 'cache' && logsA.some((l) => /ya no tiene fonts\/x\.ttf \(404\)/.test(l.m) && l.l === 'warn'), '404 CON copia guardada: usa la copia (la que existía) y avisa en el log');
+  const a6 = await assets.get('fonts/nunca.ttf');
+  ok(!a6.ok && a6.code === 'NO_EXISTE', '404 SIN copia: NO_EXISTE (el pedido no se arma)');
+  respuesta = () => new Response('caido', { status: 503 });
+  const a7 = await assets.get('fonts/x.ttf');
+  ok(a7.ok && a7.origen === 'cache', '503 con copia: usa la copia');
+  respuesta = () => ({ status: 200, ok: true, headers: new Headers({ etag: '"e3"' }), arrayBuffer: async () => { throw new Error('se cortó'); } });
+  const a8 = await assets.get('fonts/x.ttf');
+  ok(a8.ok && a8.origen === 'cache' && Buffer.from(a8.bytes).toString() === 'v2', 'descarga cortada a la mitad: usa la copia (no guarda basura)');
+  respuesta = () => new Response('ab', { status: 200, headers: { 'content-length': '10' } });
+  const a9 = await assets.get('fonts/x.ttf');
+  ok(a9.ok && a9.origen === 'cache' && Buffer.from(a9.bytes).toString() === 'v2', 'descarga incompleta (menos bytes que content-length): usa la copia');
+  ok(!(await assets.get('../../secreto')).ok && !(await assets.get('otra/x.ttf')).ok, 'rutas fuera de fonts/backgrounds/templates: rechazadas');
 
   service.stop?.();
   console.log(`\n${pass} OK, ${fail} FALLAS`);

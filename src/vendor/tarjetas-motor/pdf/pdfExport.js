@@ -20,6 +20,8 @@ import { fitTextToWidth } from './fitText.js';
 import { getIcon, measureIconColumn, iconBoxMetrics } from '../render/icons.js';
 import { qrFromField } from '../qr/qr.js';
 import { gradientEndpoints, radialGeometry, resolveStop, lerpHex } from '../color/gradient.js';
+import { ErrorMotor, CODIGOS } from './errores.js';
+import { leerCmap, revisarCaracteres, describirCaracter, quitarIgnorables } from './glifos.js';
 
 // Ancho de texto incluyendo character spacing. pdf-lib aplica el spacing entre
 // caracteres pero no despues del ultimo, asi que es (n - 1) * letterSpacing.
@@ -187,7 +189,7 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
     if (f.type === 'text' || f.type === 'textBlock') {
       const id = (fontOverrides && fontOverrides[f.id]) || f.defaultFont;
       if (id) needed.add(id);
-      else if (estricto) throw new Error(`El campo "${f.id}" no tiene fuente (defaultFont).`);
+      else if (estricto) throw new ErrorMotor(CODIGOS.FUENTE, `El campo "${f.id}" no tiene fuente (defaultFont).`, { campo: f.id });
     }
   }
 
@@ -197,11 +199,11 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
       // Modo estricto (impresión): la fuente TIENE que venir en bytes y poder
       // embeberse. Nunca se cae a Helvetica sin avisar.
       const bytes = fontBytesMap && fontBytesMap[fontId];
-      if (!bytes || !(bytes.length > 0)) throw new Error(`Falta la fuente "${fontId}".`);
+      if (!bytes || !(bytes.length > 0)) throw new ErrorMotor(CODIGOS.FUENTE, `Falta la fuente "${fontId}".`, { faltan: [fontId] });
       try {
         loaded[fontId] = await pdfDoc.embedFont(bytes, { subset: false });
       } catch (err) {
-        throw new Error(`La fuente "${fontId}" no se pudo embeber: ${err?.message || err}`);
+        throw new ErrorMotor(CODIGOS.FUENTE, `La fuente "${fontId}" no se pudo embeber: ${err?.message || err}`, { fuente: fontId });
       }
       continue;
     }
@@ -310,10 +312,10 @@ async function drawBackground(pdfDoc, page, template, effectiveBackground, palet
   }
   if (estricto && bg.type === 'image') {
     if (!backgroundImageBytes || !(backgroundImageBytes.length > 0)) {
-      throw new Error(`Falta el fondo "${bg.src || '(sin src)'}".`);
+      throw new ErrorMotor(CODIGOS.FONDO, `Falta el fondo "${bg.src || '(sin src)'}".`, { fondo: bg.src || null });
     }
     if (!detectImageFormat(backgroundImageBytes)) {
-      throw new Error(`El fondo "${bg.src || '(sin src)'}" no es PNG ni JPG.`);
+      throw new ErrorMotor(CODIGOS.FONDO, `El fondo "${bg.src || '(sin src)'}" no es PNG ni JPG.`, { fondo: bg.src || null });
     }
   }
   if (bg.type === 'image' && backgroundImageBytes && backgroundImageBytes.length > 0) {
@@ -413,7 +415,7 @@ function drawTextField(page, field, value, font, fontSizePt, palette, template, 
   const textBoxWidthPt = Math.max(0, boxWidthPt - iconOffsetPt);
   // Multi-linea: dividimos por \n y dibujamos cada linea con cursorY decreciente
   // (PDF origen bottom-up). Auto-shrink linea por linea.
-  const lines = String(sourceValue).split('\n').map((ln) => sanitizeForFont(font, applyTextTransform(ln, field.transform)));
+  const lines = String(sourceValue).split('\n').map((ln) => sanitizeForFont(font, quitarIgnorables(applyTextTransform(ln, field.transform))));
   const lineHeightPt = fontSizePt * 1.2;
   // Alineacion vertical dentro de la caja (top/middle/bottom). Mismo calculo que
   // CanvasPreview: alto del bloque = (n-1) interlineas + 1 fontSize. En PDF
@@ -483,7 +485,7 @@ function drawTextBlockField(page, field, values, font, fontSizePt, palette, temp
   for (const line of field.lines) {
     const val = values[line.id];
     if (val) {
-      const raw = sanitizeForFont(font, applyTextTransform(String(val), field.transform));
+      const raw = sanitizeForFont(font, quitarIgnorables(applyTextTransform(String(val), field.transform)));
       const ic = getIcon(line?.icon);
       // Shrink por linea sobre el ANCHO disponible para texto (después de
       // descontar la columna del icono). Cada line se mide independiente.
@@ -535,7 +537,7 @@ function detectImageFormat(bytes) {
 
 async function drawLogoEmbedded(pdfDoc, page, field, logoBytes, template, logoOverrides, estricto = false) {
   const fmt = detectImageFormat(logoBytes);
-  if (!fmt && estricto) throw new Error(`La imagen del campo "${field.id}" no es PNG ni JPG.`);
+  if (!fmt && estricto) throw new ErrorMotor(CODIGOS.IMAGEN, `La imagen del campo "${field.id}" no es PNG ni JPG.`, { campo: field.id });
   if (!fmt) {
     // Bytes no reconocidos: caemos al placeholder
     drawLogoPlaceholder(page, field, template.palettes[0], template);
@@ -647,7 +649,7 @@ async function renderSide({
       let logoBytes = null;
       if (typeof field.src === 'string' && field.src.startsWith('data:')) {
         logoBytes = dataUrlToBytes(field.src);
-        if (!logoBytes && estricto) throw new Error(`La imagen del campo "${field.id}" no es un data URL base64 válido.`);
+        if (!logoBytes && estricto) throw new ErrorMotor(CODIGOS.IMAGEN, `La imagen del campo "${field.id}" no es un data URL base64 válido.`, { campo: field.id });
       } else if (values[field.id] && values[field.id].length > 0) {
         logoBytes = values[field.id];
       }
@@ -707,6 +709,29 @@ function drawQrField(page, field, template, palette, colorOverrides) {
   }
 }
 
+// Estricto: todos los caracteres de todos los textos (frente y dorso) tienen que estar
+// en su fuente. Si no, error CARACTER con la lista completa. Nunca se borran en
+// silencio: lo impreso tiene que ser lo que el cliente aprobó.
+function revisarCaracteresEstricto(template, values, fontOverrides, fontBytesMap) {
+  const cmaps = {};
+  for (const [id, bytes] of Object.entries(fontBytesMap || {})) {
+    try { cmaps[id] = leerCmap(bytes); } catch (err) {
+      throw new ErrorMotor(CODIGOS.FUENTE, `La fuente "${id}" no se pudo leer: ${err?.message || err}`, { fuente: id });
+    }
+  }
+  const problemas = revisarCaracteres(template, values, cmaps, fontOverrides);
+  if (problemas.length === 0) return;
+  const partes = problemas.map((p) => {
+    const donde = p.linea ? `campo "${p.campo}", línea "${p.linea}"` : `campo "${p.campo}"`;
+    return `${donde}${p.lado === 'dorso' ? ' (dorso)' : ''} con "${p.fuente}": ${p.caracteres.map(describirCaracter).join(', ')}`;
+  });
+  throw new ErrorMotor(
+    CODIGOS.CARACTER,
+    `Hay caracteres que la fuente no tiene y no se pueden imprimir — ${partes.join('; ')}.`,
+    { problemas },
+  );
+}
+
 export async function generatePdf({
   template,
   values = {},
@@ -727,13 +752,28 @@ export async function generatePdf({
   // debe pasarle los bytes correspondientes en backgroundImageBytes.
   backgroundOverride = null,
   // Modo IMPRESIÓN (el motor que copia PrintLayout): si falta una fuente o un
-  // fondo, o una imagen no es PNG/JPG, tira un error claro en vez de caer a
-  // Helvetica / al relleno de paleta en silencio. Default false: la web y el
-  // desktop siguen igual que siempre.
+  // fondo, o una imagen no es PNG/JPG, o un texto tiene un carácter que su
+  // fuente no tiene, o el palette_id no existe, tira un ErrorMotor con código
+  // (errores.js) en vez de caer a Helvetica / borrar el carácter / usar otra
+  // paleta en silencio. Default false: la web y el desktop siguen igual.
   estricto = false,
 }) {
   if (!fontCatalog && !estricto) throw new Error('generatePdf: fontCatalog requerido');
-  const palette = template.palettes.find(p => p.id === activePaletteId) || template.palettes[0];
+  // Paleta: sin palette_id se usa la primera (lo mismo que arranca el editor). En
+  // estricto, un palette_id que la plantilla no tiene es un error: nunca otra paleta
+  // en silencio.
+  let palette = template.palettes.find(p => p.id === activePaletteId);
+  if (!palette) {
+    if (estricto && activePaletteId != null && activePaletteId !== '') {
+      const hay = template.palettes.map((p) => p.id);
+      throw new ErrorMotor(
+        CODIGOS.PALETA,
+        `La paleta "${activePaletteId}" no existe en la plantilla (tiene: ${hay.join(', ')}).`,
+        { paleta: activePaletteId, disponibles: hay },
+      );
+    }
+    palette = template.palettes[0];
+  }
 
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
@@ -743,6 +783,7 @@ export async function generatePdf({
   const pageHPt = mmToPt(height + 2 * bleed);
 
   const fonts = await loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMap, fontCatalog, estricto);
+  if (estricto) revisarCaracteresEstricto(template, values, fontOverrides, fontBytesMap);
 
   // Página 1: frente. La section "frente" vive al nivel root del template
   // (background, fields, decorations) por backward-compat.

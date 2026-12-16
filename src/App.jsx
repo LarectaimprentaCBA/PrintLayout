@@ -52,6 +52,7 @@ import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from '.
 import { repeatPdfPage } from './rotulos/repeatPages.js';
 import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
+import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
@@ -1560,7 +1561,8 @@ export default function App() {
   const deriveCutId = useCallback((tpl) => {
     const base = slugCutId(tpl?.name);
     const myId = tpl?.sourceTemplateId || tpl?.id;
-    const clash = templates.some((t) => t.id !== myId && slugCutId(t.name) === base);
+    const clash = templates.some((t) => t.id !== myId && slugCutId(t.name) === base)
+      || esCorteReservado(base); // nombre de una plancha fija (tarjetas-web, plancha1…)
     if (!clash) return { cutId: base, collided: false };
     return { cutId: `${base}-${cutIdSuffix(myId)}`, collided: true };
   }, [templates]);
@@ -3878,6 +3880,10 @@ export default function App() {
       setToast({ kind: 'error', text: 'El id de catálogo no puede estar vacío.' });
       return;
     }
+    if (esCorteReservado(catalogoId)) {
+      setToast({ kind: 'error', text: avisoCorteReservado(catalogoId) });
+      return;
+    }
     // No permitir que dos planchas usen el mismo id de catálogo.
     const clash = templates.find((t) => t.id !== stored.id && t.catalogoId === catalogoId);
     if (clash) {
@@ -3962,6 +3968,10 @@ export default function App() {
       const next = (catalogoId || '').trim();
       if (!next) {
         setToast({ kind: 'error', text: 'El id de catálogo no puede quedar vacío.' });
+        return;
+      }
+      if (esCorteReservado(next) && next !== template.catalogoId) {
+        setToast({ kind: 'error', text: avisoCorteReservado(next) });
         return;
       }
       const clash = templates.find((t) => t.id !== template.id && t.catalogoId === next);
@@ -5458,12 +5468,14 @@ export default function App() {
             onSetCategoria={handleSetCategoria}
             categoriasList={categoriasList}
             onEditMargin={handleEditMargin}
-            onSetCutId={(v) => updateActiveTab((tab) => (tab.template
+            onSetCutId={(v) => (esCorteReservado(v)
+              ? setToast({ kind: 'error', text: avisoCorteReservado(v) })
+              : updateActiveTab((tab) => (tab.template
               // Editar el nombre a mano = override manual: ese valor gana y NO lo
               // pisa el slug del nombre. Vaciarlo vuelve a "derivado del nombre"
               // (el efecto de generación lo re-deriva).
               ? { template: { ...tab.template, cutId: v, cutIdManual: !!v }, isDirty: true }
-              : {}))}
+              : {})))}
             onSetConQr={(v) => updateActiveTab((tab) => (tab.template
               ? { template: { ...tab.template, conQr: v }, isDirty: true }
               : {}))}

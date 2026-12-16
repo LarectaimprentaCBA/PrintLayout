@@ -10,12 +10,18 @@
 //
 // Cada celda = la tarjeta con su sangrado (85 × 50 + 2 mm por lado = 89 × 54,
 // girada). El corte es un rectángulo por tarjeta, 2 mm adentro de la celda
-// (85 × 50). El QR del plotter va abajo al centro con la config de la PC; con la
-// de hoy (8 mm, centro a 9,5 mm) los módulos terminan justo donde empieza el
-// sangrado de la fila de abajo (13,5 mm), igual que en "Tarjetas doble faz".
+// (85 × 50). El QR del plotter va abajo al centro, pero con SU PROPIA altura
+// (qrDeLaPlancha): con la config general de la PC (8 mm, centro a 9,5 mm) los
+// módulos llegaban a 13,5 mm y el recuadro blanco a 14,5, o sea tapaba 1 mm del
+// sangrado de la tarjeta central de la fila de abajo (que empieza a 13,5 mm del
+// borde). Ahora el recuadro queda 0,25 mm por debajo de esa fila y los módulos a
+// no menos de 4,5 mm del borde del papel; para eso el QR baja ~1 mm y, si hace
+// falta, se achica un poco (con 8 mm queda de 7,75 mm, centro a 8,375 mm).
 //
 // Definida en el CÓDIGO (no en templates.json): así es idéntica en todas las PC
 // y no depende de que alguien la cree o la sincronice.
+
+import { qrBajoLasCeldas } from '../lib/qrGeometry.js';
 
 export const TARJETAS_CATALOGO_ID = 'tarjetas-web';
 export const TARJETAS_POR_HOJA = 25;
@@ -68,6 +74,16 @@ export function tarjetasWebTemplate() {
     cutMarginMm: 0,
     safetyMm: 2,
   };
+}
+
+/**
+ * Altura y tamaño del QR en ESTA plancha para el tamaño de QR de la PC
+ * (`sizeMm`), de modo que ni el QR ni su recuadro blanco ni el texto toquen una
+ * celda. → { bottomMm, sizeMm, achicado } | null si no entra.
+ */
+export function qrDeLaPlancha(sizeMm = 8) {
+  const t = tarjetasWebTemplate();
+  return qrBajoLasCeldas(t.celdas, { pageWmm: t.pageWidthMm, pageHmm: t.pageHeightMm, sizeMm: Number(sizeMm) || 8, centered: true });
 }
 
 // Cuántas hojas lleva un pedido lo decide el MAIN (electron/intake/tarjetas.cjs,

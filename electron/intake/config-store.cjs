@@ -107,7 +107,8 @@ function sanitize(cfg) {
     })(),
     rotulosActive: !!c.rotulosActive,
     rotulosOutputDir: typeof c.rotulosOutputDir === 'string' ? c.rotulosOutputDir : '',
-    tarjetasActive: !!c.tarjetasActive,
+    // Sin carpeta de salida la cola de tarjetas NO se puede prender.
+    tarjetasActive: !!c.tarjetasActive && typeof c.tarjetasOutputDir === 'string' && c.tarjetasOutputDir.trim() !== '',
     tarjetasOutputDir: typeof c.tarjetasOutputDir === 'string' ? c.tarjetasOutputDir : '',
   };
 }
@@ -142,4 +143,4 @@ function save(patch) {
   return merged;
 }
 
-module.exports = { load, save, isLaRecta, MIN_POLL, DEFAULTS };
+module.exports = { load, save, isLaRecta, sanitize, MIN_POLL, DEFAULTS };

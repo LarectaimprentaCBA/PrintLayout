@@ -143,10 +143,24 @@ function guardarSinMarcar() {
 function cargarSinMarcar() {
   sinMarcar.clear();
   let lista = [];
+  let texto;
   try {
-    lista = JSON.parse(fs.readFileSync(sinMarcarPath(), 'utf8'));
+    texto = fs.readFileSync(sinMarcarPath(), 'utf8');
   } catch (_) {
-    return; // no hay archivo (lo normal) o ilegible: nada pendiente de marcar
+    return; // no hay archivo: lo normal, nada pendiente de marcar
+  }
+  try {
+    lista = JSON.parse(texto);
+  } catch (err) {
+    // Ilegible: NO se pisa (puede tener pedidos armados sin marcar). Se aparta
+    // como .corrupto (sin borrar otro anterior), se avisa y se sigue sin él.
+    const destino = apartarCorrupto(sinMarcarPath());
+    const aviso = `La lista de pedidos armados sin marcar (${SIN_MARCAR_FILE}) estaba ilegible (${err.message}). `
+      + `Se guardó aparte como ${destino ? path.basename(destino) : '(no se pudo apartar)'}: revisá en la web si quedó algún pedido ya armado sin marcar.`;
+    avisosServicio.push(aviso);
+    log(aviso, 'error');
+    avisarAfuera('PrintLayout: pedidos sin marcar', aviso);
+    return;
   }
   if (!Array.isArray(lista)) return;
   for (const s of lista) {
@@ -161,6 +175,28 @@ function cargarSinMarcar() {
   if (sinMarcar.size) {
     log(`${sinMarcar.size} pedido(s) armado(s) que quedaron sin marcar en la web: se intenta marcarlos (no se rearman).`, 'warn');
   }
+}
+
+// Renombra `file` a `file.corrupto` (o `.corrupto-<fecha>` si ya hay uno).
+function apartarCorrupto(file) {
+  try {
+    let destino = `${file}.corrupto`;
+    if (fs.existsSync(destino)) destino = `${file}.corrupto-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    fs.renameSync(file, destino);
+    return destino;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Notificación de Windows desde el main (la ventana puede no estar cargada).
+function avisarAfuera(title, body) {
+  try {
+    const { Notification } = require('electron');
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      new Notification({ title, body }).show();
+    }
+  } catch (_) { /* sin notificaciones */ }
 }
 
 function ponerSinMarcar(k, v) { sinMarcar.set(k, v); guardarSinMarcar(); }
@@ -181,6 +217,19 @@ const marcando = new Set();
 // de venir en la lista (lo normal: la vuelta siguiente) o a los 10 minutos.
 const recienMarcados = new Map();
 const RECIEN_MS = 10 * 60 * 1000;
+
+// Tope de una marca en la web, por si la llamada se cuelga más allá del timeout
+// de supabase.cjs (30 s): vencido, la marca cuenta como fallida (va a "sin
+// marcar", en disco) y el pedido no queda trabado en `marcando`.
+let MARCA_TIEMPO_MS = 45 * 1000;
+let avisoLaminadoPorNombre = false;
+function conTiempo(promesa, ms) {
+  let timer = null;
+  const limite = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(`la web no respondió en ${Math.round(ms / 1000)} s (timeout)`), { code: 'TIMEOUT' })), ms);
+  });
+  return Promise.race([Promise.resolve(promesa), limite]).finally(() => clearTimeout(timer));
+}
 
 // Último lote de pendientes visto por cola (ids), para saber cuáles dejaron
 // de venir entre una vuelta y la otra.
@@ -205,24 +254,114 @@ function colaActiva(cfg, cola) {
 // log). Solo los de colas prendidas. Con el servicio en PAUSA sí se muestran:
 // al pausar se borran los de antes (ver setConfig), así que lo que aparece es
 // de un "Buscar ahora" hecho en pausa, que procesa igual.
-function emitErrored() {
+// Pedidos con error para el panel. `tipo` dice de dónde viene:
+//   'datos'     el pedido trae datos que no sirven (cantidad, papel, doble faz…)
+//   'fallo'     se intentó armar varias veces y falló (agotó los intentos)
+//   'sinMarcar' ya está armado y falta marcarlo en la web (puede venir del disco)
+function listaErrores() {
   let cfg = null;
   try { cfg = getConfig(); } catch (_) { /* sin config: no mostrar nada */ }
   const errored = [];
   const vistos = new Set();
-  const push = (cola, id, numero, error) => {
+  const push = (cola, id, numero, error, tipo) => {
     const k = clave(cola, id);
     if (vistos.has(k) || !colaPrendida(cfg, cola)) return;
     vistos.add(k);
-    errored.push({ id, cola, numero, error });
+    errored.push({ id, cola, numero, error, tipo });
   };
+  for (const s of sinMarcar.values()) push(s.cola, s.id, s.numero, `${TEXTO_SIN_MARCAR} (${s.error})`, 'sinMarcar');
   for (const a of attempts.values()) {
-    if (a.poisoned) push(a.cola, a.id, a.numero, a.lastError);
+    if (a.poisoned) push(a.cola, a.id, a.numero, a.lastError, 'fallo');
   }
-  for (const [id, c] of cantidadInvalida) push('rotulos', id, c.numero, c.error);
-  for (const [id, c] of tarjetasInvalidas) push('tarjetas', id, c.numero, c.error);
-  for (const s of sinMarcar.values()) push(s.cola, s.id, s.numero, `${TEXTO_SIN_MARCAR} (${s.error})`);
-  status({ errored });
+  for (const [id, c] of cantidadInvalida) push('rotulos', id, c.numero, c.error, 'datos');
+  for (const [id, c] of tarjetasInvalidas) push('tarjetas', id, c.numero, c.error, 'datos');
+  return errored;
+}
+
+function emitErrored() {
+  status({ errored: listaErrores(), avisos: [...avisosServicio] });
+}
+
+// Avisos del servicio que no son de un pedido (p. ej. la lista de "sin marcar"
+// del disco estaba ilegible). Se muestran en el panel hasta reiniciar la app.
+const avisosServicio = [];
+
+// Lo que el panel muestra al abrirse (los eventos de antes no los vio).
+function getErrored() {
+  let cfg = null;
+  try { cfg = getConfig(); } catch (_) { /* sin config */ }
+  return { errored: listaErrores(), avisos: [...avisosServicio], activo: !!(cfg && cfg.activo) };
+}
+
+// "Ya lo resolví a mano" (panel): el operador armó el pedido por su cuenta o
+// lo descartó. Se marca procesado en la web (con el tope de tiempo de las
+// marcas), se olvidan sus errores y queda en el log. Si la marca falla, el
+// pedido sigue como estaba (no pasa a "sin marcar": no hay PDF armado).
+async function resolverAMano({ cola, id } = {}) {
+  if (!COLAS.includes(cola)) return { ok: false, error: `Cola desconocida: ${cola}` };
+  if (id == null || id === '') return { ok: false, error: 'Falta el id del pedido.' };
+  id = String(id);
+  const k = clave(cola, id);
+  if (marcando.has(k)) return { ok: false, error: 'Ese pedido se está marcando en este momento; probá en unos segundos.' };
+  const enVuelo = { fotos: inFlight, dobble: inFlightDobble, tarjetas: inFlightTarjetas }[cola];
+  if (enVuelo && enVuelo.has(id)) return { ok: false, error: 'Ese pedido se está armando en este momento; esperá a que termine.' };
+  const item = listaErrores().find((e) => e.cola === cola && String(e.id) === id);
+  const numero = item ? item.numero : null;
+  const motivo = item ? item.error : 'sin error registrado';
+  marcando.add(k);
+  try {
+    await conTiempo(MARCAR[cola](getConfig(), id), MARCA_TIEMPO_MS);
+  } catch (err) {
+    log(`PR-${numero || id}: no se pudo marcar procesado a mano en la web (${err.message}).`, 'error');
+    return { ok: false, error: err.message };
+  } finally {
+    marcando.delete(k);
+  }
+  if (cola === 'rotulos') cantidadInvalida.delete(id);
+  if (cola === 'tarjetas') tarjetasInvalidas.delete(id);
+  cerrarMarcado(cola, id, { numero }, false);
+  log(`PR-${numero || id} (${cola}): marcado procesado A MANO desde el panel ("Ya lo resolví a mano"). Motivo que tenía: ${motivo}.`, 'warn');
+  emitErrored();
+  return { ok: true };
+}
+
+// Resguardo al PRENDER la cola de tarjetas: pedidos pendientes para PrintLayout
+// que TarjetasApp (Fase 2) ya imprimió (impreso = true). Si no se marcan, no se
+// arman igual (ver tickTarjetas), pero quedan avisando.
+async function tarjetasYaImpresas() {
+  const cfg = getConfig();
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
+  try {
+    const orders = await supabase.listPendingTarjetas(cfg);
+    const impresos = orders.filter((o) => o.impreso === true)
+      .map((o) => ({ id: String(o.id), numero: o.numero_presupuesto || null }));
+    return { ok: true, count: impresos.length, pedidos: impresos };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+// Los marca procesados UNO POR UNO, con log de cada uno.
+async function marcarTarjetasYaImpresas() {
+  const r = await tarjetasYaImpresas();
+  if (!r.ok) return r;
+  const cfg = getConfig();
+  let marcados = 0;
+  const fallidos = [];
+  for (const p of r.pedidos) {
+    try {
+      await conTiempo(MARCAR.tarjetas(cfg, p.id), MARCA_TIEMPO_MS);
+      marcados += 1;
+      tarjetasInvalidas.delete(p.id);
+      log(`PR-${p.numero || p.id}: ya lo había impreso TarjetasApp → marcado procesado (no lo arma PrintLayout).`);
+    } catch (err) {
+      fallidos.push({ ...p, error: err.message });
+      log(`PR-${p.numero || p.id}: ya lo había impreso TarjetasApp pero no se pudo marcar (${err.message}).`, 'error');
+    }
+  }
+  log(`Pedidos de tarjetas ya impresos por TarjetasApp: ${marcados} marcado(s)${fallidos.length ? `, ${fallidos.length} con error` : ''}.`, fallidos.length ? 'warn' : 'info');
+  emitErrored();
+  return { ok: fallidos.length === 0, marcados, fallidos };
 }
 
 // Una cola apagada (o, con `pausa`, el servicio en pausa) no deja errores
@@ -328,7 +467,7 @@ async function marcarProcesado(cola, id, info) {
   try {
     const cfg = getConfig();
     try {
-      await MARCAR[cola](cfg, id);
+      await conTiempo(MARCAR[cola](cfg, id), MARCA_TIEMPO_MS);
     } catch (err) {
       ponerSinMarcar(k, {
         cola, id, numero: info.numero || null, paths: info.paths || [], tmpDir: info.tmpDir || null,
@@ -724,11 +863,21 @@ async function processTarjetaOrder(cfg, order, catalogo) {
     return false;
   }
   if (tarjetasInvalidas.delete(id)) emitErrored(); // lo corrigieron en la web
+  if (prep.papel.laminadoPorNombre && !avisoLaminadoPorNombre) {
+    avisoLaminadoPorNombre = true;
+    log('Tarjetas: el catálogo (tarjetas_web) todavía no tiene la columna "laminado"; '
+      + 'por ahora se decide por el nombre del papel (Laminado / OPP). Pedile a la web que la publique.', 'warn');
+  }
 
   const dir = path.join(tmpRoot(cfg), 'tarjetas', id);
   fs.mkdirSync(dir, { recursive: true });
-  const bajar = async (bucket, objectPath, nombre) => {
-    const buf = await supabase.downloadBucketObject(cfg, bucket, objectPath);
+  const bajar = async (bucket, objectPath, nombre, code, queEs) => {
+    let buf;
+    try {
+      buf = await supabase.downloadBucketObject(cfg, bucket, objectPath);
+    } catch (err) {
+      throw Object.assign(new Error(`no se pudo bajar ${queEs} (${bucket}/${objectPath}): ${err.message}`), { code });
+    }
     const local = path.join(dir, nombre);
     fs.writeFileSync(local, buf);
     return local;
@@ -737,10 +886,10 @@ async function processTarjetaOrder(cfg, order, catalogo) {
   let logoLocalPath = null;
   if (prep.disenoPropio) {
     const r = tarjetas.partirRutaBucket(order.diseno_path);
-    disenoLocalPath = await bajar(r.bucket || 'disenos', r.path, `diseno${path.extname(r.path) || '.png'}`);
+    disenoLocalPath = await bajar(r.bucket || 'disenos', r.path, `diseno${path.extname(r.path) || '.png'}`, 'BAJADA_DISENO', 'el diseño del cliente');
   } else if (order.logo_path) {
     const r = tarjetas.partirRutaBucket(order.logo_path, 'logos');
-    logoLocalPath = await bajar(r.bucket, r.path, `logo${path.extname(r.path) || ''}`);
+    logoLocalPath = await bajar(r.bucket, r.path, `logo${path.extname(r.path) || ''}`, 'BAJADA_LOGO', 'el logo del cliente');
   }
 
   inFlightTarjetas.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null, tmpDir: dir });
@@ -766,12 +915,12 @@ async function processTarjetaOrder(cfg, order, catalogo) {
 
 // Aviso de datos inválidos de un pedido de tarjetas: una vez por pedido y
 // motivo (si cambia el motivo o el texto, se vuelve a avisar).
-function avisarTarjetaInvalida(id, numero, err) {
+function avisarTarjetaInvalida(id, numero, err, mensajePropio = null) {
   const previo = tarjetasInvalidas.get(id);
   const error = `[${err.code}] ${err.message}`;
   if (previo && previo.error === error) return;
   tarjetasInvalidas.set(id, { codigo: err.code, error, numero: numero || null });
-  const mensaje = `PR-${numero || id}: pedido de tarjetas sin armar: ${err.message}. Revisalo en la web.`;
+  const mensaje = mensajePropio || `PR-${numero || id}: pedido de tarjetas sin armar: ${err.message}. Revisalo en la web.`;
   log(mensaje, 'error');
   emit('intake:tarjeta-order-error', { id, numero_presupuesto: numero || null, code: err.code, mensaje });
   emitErrored();
@@ -786,6 +935,11 @@ async function tickTarjetas(manual = false) {
   if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
   if (!cfg.tarjetasActive) { limpiarColasApagadas(cfg, { pausa: false }); return { ok: false, skipped: true }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
+  // Sin carpeta de salida no se arma nada (cada pedido fallaría 5 veces con
+  // SIN_CARPETA hasta quedar en error). La config ya no deja prenderla así.
+  if (!String(cfg.tarjetasOutputDir || '').trim()) {
+    return { ok: false, error: 'Falta la carpeta de salida de tarjetas (elegila en Pedidos).' };
+  }
 
   busyTarjetas = true;
   let found = 0;
@@ -802,12 +956,21 @@ async function tickTarjetas(manual = false) {
       if (await remarcarSiFalta('tarjetas', id)) continue;
       const entry = inFlightTarjetas.get(id);
       if (entry && now - entry.sentAt < STALE_MS) continue;
+      // Resguardo contra el DOBLE procesamiento: si TarjetasApp (Fase 2) ya lo
+      // imprimió, no se arma de nuevo. Se avisa (una vez por pedido) que la
+      // Fase 2 sigue prendida; se saca del panel con "Ya lo resolví a mano".
+      if (order.impreso === true) {
+        avisarTarjetaInvalida(id, order.numero_presupuesto,
+          Object.assign(new Error('ya lo imprimió TarjetasApp (Fase 2); no se arma de nuevo'), { code: 'FASE2_IMPRESO' }),
+          `TarjetasApp sigue procesando pedidos: apagá su Fase 2. PR-${order.numero_presupuesto || id} ya lo imprimió TarjetasApp; PrintLayout no lo arma de nuevo.`);
+        continue;
+      }
       try {
         if (!catalogo) catalogo = await supabase.listCatalogoTarjetas(cfg);
         if (await processTarjetaOrder(cfg, order, catalogo)) found += 1;
       } catch (err) {
-        recordFailure('tarjetas', id, order.numero_presupuesto, err.message);
-        log(`Error preparando el pedido de tarjetas ${order.numero_presupuesto || id}: ${err.message}`, 'error');
+        recordFailure('tarjetas', id, order.numero_presupuesto, err.code ? `[${err.code}] ${err.message}` : err.message);
+        log(`Error preparando el pedido de tarjetas ${order.numero_presupuesto || id}: ${err.code ? `[${err.code}] ` : ''}${err.message}`, 'error');
       }
     }
     if (found > 0) log(`${found} pedido(s) de tarjetas a procesar.`);
@@ -828,7 +991,10 @@ async function tarjetasAsset(rel) {
     const { net } = require('electron');
     assetsTarjetas = crearAssets({
       cacheDir: path.join(app.getPath('userData'), 'tarjetas-assets'),
-      fetch: (url, opts) => net.fetch(url, opts),
+      // Con tiempo máximo (si la web no contesta, se usa la copia guardada).
+      fetch: (url, opts) => (typeof supabase.fetchConTiempo === 'function'
+        ? supabase.fetchConTiempo(url, opts, 60 * 1000)
+        : net.fetch(url, opts)),
       userAgent: supabase.SERVER_UA || 'PrintLayout',
       log,
     });
@@ -1235,6 +1401,12 @@ module.exports = {
   rotuloOrderBuilt,
   tarjetaOrderBuilt,
   tarjetasAsset,
+  getErrored,
+  resolverAMano,
+  tarjetasYaImpresas,
+  marcarTarjetasYaImpresas,
+  // Solo para los tests: achicar el tope de las marcas.
+  __setMarcaTiempoMs: (ms) => { MARCA_TIEMPO_MS = ms; },
   retentionSweep,
   publishCatalog,
   publishConfig,

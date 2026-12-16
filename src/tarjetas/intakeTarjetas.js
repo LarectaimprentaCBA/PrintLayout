@@ -27,7 +27,7 @@
 //   toast({kind, text}), notify(title, body), log(...)
 
 import { dibujarTarjetaPedido, fallo } from './dibujarTarjetaPedido.js';
-import { tarjetasWebTemplate, asignacionesTarjetas, TARJETAS_CATALOGO_ID } from './planchaTarjetas.js';
+import { tarjetasWebTemplate, asignacionesTarjetas, qrDeLaPlancha, TARJETAS_CATALOGO_ID } from './planchaTarjetas.js';
 
 const motivoDe = (err) => (err && typeof err.code === 'string' && /^[A-Z_]+$/.test(err.code) ? err.code : 'ARMADO');
 
@@ -75,24 +75,29 @@ export function createTarjetasIntakeHandler(deps) {
         pdfPage: { bytes: tarjeta.frente, pageIndex: 0, key: imageId },
       }]]);
       const qc = await deps.qrcut.getConfig().catch(() => null);
+      // El QR va a la altura PROPIA de esta plancha (no pisa el sangrado de la fila de abajo).
+      const qrPos = qrDeLaPlancha(qc?.qrSizeMm || 8);
+      if (!qrPos) throw fallo('QR', `el QR de ${qc?.qrSizeMm} mm no entra debajo de las tarjetas sin pisarlas`);
       const bytes = await deps.buildPdf(template, asignacionesTarjetas(imageId, hojas), imageMap, {
         face: 'front',
         embedBackground: false,
         layoutFitMode: 'contain',
         qr: {
           text: TARJETAS_CATALOGO_ID,
-          sizeMm: qc?.qrSizeMm,
-          bottomMm: qc?.qrBottomMm,
-          centered: qc?.qrCentered,
+          sizeMm: qrPos.sizeMm,
+          bottomMm: qrPos.bottomMm,
+          centered: true,
           showText: true,
         },
       });
       const paginas = await deps.countPdfPages(bytes);
       if (paginas !== hojas) throw fallo('PDF_PAGINAS', `el PDF salió con ${paginas} hoja(s) y tenían que ser ${hojas}`);
 
-      // 3) Corte base (idempotente; no bloquea el PDF).
+      // 3) Corte base (idempotente). Si no se puede dejar, el pedido NO se da por
+      // hecho (sin ese .plt el plotter no tiene qué cortar al leer el QR).
+      let corte;
       try {
-        await deps.qrcut.ensureBaseCut({
+        corte = await deps.qrcut.ensureBaseCut({
           planchaId: TARJETAS_CATALOGO_ID,
           cortes: template.cortes,
           pageWidthMm: template.pageWidthMm,
@@ -101,7 +106,12 @@ export function createTarjetasIntakeHandler(deps) {
           markType: deps.markType,
           bladeOffsetMm: deps.getBladeOffsetMm(),
         });
-      } catch (_) { /* best-effort */ }
+      } catch (err) {
+        throw fallo('CORTE', `no se pudo dejar el corte base del plotter (${err?.message || err})`);
+      }
+      if (!corte || corte.ok === false) {
+        throw fallo('CORTE', `no se pudo dejar el corte base del plotter (${corte?.error || 'sin respuesta'})`);
+      }
 
       // 4) Guardar.
       const papel = order.papel || {};

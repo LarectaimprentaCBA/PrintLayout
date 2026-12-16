@@ -90,7 +90,14 @@ export const PLANCHAS = {
 
 export const PLANCHA_LIST = Object.values(PLANCHAS).map((p) => ({ id: p.id, label: p.label }));
 
+/** ¿Existe esta plancha? (los pedidos automáticos no caen a plancha1 en silencio). */
+export function existePlancha(planchaId) {
+  return Object.prototype.hasOwnProperty.call(PLANCHAS, String(planchaId ?? ''));
+}
+
 // Devuelve { pageWidthMm, pageHeightMm, qrId, celdas:[{x,y,w,h,size}] }.
+// OJO: un id desconocido cae a plancha1 (compatibilidad de la pantalla manual);
+// los pedidos automáticos validan antes con existePlancha.
 export function planchaCeldas(planchaId = 'plancha1') {
   const p = PLANCHAS[planchaId] || PLANCHAS.plancha1;
   return {

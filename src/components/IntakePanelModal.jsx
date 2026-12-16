@@ -14,6 +14,17 @@ const EMPTY = {
   retentionDays: 7,
 };
 
+const NOMBRE_COLA = { fotos: 'Fotos', dobble: 'Busca2', rotulos: 'Rótulos', tarjetas: 'Tarjetas' };
+
+// Pasos para pasar los pedidos de tarjetas de TarjetasApp (Fase 2) a PrintLayout.
+// Copia de docs/cambio-tarjetas.md (que es la versión completa).
+const PASOS_CAMBIO_TARJETAS = [
+  'Apagá la Fase 2 en TarjetasApp y esperá a que diga que está apagada.',
+  'Corré en Supabase el update del final de la-recta-web-v2/supabase/pedidos-printlayout.sql (marca como procesados los que ya imprimió TarjetasApp).',
+  'Acá: elegí la carpeta de salida, prendé "Procesar pedidos de tarjetas" y Guardar.',
+  "Para rehacer un pedido (ej. PR-1954): update public.pedidos set procesado_printlayout = false where numero_presupuesto::text = '1954';",
+];
+
 export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
   const [cfg, setCfg] = useState(EMPTY);
   const [loaded, setLoaded] = useState(false);
@@ -24,6 +35,7 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
   const [feedback, setFeedback] = useState(null); // { kind, text }
   const [status, setStatus] = useState(null); // { activo, busy, pollSeconds, lastRun }
   const [logs, setLogs] = useState([]);
+  const [revisandoTarjetas, setRevisandoTarjetas] = useState(false);
   const [comboTemplates, setComboTemplates] = useState([]); // combos (pages=[A,A,B])
   const [mazoRows, setMazoRows] = useState([]); // catálogo: [{ mazoId, pdfPath }]
   const logBoxRef = useRef(null);
@@ -40,6 +52,10 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
       setMazoRows(Object.entries((c && c.dobbleMazoPdfMap) || {}).map(([mazoId, pdfPath]) => ({ mazoId, pdfPath })));
       setStatus({ activo: !!c?.activo, pollSeconds: c?.pollSeconds ?? 60, busy: false });
       setLoaded(true);
+      // Los pedidos con error de antes de abrir el panel.
+      api.getErrored?.().then((g) => {
+        if (g) setStatus((prev) => ({ ...prev, errored: g.errored, avisos: g.avisos }));
+      }).catch(() => {});
     });
     // Plantillas combo Dobble guardadas (multi-hoja pages=[A,A,B]) para el selector.
     window.printlayout?.templates?.list?.().then((list) => {
@@ -124,6 +140,55 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
   const chooseTarjetasDir = async () => {
     const r = await api.chooseDir?.();
     if (r?.ok && r.path) patch({ tarjetasOutputDir: r.path });
+  };
+
+  // Prender la cola de tarjetas: solo con carpeta, y antes se fija si hay
+  // pedidos que TarjetasApp (Fase 2) ya imprimió, para no imprimirlos de nuevo.
+  const toggleTarjetas = async (on) => {
+    if (!on) { patch({ tarjetasActive: false }); return; }
+    if (!String(cfg.tarjetasOutputDir || '').trim()) {
+      setFeedback({ kind: 'err', text: 'Elegí primero la carpeta de salida de tarjetas.' });
+      return;
+    }
+    setRevisandoTarjetas(true);
+    try {
+      const r = await api.tarjetasYaImpresas?.();
+      if (r && r.ok === false) {
+        setFeedback({ kind: 'err', text: `No se pudo revisar si TarjetasApp ya imprimió pedidos (${r.error}). La cola no se prendió: probá de nuevo.` });
+        return;
+      }
+      if (r?.count > 0) {
+        const lista = r.pedidos.slice(0, 20).map((p) => `PR-${p.numero || p.id}`).join(', ') + (r.count > 20 ? '…' : '');
+        const si = window.confirm(
+          `Hay ${r.count} pedidos que ya imprimió TarjetasApp. ¿Los marco como procesados?\n\n${lista}\n\n`
+          + 'Si decís que no, PrintLayout igual NO los arma: quedan en la lista de pedidos con error hasta que los resuelvas.',
+        );
+        if (si) {
+          const m = await api.marcarTarjetasYaImpresas();
+          setFeedback(m?.ok
+            ? { kind: 'ok', text: `${m.marcados} pedido(s) ya impresos por TarjetasApp marcados como procesados. Ahora Guardá.` }
+            : { kind: 'err', text: `Marcados ${m?.marcados ?? 0}; ${m?.fallidos?.length ?? '?'} no se pudieron marcar (mirá el log).` });
+        }
+      }
+      patch({ tarjetasActive: true });
+    } finally {
+      setRevisandoTarjetas(false);
+    }
+  };
+
+  const resolverAMano = async (e) => {
+    const quien = `PR-${e.numero || e.id} (${NOMBRE_COLA[e.cola] || e.cola})`;
+    const ok = window.confirm(
+      `¿Marcar ${quien} como PROCESADO en la web?\n\n`
+      + 'Usalo solo si ya lo armaste a mano (o lo descartaste): PrintLayout no lo va a armar más. Queda anotado en el log.',
+    );
+    if (!ok) return;
+    const r = await api.resolverAMano?.(e.cola, e.id);
+    setFeedback(r?.ok
+      ? { kind: 'ok', text: `${quien}: marcado como resuelto a mano.` }
+      : { kind: 'err', text: `${quien}: no se pudo marcar (${r?.error || 'sin respuesta'}).` });
+    const g = await api.getErrored?.();
+    if (g) setStatus((prev) => ({ ...prev, errored: g.errored, avisos: g.avisos }));
   };
 
   const testConnection = async () => {
@@ -462,11 +527,16 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                   <input
                     type="checkbox"
                     checked={!!cfg.tarjetasActive}
-                    onChange={(e) => patch({ tarjetasActive: e.target.checked })}
+                    disabled={revisandoTarjetas || (!cfg.tarjetasActive && !String(cfg.tarjetasOutputDir || '').trim())}
+                    onChange={(e) => toggleTarjetas(e.target.checked)}
                     className="h-4 w-4 accent-accent-500"
                   />
                   <span>
                     <span className="font-medium text-ink-100">Procesar pedidos de tarjetas</span>
+                    {!String(cfg.tarjetasOutputDir || '').trim() && (
+                      <span className="ml-2 text-[11px] text-amber-300">(elegí primero la carpeta de salida)</span>
+                    )}
+                    {revisandoTarjetas && <span className="ml-2 text-[11px] text-accent-400">revisando pedidos de TarjetasApp…</span>}
                     <span className="block text-[11px] text-ink-400">
                       Dibuja la tarjeta del pedido de la web (plantilla, colores, logo, o el diseño propio del cliente) con las mismas fuentes y fondos que vio el cliente, la pone en la plancha "Tarjetas web" (25 por hoja) y deja el PDF en la carpeta. Marca el pedido como procesado, sin intervención.
                     </span>
@@ -494,6 +564,13 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                     El PDF se guarda como <b>PR-&lt;presupuesto&gt; - Tarjetas &lt;cantidad&gt;u &lt;papel&gt;.pdf</b> (con <b>- LAMINAR</b> al final si el papel va laminado). La última hoja sale completa (25 tarjetas).
                   </span>
                 </label>
+
+                <details className="mt-2 text-[11px] text-ink-400">
+                  <summary className="cursor-pointer text-ink-300">Pasos para el cambio desde TarjetasApp</summary>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+                    {PASOS_CAMBIO_TARJETAS.map((p) => <li key={p}>{p}</li>)}
+                  </ol>
+                </details>
               </div>
 
               <div className="mt-3 flex items-center gap-4">
@@ -543,10 +620,34 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                     último: {new Date(status.lastRun).toLocaleTimeString()}
                   </span>
                 )}
+                {Array.isArray(status?.avisos) && status.avisos.map((a) => (
+                  <div key={a} className="mt-1 text-red-400">⚠ {a}</div>
+                ))}
                 {Array.isArray(status?.errored) && status.errored.length > 0 && (
                   <div className="mt-1 text-amber-300">
-                    ⚠ {status.errored.length} pedido(s) con error{status?.activo === false ? ' (de la última búsqueda a mano)' : ''} — pausados para no reintentar en loop.
-                    Corregí la config (p. ej. mapeá el mazo→PDF que falte) y apretá “Buscar ahora”.
+                    ⚠ {status.errored.length} pedido(s) con error — pausados para no reintentar en loop.
+                    Corregí lo que falte y apretá “Buscar ahora”, o si ya lo armaste a mano, “Ya lo resolví a mano”.
+                    <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+                      {status.errored.map((e) => (
+                        <li key={`${e.cola}:${e.id}`} className="flex items-start gap-2 rounded bg-black/20 px-2 py-1">
+                          <span className="min-w-0 flex-1">
+                            <b className="text-ink-100">PR-{e.numero || e.id}</b>
+                            <span className="ml-1 text-ink-400">· {NOMBRE_COLA[e.cola] || e.cola}</span>
+                            {e.tipo === 'sinMarcar'
+                              ? <span className="ml-1 text-ink-400">(armado; falta marcarlo en la web)</span>
+                              : (status?.activo === false && <span className="ml-1 text-ink-400">(de la última búsqueda a mano)</span>)}
+                            <span className="block break-words text-amber-200/90">{e.error}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => resolverAMano(e)}
+                            className="shrink-0 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-[10px] text-ink-100 hover:bg-ink-700"
+                          >
+                            Ya lo resolví a mano
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
               </div>

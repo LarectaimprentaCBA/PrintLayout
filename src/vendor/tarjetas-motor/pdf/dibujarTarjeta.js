@@ -10,9 +10,10 @@
 // Devuelve PDFs VECTORIALES de una tarjeta a medida final con sangrado (hoy 85×50 + 2 mm
 // por lado = 89×54): el frente y, si la plantilla lo trae, el dorso.
 //
-// Nunca cae a Helvetica ni a un fondo liso en silencio: si falta una fuente o un fondo,
-// o una imagen no es PNG/JPG, tira un Error con el nombre de lo que falta. Para saber
-// qué conseguir ANTES de llamar, usar recursosNecesarios().
+// Nunca cae a Helvetica ni a un fondo liso en silencio, nunca borra un carácter que la
+// fuente no tiene y nunca cambia de paleta: tira un ErrorMotor con `code` (PLANTILLA,
+// FUENTE, FONDO, IMAGEN, CARACTER, PALETA — ver errores.js), un mensaje legible y un
+// `detalle`. Para saber qué conseguir ANTES de llamar, usar recursosNecesarios().
 //
 // Uso típico (PrintLayout):
 //   const plantilla = pedido.client_template ?? plantillasPublicas[pedido.template_id];
@@ -26,6 +27,9 @@
 
 import { PDFDocument } from 'pdf-lib';
 import { generatePdf } from './pdfExport.js';
+import { ErrorMotor, CODIGOS } from './errores.js';
+
+export { ErrorMotor, CODIGOS };
 
 const TEXT_TYPES = new Set(['text', 'textBlock']);
 
@@ -51,14 +55,14 @@ function srcDeFondoImagen(bg) {
 
 function validarPlantilla(plantilla) {
   if (!plantilla || typeof plantilla !== 'object') {
-    throw new Error('Falta la plantilla (client_template o la plantilla base de template_id).');
+    throw new ErrorMotor(CODIGOS.PLANTILLA, 'Falta la plantilla (client_template o la plantilla base de template_id).');
   }
   const s = plantilla.size;
   if (!s || !(s.width > 0) || !(s.height > 0) || !(s.bleed >= 0)) {
-    throw new Error('La plantilla no tiene una medida válida (size.width/height/bleed).');
+    throw new ErrorMotor(CODIGOS.PLANTILLA, 'La plantilla no tiene una medida válida (size.width/height/bleed).');
   }
   if (!Array.isArray(plantilla.palettes) || plantilla.palettes.length === 0) {
-    throw new Error('La plantilla no tiene paletas.');
+    throw new ErrorMotor(CODIGOS.PLANTILLA, 'La plantilla no tiene paletas.');
   }
 }
 
@@ -118,11 +122,11 @@ function bytesDeFondo(src, fondos) {
   if (!src) return null;
   if (esDataUrl(src)) {
     const b = bytesDeDataUrl(src);
-    if (!b) throw new Error('Un fondo embebido en la plantilla no es un data URL base64 válido.');
+    if (!b) throw new ErrorMotor(CODIGOS.FONDO, 'Un fondo embebido en la plantilla no es un data URL base64 válido.');
     return b;
   }
   const b = aBytes(fondos && fondos[src]);
-  if (!b || b.length === 0) throw new Error(`Falta el fondo "${src}".`);
+  if (!b || b.length === 0) throw new ErrorMotor(CODIGOS.FONDO, `Falta el fondo "${src}".`, { fondo: src });
   return b;
 }
 
@@ -154,7 +158,8 @@ function medidasDe(size) {
  * @param {object} p
  * @param {object} p.plantilla          client_template del pedido, o la plantilla base de template_id.
  * @param {object} [p.values]           values del pedido (lo que el cliente escribió).
- * @param {string} [p.paletteId]        palette_id del pedido (si no existe, la primera paleta).
+ * @param {string} [p.paletteId]        palette_id del pedido. Sin él, la primera paleta; si
+ *                                      no existe en la plantilla → ErrorMotor PALETA.
  * @param {object} [p.backgroundOverride] background_override del pedido.
  * @param {Uint8Array} [p.logoBytes]    bytes del logo subido (PNG/JPG). Va a todos los
  *                                      campos logo que no traen su propia imagen embebida
@@ -183,7 +188,7 @@ export async function dibujarTarjeta({
   const { fuentes: necesarias } = recursosNecesarios(plantilla, { backgroundOverride, fontOverrides });
   const faltan = necesarias.map((f) => f.id).filter((id) => !(aBytes(fuentes[id])?.length > 0));
   if (faltan.length) {
-    throw new Error(`Faltan fuentes: ${faltan.join(', ')}.`);
+    throw new ErrorMotor(CODIGOS.FUENTE, `Faltan fuentes: ${faltan.join(', ')}.`, { faltan });
   }
   const fontBytesMap = {};
   for (const { id } of necesarias) fontBytesMap[id] = aBytes(fuentes[id]);
@@ -234,7 +239,7 @@ export const MEDIDA_TARJETA_WEB = Object.freeze({ width: 85, height: 50, bleed: 
  */
 export async function dibujarDisenoPropio({ imagenBytes, size = MEDIDA_TARJETA_WEB } = {}) {
   const bytes = aBytes(imagenBytes);
-  if (!bytes || bytes.length === 0) throw new Error('Falta la imagen del diseño propio.');
+  if (!bytes || bytes.length === 0) throw new ErrorMotor(CODIGOS.IMAGEN, 'Falta la imagen del diseño propio.');
   const plantilla = {
     id: 'diseno-propio', name: 'Mi diseño', schemaVersion: 1,
     size: { width: size.width, height: size.height, bleed: size.bleed ?? 0 },

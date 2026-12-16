@@ -93,7 +93,7 @@ async function main() {
   console.log('\n2) El servicio');
   service.start(fakeWin);
   const base = {
-    numero_presupuesto: '700', plancha_id: 'p1', modelo_id: 'm1', nombre: 'Juan Pérez',
+    numero_presupuesto: '700', plancha_id: 'plancha1', modelo_id: 'm1', nombre: 'Juan Pérez',
     tipografia_id: 'f1', color: '#112233', overrides: null, procesado_printlayout: false,
   };
   const invalidos = [['r-0', '710', 0], ['r-11', '711', 11], ['r-25', '712', 2.5], ['r-abc', '713', 'abc'], ['r-35', '714', '3,5']];
@@ -111,7 +111,7 @@ async function main() {
   ok(ready('r-3') && ready('r-3').cantidad === 3, 'pedido con cantidad 3 → cantidad 3');
   ok(ready('r-sin') && ready('r-sin').cantidad === 1, 'pedido sin cantidad (como los de hoy) → 1');
   ok(ready('r-null') && ready('r-null').cantidad === 1, 'pedido con cantidad null → 1');
-  ok(ready('r-3') && ready('r-3').nombre === 'Juan Pérez' && ready('r-3').plancha_id === 'p1' && ready('r-3').color === '#112233', 'el resto de la fila viaja igual que antes');
+  ok(ready('r-3') && ready('r-3').nombre === 'Juan Pérez' && ready('r-3').plancha_id === 'plancha1' && ready('r-3').color === '#112233', 'el resto de la fila viaja igual que antes');
   const avisos = () => events.filter((e) => e.ch === 'intake:rotulo-order-invalid');
   const logsInv = () => events.filter((e) => e.ch === 'intake:log' && /cantidad de planchas inválida/.test(e.payload.message));
   for (const [id, pr, c] of invalidos) {
@@ -251,7 +251,7 @@ async function main() {
   ok(guardados.length === 0 && !fs.existsSync(SALIDA), 'no se guardó ningún PDF');
   ok(toasts.at(-1)?.kind === 'error' && /2 páginas, se esperaba 1/.test(toasts.at(-1).text), `toast de error: ${toasts.at(-1)?.text}`);
   ok(errNotifs().length === 1 && /PR-801: el PDF de la plancha tiene 2 páginas/.test(errNotifs()[0].body), `una notificación de Windows: ${errNotifs()[0]?.body}`);
-  ok(events.some((e) => e.ch === 'intake:log' && /801: intento 1\/5 falló \(el PDF de la plancha tiene 2 páginas/.test(e.payload.message)), 'el main lo anota como intento fallido (1/5) y lo reintenta más tarde');
+  ok(events.some((e) => e.ch === 'intake:log' && /801: intento 1\/5 falló \((\[[A-Z_]+\] )?el PDF de la plancha tiene 2 páginas/.test(e.payload.message)), 'el main lo anota como intento fallido (1/5) y lo reintenta más tarde');
 
   // b) Reintentos ("Buscar ahora" ×2): toast cada vez, notificación NO.
   const nToast = toasts.filter((t) => t.kind === 'error').length;

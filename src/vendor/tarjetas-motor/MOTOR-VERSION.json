@@ -1,7 +1,7 @@
 {
   "origen": "TarjetasApp packages/core/src",
-  "commit": "c96d92a",
-  "copiado": "2026-12-16T18:38:06.455Z",
+  "commit": "5a0eb73",
+  "copiado": "2026-12-16T20:06:06.185Z",
   "entrada": "pdf/dibujarTarjeta.js",
   "paquetesNecesarios": [
     "@pdf-lib/fontkit",
@@ -10,7 +10,9 @@
   "archivos": [
     "color/gradient.js",
     "pdf/dibujarTarjeta.js",
+    "pdf/errores.js",
     "pdf/fitText.js",
+    "pdf/glifos.js",
     "pdf/mmToPt.js",
     "pdf/pdfExport.js",
     "pdf/textOps.js",

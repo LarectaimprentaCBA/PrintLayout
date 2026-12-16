@@ -13,6 +13,7 @@ import { readAnyFileToImage } from '../lib/images.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW } from '../lib/imageRotate.js';
 import { resolvePresetTemplate } from './presets.js';
 import { CUSTOM_SHEET } from './sheetCriteria.js';
+import { esCorteReservado } from '../lib/cortesReservados.js';
 
 function guessMime(name) {
   const ext = String(name || '').toLowerCase().split('.').pop();
@@ -137,6 +138,11 @@ export async function buildOrderJobs(order, { templates, readFileBytes }) {
       // para que el QR salga tanto en el PDF automático como al imprimir desde
       // una pestaña (modo "abrir"). Las planchas ya dejan lugar → sin reserva.
       planchaId = sanitizeCutName(found.catalogoId || tamano.id) || null;
+      if (esCorteReservado(planchaId)) {
+        // Su .plt es de una plancha fija (tarjetas, rótulos): no se pisa.
+        skipped.push({ label: sizeLabel, reason: `la plantilla "${found.name}" usa el id reservado "${planchaId}" (cambiale el id de catálogo)` });
+        continue;
+      }
       if (planchaId) {
         template.cutId = planchaId;
         template.conQr = true;

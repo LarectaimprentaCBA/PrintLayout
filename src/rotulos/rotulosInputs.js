@@ -11,12 +11,15 @@
 //   MODELO_INEXISTENTE     el modelo del pedido no está en esta PC
 //   FUENTE                 (estricto) hay nombre y la tipografía no se pudo cargar
 //   ARTE                   (estricto) el modelo tiene el tamaño y su arte no se pudo leer
+//   PLANCHA_INEXISTENTE    (estricto) la plancha del pedido no existe
+//   TAMANO_INEXISTENTE     (estricto) la plancha usa un tamaño que el modelo no tiene
+//                          (las celdas de ese tamaño saldrían en blanco)
 //
 // `estricto` lo usan los pedidos automáticos: ahí un PDF sin el nombre o sin el
 // arte se entregaría mal sin que nadie lo vea, así que es un error. A mano (la
 // pantalla de rótulos) sigue como siempre: lo que falta se ve en la vista.
 
-import { planchaCeldas } from './planchas.js';
+import { planchaCeldas, existePlancha } from './planchas.js';
 
 export const fallo = (code, message) => Object.assign(new Error(message), { code });
 
@@ -74,6 +77,9 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
   const model = (Array.isArray(models) ? models : []).find((m) => m.id === spec.modeloId);
   if (!model) throw fallo('MODELO_INEXISTENTE', 'El modelo de rótulos ya no existe.');
 
+  if (estricto && !existePlancha(spec.planchaId)) {
+    throw fallo('PLANCHA_INEXISTENTE', `La plancha "${spec.planchaId}" del pedido no existe en esta versión de la app.`);
+  }
   const usedSizes = planchaUsedSizes(spec.planchaId);
   const drawBox = !model.arteIncluyeRecuadro && !spec.noBox;
   const family = await ensureFamily(api, spec.fontId);
@@ -84,7 +90,14 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
   const sizesInput = {};
   for (const size of usedSizes) {
     const s = model.sizes?.[size];
-    if (!s?.artePath || !s?.textBox) continue; // tamaño que el modelo no tiene
+    if (!s?.artePath || !s?.textBox) {
+      // Tamaño que el modelo no tiene: a mano la celda queda vacía (se ve en la
+      // vista); en un pedido automático saldría en blanco sin que nadie lo vea.
+      if (estricto) {
+        throw fallo('TAMANO_INEXISTENTE', `El modelo "${model.nombre || model.id}" no tiene el tamaño "${size}" que usa la plancha: esas etiquetas saldrían en blanco.`);
+      }
+      continue;
+    }
     let arteDataUrl = null;
     try { const r = await api.readImage({ modelId: model.id, arteFile: s.arteFile }); if (r?.ok) arteDataUrl = r.dataUrl; } catch { /* noop */ }
     if (estricto && !arteDataUrl) {

@@ -177,6 +177,11 @@ contextBridge.exposeInMainWorld('printlayout', {
     saveTarjetasPdf: (dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes) =>
       ipcRenderer.invoke('intake:save-tarjetas-pdf', { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }),
     tarjetasAsset: (rel) => ipcRenderer.invoke('intake:tarjetas-asset', rel),
+    // Panel: pedidos con error, "Ya lo resolví a mano", resguardo de la Fase 2.
+    getErrored: () => ipcRenderer.invoke('intake:get-errored'),
+    resolverAMano: (cola, id) => ipcRenderer.invoke('intake:resolver-a-mano', { cola, id }),
+    tarjetasYaImpresas: () => ipcRenderer.invoke('intake:tarjetas-ya-impresas'),
+    marcarTarjetasYaImpresas: () => ipcRenderer.invoke('intake:marcar-tarjetas-ya-impresas'),
     // Guarda silencioso el PDF de un pedido de rótulos. El main arma el nombre
     // "PR-<presupuesto> - <nombre>.pdf".
     saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1) =>

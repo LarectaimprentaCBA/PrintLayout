@@ -460,16 +460,60 @@ function buildGamut(grid) {
 // calibración: se copian sus propios nodos y la interpolación del motor de
 // color es la MISMA que hace PrintLayout. Error ~ 0.
 
-/** B2A en XYZ: el CLUT es, literalmente, la tabla de la calibración. */
-function buildB2A_XYZ(lut) {
+/**
+ * B2A en XYZ: el CLUT es la tabla de la calibración, indexada en sRGB.
+ *
+ * Con `grid` = tamaño de la tabla se copian sus nodos tal cual. Pero ESO NO
+ * ALCANZA: PrintLayout interpola la tabla en forma TRILINEAL (Lut3.apply) y el
+ * motor de color de Windows interpola los CLUT de un perfil en forma
+ * TETRAÉDRICA. Con los mismos 17 nodos, en una zona donde la corrección es muy
+ * curva (cyanes saturados) las dos formas difieren hasta 18 puntos sobre 255
+ * (medido con test:color-icc-windows). Por eso, por defecto, se REMUESTREA la
+ * tabla a una rejilla más fina evaluándola con la MISMA interpolación de
+ * PrintLayout (lut.apply): dentro de cada celda chica, tetraédrica ≈ trilineal,
+ * y el perfil reproduce lo que imprime la app. Los nodos originales caen en la
+ * rejilla nueva cuando (grid-1) es múltiplo de (S-1) (17 → 33, 49, 65).
+ */
+function buildB2A_XYZ(lut, grid = lut.S) {
   const S = lut.S;
-  const clut = new Uint16Array(S * S * S * 3);
-  // Lut3 indexa ((r*S+g)*S+b)*3+c, con r variando más lento: es EXACTAMENTE el
-  // orden que pide el CLUT de ICC. Se copia tal cual, sólo cambiando la escala.
-  for (let i = 0; i < clut.length; i++) {
-    clut[i] = Math.max(0, Math.min(0xffff, Math.round((lut.V[i] / 255) * 0xffff)));
+  const clut = new Uint16Array(grid * grid * grid * 3);
+  const enc = (v) => Math.max(0, Math.min(0xffff, Math.round((v / 255) * 0xffff)));
+  if (grid === S) {
+    // Lut3 indexa ((r*S+g)*S+b)*3+c, con r variando más lento: es EXACTAMENTE
+    // el orden que pide el CLUT de ICC. Se copia tal cual, cambiando la escala.
+    for (let i = 0; i < clut.length; i++) clut[i] = enc(lut.V[i]);
+    return clut;
+  }
+  const o = new Float64Array(3);
+  let n = 0;
+  for (let i = 0; i < grid; i++) {
+    const r = (i / (grid - 1)) * 255;
+    for (let j = 0; j < grid; j++) {
+      const g = (j / (grid - 1)) * 255;
+      for (let k = 0; k < grid; k++) {
+        lut.apply(r, g, (k / (grid - 1)) * 255, o);
+        clut[n++] = enc(o[0]);
+        clut[n++] = enc(o[1]);
+        clut[n++] = enc(o[2]);
+      }
+    }
   }
   return clut;
+}
+
+/**
+ * Rejilla de B2A en XYZ: el DOBLE de la tabla (17 → 33), sin pasar de 65.
+ * Medido contra Windows con la calibración de la .106 (peor / promedio sobre 255):
+ *   17 (copia) 18,4 / 2,03 · 33: 12,4 / 1,68 · 49: 12,4 / 1,69 · 65: 12,4 / 1,66
+ * Más fina no mejora (lo que queda está en el borde de la gama, no en la
+ * interpolación) y el perfil pesa más (33 → 540 KB, 65 → 1,9 MB).
+ */
+function rejillaB2AXyz(S, pedido) {
+  if (Number.isFinite(pedido) && pedido >= 2) return Math.round(pedido);
+  const env = typeof process !== 'undefined' && process.env ? Number(process.env.PL_ICC_GRID_B2A) : NaN;
+  if (Number.isFinite(env) && env >= 2) return Math.round(env);
+  const doble = (S - 1) * 2 + 1;
+  return doble <= 65 ? doble : S;
 }
 
 // El CLUT de A2B NO guarda el XYZ crudo sino XYZ^(1/2,4) (ver abajo), y esta
@@ -549,6 +593,7 @@ export function buildIccProfile(cal, {
   gridA2B = 33,
   gridB2A = 33,
   xyzMatrixScale = 2,
+  gridB2AXyz = null,
   fecha = null,
 } = {}) {
   const S = cal?.lutSize || Math.round(Math.cbrt((cal?.lut?.length || 0) / 3));
@@ -570,7 +615,8 @@ export function buildIccProfile(cal, {
       M[1][0] * xyzMatrixScale, M[1][1] * xyzMatrixScale, M[1][2] * xyzMatrixScale,
       M[2][0] * xyzMatrixScale, M[2][1] * xyzMatrixScale, M[2][2] * xyzMatrixScale,
     ];
-    b2a = tagLut16(3, 3, S, buildB2A_XYZ(lut), {
+    const gB2A = rejillaB2AXyz(S, gridB2AXyz);
+    b2a = tagLut16(3, 3, gB2A, buildB2A_XYZ(lut, gB2A), {
       matrix: matriz, inCurves: [gamma, gamma, gamma],
     });
     const salidaXyz = curvaSalidaXyz();

@@ -58,7 +58,16 @@ function crearAssets({ cacheDir, fetch, baseUrl = BASE_URL, userAgent = 'PrintLa
       return { ok: false, code: 'RED', error: `no se pudo bajar ${rel} de la web (${err.message})` };
     }
     if (res.status === 304 && cache) return { ok: true, bytes: cache, origen: 'cache' };
-    if (res.status === 404) return { ok: false, code: 'NO_EXISTE', error: `la web no tiene ${rel}` };
+    if (res.status === 404) {
+      // La web ya no lo tiene (lo borraron o renombraron DESPUÉS). Si hay copia
+      // guardada, es la que existía cuando se usaba: se usa, avisando. Sin copia,
+      // falta de verdad (el pedido no se arma).
+      if (cache) {
+        log(`Tarjetas: la web ya no tiene ${rel} (404); uso la copia guardada de antes.`, 'warn');
+        return { ok: true, bytes: cache, origen: 'cache' };
+      }
+      return { ok: false, code: 'NO_EXISTE', error: `la web no tiene ${rel}` };
+    }
     if (!res.ok) {
       if (cache) {
         log(`Tarjetas: la web contestó ${res.status} para ${rel}; uso la copia guardada.`, 'warn');
@@ -66,9 +75,23 @@ function crearAssets({ cacheDir, fetch, baseUrl = BASE_URL, userAgent = 'PrintLa
       }
       return { ok: false, code: 'RED', error: `la web contestó ${res.status} para ${rel}` };
     }
-    const bytes = Buffer.from(await res.arrayBuffer());
+    let bytes;
+    try {
+      bytes = Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      // Se cortó a mitad de la descarga (o venció el tiempo).
+      if (cache) {
+        log(`Tarjetas: se cortó la descarga de ${rel} (${err.message}); uso la copia guardada.`, 'warn');
+        return { ok: true, bytes: cache, origen: 'cache' };
+      }
+      return { ok: false, code: 'RED', error: `se cortó la descarga de ${rel} (${err.message})` };
+    }
     const cl = Number(res.headers.get('content-length'));
     if (Number.isFinite(cl) && cl > 0 && bytes.length !== cl) {
+      if (cache) {
+        log(`Tarjetas: descarga incompleta de ${rel}; uso la copia guardada.`, 'warn');
+        return { ok: true, bytes: cache, origen: 'cache' };
+      }
       return { ok: false, code: 'RED', error: `descarga incompleta de ${rel} (${bytes.length} de ${cl} bytes)` };
     }
     try {
