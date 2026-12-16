@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  PAPELES, paperSize, paperIdOf, naturalSizeOf, placeNew, printQuality, scalePercent, isStretched,
+  freeSheetPapers, paperSize, paperIdOf, naturalSizeOf, placeNew, printQuality, scalePercent, isStretched,
   snapLines, moveItem, resizeItem, setItemSize, setItemScale, restoreProportion, rotateItem,
   alignToPaper, outsidePaper, duplicateItem, reorder, measure, snapPoint, rulerTicks, fitScale,
   fmtMm, parseMm,
@@ -49,7 +49,7 @@ function esCampo(el) {
 
 export default function FreeSheet({
   doc, images = [], onDocChange, onAddFiles, onUpdateImage, onPrint, onExport, mensaje = null,
-  historyRef = null, onHistoryChange, onPasteImages, onNotify,
+  historyRef = null, onHistoryChange, onPasteImages, onNotify, paperPresets = [],
 }) {
   const paper = doc?.paper ?? { w: 210, h: 297 };
   const items = Array.isArray(doc?.items) ? doc.items : [];
@@ -375,10 +375,12 @@ export default function FreeSheet({
 
   // ---- Papel ----
   const apaisada = paper.w > paper.h;
-  const papelId = paperIdOf(paper);
+  // Los tamaños de hoja de la app primero (los mismos de grillas y "Tamaño de hoja").
+  const papeles = useMemo(() => freeSheetPapers(paperPresets), [paperPresets]);
+  const papelId = paperIdOf(paper, papeles);
   const elegirPapel = (id) => {
     if (id === 'medida') { setMedidaPapel({ w: fmtMm(paper.w), h: fmtMm(paper.h) }); return; }
-    const p = PAPELES.find((x) => x.id === id);
+    const p = papeles.find((x) => x.id === id);
     if (!p) return;
     setMedidaPapel(null);
     cambiar({ paper: paperSize(p.w, p.h, apaisada) });
@@ -449,7 +451,12 @@ export default function FreeSheet({
             onChange={(e) => elegirPapel(e.target.value)}
             className="rounded border border-ink-700 bg-ink-950 px-1.5 py-1 text-ink-100 outline-none focus:border-accent-500"
           >
-            {PAPELES.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+            <optgroup label="Tamaños de hoja de la app">
+              {papeles.filter((p) => p.grupo === 'app').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+            </optgroup>
+            <optgroup label="Otros">
+              {papeles.filter((p) => p.grupo !== 'app').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+            </optgroup>
             <option value="medida">A medida…</option>
           </select>
           {(medidaPapel || !papelId) && (

@@ -1,6 +1,6 @@
 {
   "name": "printlayout",
-  "version": "0.1.233",
+  "version": "0.1.234",
   "description": "PrintLayout — herramienta de imposición de fotos, tarjetas y stickers para impresión y corte. Desarrollada por La Recta Imprenta (Córdoba, AR) para uso interno.",
   "type": "module",
   "main": "electron/main.cjs",

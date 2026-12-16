@@ -5353,6 +5353,7 @@ export default function App() {
                 items: selected.freeSheet.items || [],
               }}
               images={layout.images}
+              paperPresets={paperPresetList}
               onDocChange={handleFreeSheetChange}
               onAddFiles={handleFreeSheetAddFiles}
               onPasteImages={layout.addToPool}
@@ -6024,6 +6025,7 @@ export default function App() {
         <StickerPdfModal
           open={!!stickerPdf}
           source={stickerPdf}
+          presets={paperPresetList}
           onConfirm={handleConfirmStickerPdf}
           onCancel={() => setStickerPdf(null)}
         />

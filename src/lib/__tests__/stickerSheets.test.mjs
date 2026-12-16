@@ -1,8 +1,9 @@
 // PDF de stickers del cliente: cuentas puras (papel, corrimiento, cortes).
 //   node src/lib/__tests__/stickerSheets.test.mjs
 import {
-  STICKER_PAPERS, isStickerSheet, orientPaper, fitsOnPaper, artOffset, suggestPaper, shiftCuts, bboxOf,
+  STICKER_PAPERS, stickerPaperOptions, savedStickerPaper, paperOptionFor, isStickerSheet, orientPaper, fitsOnPaper, artOffset, suggestPaper, shiftCuts, bboxOf,
   simplifyCut, simplifyCuts, rectCutsFrom, sortCuts, defaultModes, checkStickerPage, buildStickerTemplate, cutCounts,
+  BORDE_MIN_MM, BORDE_MAX_MM, clampBordeMm,
 } from '../stickerSheets.js';
 import { cutsForPage, cutIdForPage, cutPageCount, hasCuts, fixedPageCount } from '../templates.js';
 
@@ -19,10 +20,35 @@ t('A3 entra en SRA3', fitsOnPaper({ w: 320, h: 450 }, 297, 420));
 t('A3 no entra en A4', !fitsOnPaper({ w: 210, h: 297 }, 297, 420));
 const off = artOffset({ w: 320, h: 450 }, 297, 420);
 t('A3 centrado en SRA3: 11,5 y 15', off.x === 11.5 && off.y === 15, JSON.stringify(off));
-t('A3 → sugiere SRA3 (en A3 no hay lugar para las marcas)', suggestPaper(297, 420) === 'SRA3', suggestPaper(297, 420));
-t('A3 apaisado → SRA3', suggestPaper(420, 297) === 'SRA3');
-t('A4 → sugiere A3', suggestPaper(210, 297) === 'A3', suggestPaper(210, 297));
-t('algo más grande que SRA3 → A3+', suggestPaper(325, 470) === 'A3+', suggestPaper(325, 470));
+// La lista de papeles = los tamaños de hoja de la app (los de siempre + los guardados).
+const presetsApp = [
+  { id: 'a4', label: 'A4 (210×297)', w: 210, h: 297, builtin: true },
+  { id: 'a3', label: 'A3 (297×420)', w: 297, h: 420, builtin: true },
+  { id: 'a4l', label: 'A4 horizontal (297×210)', w: 297, h: 210, builtin: true },
+  { id: 'a3l', label: 'A3 horizontal (420×297)', w: 420, h: 297, builtin: true },
+  { id: 'pp_auto', label: 'Super A3 Autoadhesivo', w: 325, h: 500 },
+  { id: 'pp_sa3', label: 'Super A3', w: 322, h: 472 },
+];
+const opts = stickerPaperOptions(presetsApp);
+t('papeles = los de la app, sin repetir los horizontales', opts.map((o) => o.id).join() === 'a4,a3,pp_auto,pp_sa3', opts.map((o) => o.id).join());
+t('nombre con la medida', opts.find((o) => o.id === 'pp_sa3').nombre === 'Super A3 (322 × 472)' && opts.find((o) => o.id === 'a3').nombre === 'A3 (297 × 420)', JSON.stringify(opts.map((o) => o.nombre)));
+t('ya no aparece el SRA3 320×450 inventado', !opts.some((o) => o.w === 320 && o.h === 450));
+t('A3 → sugiere Super A3 322×472 (en A3 no hay lugar para las marcas)', suggestPaper(297, 420, opts) === 'pp_sa3', suggestPaper(297, 420, opts));
+t('A3 apaisado → Super A3', suggestPaper(420, 297, opts) === 'pp_sa3');
+t('A4 → sugiere A3', suggestPaper(210, 297, opts) === 'a3', suggestPaper(210, 297, opts));
+t('más grande que Super A3 → el autoadhesivo 325×500', suggestPaper(323, 480, opts) === 'pp_auto', suggestPaper(323, 480, opts));
+t('no entra en ninguno → el más grande', suggestPaper(400, 600, opts) === 'pp_auto');
+t('sin lista → null', suggestPaper(297, 420, []) === null);
+// Trabajos ya armados: conservan su papel al reabrir.
+const viejo = savedStickerPaper({ paperId: 'SRA3' });
+t('receta vieja (solo id SRA3) → 320×450', viejo && viejo.w === 320 && viejo.h === 450);
+const optsViejo = stickerPaperOptions(presetsApp, viejo);
+const idViejo = paperOptionFor(optsViejo, viejo);
+t('trabajo viejo en SRA3: se agrega su papel y queda elegido', idViejo === 'guardado' && optsViejo.find((o) => o.id === 'guardado').w === 320, JSON.stringify(optsViejo.at(-1)));
+const nuevo = savedStickerPaper({ paperId: 'pp_sa3', papel: { w: 322, h: 472, label: 'Super A3 (322 × 472)' } });
+t('receta nueva → su papel, sin agregar repetido', paperOptionFor(stickerPaperOptions(presetsApp, nuevo), nuevo) === 'pp_sa3' && stickerPaperOptions(presetsApp, nuevo).length === 4);
+const offSa3 = artOffset(orientPaper(opts.find((o) => o.id === 'pp_sa3'), 297, 420), 297, 420);
+t('A3 centrado en Super A3: 12,5 y 26', offSa3.x === 12.5 && offSa3.y === 26, JSON.stringify(offSa3));
 
 // ---- Mover / medir ----
 const c0 = [rect(10, 20, 30, 40)];
@@ -99,6 +125,18 @@ t('marcas a 10 mm, con QR', tpl.markMarginMm === 10 && tpl.conQr === true);
 t('recuerda lo elegido', tpl.stickers.receta.modos[2] === 'contorno' && tpl.stickers.receta.bordeMm === 2);
 const sinNada = buildStickerTemplate({ name: 'x', pdfId: 'b'.repeat(40), paginas, paper: { w: 320, h: 450 }, cortesArte: [[], [], []] });
 t('ninguna hoja con corte → no se corta', !hasCuts(sinNada));
+
+// ---- Borde negativo (el corte entra en el dibujo) ----
+t('borde: se puede ir a −1', clampBordeMm(-1) === -1 && clampBordeMm(-0.5) === -0.5);
+t('borde: tope abajo −3 y arriba 20', BORDE_MIN_MM === -3 && clampBordeMm(-9) === -3 && BORDE_MAX_MM === 20 && clampBordeMm(99) === 20);
+t('borde: basura → 0, sin −0', clampBordeMm('x') === 0 && Object.is(clampBordeMm(-0.01), 0));
+const adentro = rectCutsFrom([rect(10, 20, 50, 60)], -1);
+const ba = bboxOf(adentro[0]);
+t('rectángulo con −1 mm queda 1 mm adentro de cada lado', adentro.length === 1 && cerca(ba.x, 11) && cerca(ba.y, 21) && cerca(ba.w, 48) && cerca(ba.h, 58), JSON.stringify(ba));
+t('rectángulo que se achica a nada no se corta', rectCutsFrom([rect(0, 0, 1.5, 1.5)], -1).length === 0);
+const tplNeg = buildStickerTemplate({ name: 'n', pdfId: 'c'.repeat(40), paginas: [{ widthMm: 297, heightMm: 420 }], paper: { w: 320, h: 450 }, cortesArte: [adentro], receta: { bordeMm: -1 } });
+const bn = bboxOf(tplNeg.cortesPorPagina[0][0]);
+t('con −1 el corte igual va corrido al papel SRA3', cerca(bn.x, 22.5) && cerca(bn.y, 36) && tplNeg.stickers.receta.bordeMm === -1, JSON.stringify(bn));
 
 console.log(`${ok} OK, ${mal} fallas`);
 process.exit(mal ? 1 : 0);

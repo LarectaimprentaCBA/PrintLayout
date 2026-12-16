@@ -74,11 +74,15 @@ export async function cutsForStickerPage({
     // El rectángulo sale de la silueta exacta y el aire se suma después.
     polys = rectCutsFrom(sueltas, bordeMm);
   } else {
-    polys = bordeMm > 0
+    // Borde negativo: la silueta se achica y el corte entra en el dibujo.
+    polys = bordeMm !== 0
       ? limpiar(contoursToCellCortes(contours, hoja, w, h, { bleedMm: bordeMm, includeHoles: false, smoothMm: 0.2 }))
       : sueltas;
-    // Con mucho borde, los stickers vecinos se tocan y quedarían unidos en un solo corte.
-    if (polys.length < sueltas.length) {
+    if (bordeMm < 0 && polys.length < sueltas.length) {
+      const perdidos = sueltas.length - polys.length;
+      aviso = `Con ${String(bordeMm).replace('.', ',').replace('-', '−')} mm hacia adentro, ${perdidos === 1 ? 'un sticker queda' : `${perdidos} stickers quedan`} sin corte (son muy finos). Achicá lo que entra.`;
+    } else if (polys.length < sueltas.length) {
+      // Con mucho borde, los stickers vecinos se tocan y quedarían unidos en un solo corte.
       const pegados = sueltas.length - polys.length;
       aviso = `Con ${String(bordeMm).replace('.', ',')} mm de borde, ${pegados === 1 ? 'un sticker queda unido' : `${pegados} stickers quedan unidos`} al de al lado (están muy cerca). Achicá el borde.`;
     }

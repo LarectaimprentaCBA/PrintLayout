@@ -1,7 +1,7 @@
 // Hoja en blanco (estilo Corel): cuentas puras.
 //   node src/lib/__tests__/freeSheet.test.mjs
 import {
-  PAPELES, paperSize, paperIdOf, naturalSizeMm, naturalSizeOf, placeNew, printQuality,
+  PAPELES, freeSheetPapers, paperSize, paperIdOf, naturalSizeMm, naturalSizeOf, placeNew, printQuality,
   scalePercent, isStretched, snapLines, moveItem, resizeItem, setItemSize, setItemScale,
   restoreProportion, rotateItem, alignToPaper, outsidePaper, duplicateItem, reorder, itemAt,
   measure, snapPoint, rulerTicks, fitScale, fmtMm, parseMm,
@@ -20,7 +20,21 @@ const A4 = { w: 210, h: 297 };
 
 console.log('1) Papel');
 {
-  check('hay A4, A3 y SRA3', ['A4', 'A3', 'SRA3'].every((id) => PAPELES.some((p) => p.id === id)));
+  check('hay A4 y A3', ['A4', 'A3'].every((id) => PAPELES.some((p) => p.id === id)));
+  check('ya no está el SRA3 320×450 inventado', !PAPELES.some((p) => p.w === 320 && p.h === 450));
+  const app = [
+    { id: 'a4', label: 'A4 (210×297)', w: 210, h: 297, builtin: true },
+    { id: 'a3', label: 'A3 (297×420)', w: 297, h: 420, builtin: true },
+    { id: 'a3l', label: 'A3 horizontal (420×297)', w: 420, h: 297, builtin: true },
+    { id: 'pp_sa3', label: 'Super A3', w: 322, h: 472 },
+    { id: 'pp_auto', label: 'Super A3 Autoadhesivo', w: 325, h: 500 },
+  ];
+  const lista = freeSheetPapers(app);
+  check('primero los tamaños de la app, sin repetir el A3 horizontal', J(lista.filter((p) => p.grupo === 'app').map((p) => p.id)) === J(['app:a4', 'app:a3', 'app:pp_sa3', 'app:pp_auto']), J(lista.map((p) => p.id)));
+  check('los "otros" no repiten A4 ni A3', !lista.some((p) => p.grupo === 'otros' && (p.id === 'A4' || p.id === 'A3')) && lista.some((p) => p.id === 'A5'));
+  check('Super A3 con su medida', lista.find((p) => p.id === 'app:pp_sa3').nombre === 'Super A3 (322 × 472)');
+  check('reconoce el Super A3 (también apaisado)', paperIdOf({ w: 472, h: 322 }, lista) === 'app:pp_sa3');
+  check('320×450 ahora es "a medida"', paperIdOf({ w: 320, h: 450 }, lista) === null);
   check('vertical: el lado corto es el ancho', J(paperSize(297, 210)) === J({ w: 210, h: 297 }));
   check('apaisada: al revés', J(paperSize(210, 297, true)) === J({ w: 297, h: 210 }));
   check('medida inválida → null', paperSize('x', 100) === null && paperSize(0, 100) === null);

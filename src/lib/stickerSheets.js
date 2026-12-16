@@ -9,7 +9,12 @@
 //
 // Todo este archivo son cuentas PURAS (sin pantalla ni archivos) → se testea en node.
 
-/** Papeles donde se imprime. `igual` = el mismo tamaño del PDF (sin margen extra). */
+/**
+ * Papeles VIEJOS de esta ventana (antes tenía su propia lista fija). Ya no se
+ * ofrecen: la lista sale de los tamaños de hoja de la app (los de siempre + los
+ * guardados por el usuario). Quedan solo para reabrir un trabajo armado con uno
+ * de estos (su receta guardaba solo el id).
+ */
 export const STICKER_PAPERS = [
   { id: 'SRA3', nombre: 'SRA3 (320 × 450)', w: 320, h: 450 },
   { id: 'A3+', nombre: 'A3+ (330 × 483)', w: 330, h: 483 },
@@ -26,6 +31,18 @@ export const STICKER_MODES = [
 ];
 
 export const STICKER_MARK_MARGIN_MM = 10;
+
+// Borde entre el dibujo y el corte (contorno / rectángulo). Negativo = el corte
+// entra en el dibujo (para que no quede filete blanco ni la línea del cliente).
+export const BORDE_MIN_MM = -3;
+export const BORDE_MAX_MM = 20;
+export const BORDE_PASO_MM = 0.5;
+export function clampBordeMm(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 10) / 10;
+  return Math.min(BORDE_MAX_MM, Math.max(BORDE_MIN_MM, r === 0 ? 0 : r));
+}
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export function isStickerSheet(template) {
@@ -52,23 +69,72 @@ export function artOffset(paper, artW, artH) {
   return { x: r3((paper.w - artW) / 2), y: r3((paper.h - artH) / 2) };
 }
 
-/** El papel más chico de la lista donde el arte entra con lugar para las marcas. */
-export function suggestPaper(artW, artH, markMarginMm = STICKER_MARK_MARGIN_MM) {
-  const deMenorAMayor = [STICKER_PAPERS[2], STICKER_PAPERS[0], STICKER_PAPERS[1]];
-  for (const p of deMenorAMayor) {
+const fmtMm = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+
+/**
+ * Papeles que ofrece la ventana: los TAMAÑOS DE HOJA DE LA APP (`presets`, los de
+ * siempre + los que guardó el usuario, ej. "Super A3" 322×472), sin repetir
+ * medidas (A3 y A3 horizontal son el mismo papel: se gira solo según el arte).
+ * Si el trabajo se armó con un papel que ya no está en la lista (`guardado`,
+ * { w, h, label }), se agrega para no cambiárselo al reabrir.
+ *   → [{ id, nombre, w, h }]
+ */
+export function stickerPaperOptions(presets, guardado = null) {
+  const out = [];
+  const visto = new Set();
+  const clave = (w, h) => `${Math.round(Math.min(w, h) * 10)}x${Math.round(Math.max(w, h) * 10)}`;
+  const agregar = (id, label, w, h) => {
+    if (!(w > 0) || !(h > 0)) return;
+    const k = clave(w, h);
+    if (visto.has(k)) return;
+    visto.add(k);
+    const corto = Math.min(w, h); const largo = Math.max(w, h);
+    const medida = `${fmtMm(corto)} × ${fmtMm(largo)}`;
+    const base = String(label || '').replace(/\s*horizontal\s*/i, ' ').replace(/\s*\(.*\)\s*$/, '').trim() || medida;
+    out.push({ id, nombre: `${base} (${medida})`, w: corto, h: largo });
+  };
+  for (const p of presets || []) agregar(String(p.id), p.label, Number(p.w), Number(p.h));
+  if (guardado && guardado.w > 0 && guardado.h > 0) {
+    const k = clave(guardado.w, guardado.h);
+    if (!visto.has(k)) agregar('guardado', `${guardado.label || 'Papel'} — el de este trabajo`, guardado.w, guardado.h);
+  }
+  return out;
+}
+
+/** El papel con el que se armó un trabajo (receta nueva: `papel`; vieja: solo `paperId`). */
+export function savedStickerPaper(receta) {
+  const p = receta?.papel;
+  if (p && Number(p.w) > 0 && Number(p.h) > 0) return { w: Number(p.w), h: Number(p.h), label: p.label || '' };
+  const viejo = STICKER_PAPERS.find((x) => x.id === receta?.paperId);
+  return viejo ? { w: viejo.w, h: viejo.h, label: viejo.id } : null;
+}
+
+/** Id de la opción con esas medidas (en cualquier orientación), o null. */
+export function paperOptionFor(options, paper) {
+  if (!paper) return null;
+  const a = Math.min(paper.w, paper.h); const b = Math.max(paper.w, paper.h);
+  const o = (options || []).find((x) => Math.abs(x.w - a) < 0.05 && Math.abs(x.h - b) < 0.05);
+  return o ? o.id : null;
+}
+
+/**
+ * El papel más chico de la lista donde el arte entra con lugar para las marcas;
+ * si ninguno deja lugar, el más chico donde al menos entra; si no entra en
+ * ninguno, el más grande. Devuelve el id (o null con la lista vacía).
+ */
+export function suggestPaper(artW, artH, options, markMarginMm = STICKER_MARK_MARGIN_MM) {
+  const lista = [...(options || [])].sort((p, q) => p.w * p.h - q.w * q.h);
+  if (!lista.length) return null;
+  const entran = lista.filter((p) => fitsOnPaper(orientPaper(p, artW, artH), artW, artH));
+  for (const p of entran) {
     const o = orientPaper(p, artW, artH);
-    if (!fitsOnPaper(o, artW, artH)) continue;
     // Margen que queda a cada lado; las marcas (Ø 9 mm con su resguardo) tienen
     // que entrar en una esquina sin pisar el arte.
     const mx = (o.w - artW) / 2;
     const my = (o.h - artH) / 2;
     if (Math.max(mx, my) >= markMarginMm + 4.5) return p.id;
   }
-  // Ninguno deja lugar cómodo para las marcas: el primero donde al menos entra.
-  for (const p of deMenorAMayor) {
-    if (fitsOnPaper(orientPaper(p, artW, artH), artW, artH)) return p.id === 'A3' && fitsOnPaper(orientPaper(STICKER_PAPERS[0], artW, artH), artW, artH) ? 'SRA3' : p.id;
-  }
-  return 'A3+';
+  return (entran[0] || lista[lista.length - 1]).id;
 }
 
 export function shiftCuts(cortes, dx, dy) {

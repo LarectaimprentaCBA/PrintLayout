@@ -12,10 +12,12 @@
 
 import { resizeBox, setBoxSize } from './imageBox.js';
 
+// Otros tamaños comunes, DESPUÉS de los tamaños de hoja de la app (ver
+// `freeSheetPapers`). Sin "SRA3 320×450": no es el papel del taller (el Super A3
+// configurado en la app es 322×472) y confundía.
 export const PAPELES = [
   { id: 'A4', nombre: 'A4', w: 210, h: 297 },
   { id: 'A3', nombre: 'A3', w: 297, h: 420 },
-  { id: 'SRA3', nombre: 'SRA3', w: 320, h: 450 },
   { id: 'A5', nombre: 'A5', w: 148, h: 210 },
   { id: 'carta', nombre: 'Carta', w: 215.9, h: 279.4 },
   { id: 'oficio', nombre: 'Oficio', w: 215.9, h: 355.6 },
@@ -43,12 +45,40 @@ export function paperSize(w, h, apaisada = false) {
 }
 
 /** ¿Qué papel de la lista es este tamaño? (para marcarlo en el selector) */
-export function paperIdOf(paper) {
+export function paperIdOf(paper, lista = PAPELES) {
   if (!paper) return null;
   const corto = Math.min(paper.w, paper.h);
   const largo = Math.max(paper.w, paper.h);
-  const p = PAPELES.find((x) => Math.abs(x.w - corto) < 0.2 && Math.abs(x.h - largo) < 0.2);
+  const p = lista.find((x) => Math.abs(x.w - corto) < 0.2 && Math.abs(x.h - largo) < 0.2);
   return p ? p.id : null;
+}
+
+/**
+ * Lista del selector de hoja: PRIMERO los tamaños de hoja de la app (`presets`:
+ * los de siempre + los guardados, ej. "Super A3" 322×472), después los otros
+ * tamaños comunes que no estén ya. Sin repetir medidas (A3 y A3 horizontal son
+ * el mismo papel; la orientación se elige aparte).
+ *   → [{ id, nombre, w, h, grupo: 'app' | 'otros' }]  (w = lado corto)
+ */
+export function freeSheetPapers(presets = []) {
+  const out = [];
+  const visto = new Set();
+  const clave = (w, h) => `${Math.round(Math.min(w, h) * 10)}x${Math.round(Math.max(w, h) * 10)}`;
+  const fmt = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  for (const p of presets || []) {
+    const w = Number(p?.w); const h = Number(p?.h);
+    if (!(w > 0) || !(h > 0) || visto.has(clave(w, h))) continue;
+    visto.add(clave(w, h));
+    const corto = Math.min(w, h); const largo = Math.max(w, h);
+    const base = String(p.label || '').replace(/\s*horizontal\s*/i, ' ').replace(/\s*\(.*\)\s*$/, '').trim();
+    out.push({ id: `app:${p.id}`, nombre: `${base || 'Hoja'} (${fmt(corto)} × ${fmt(largo)})`, w: corto, h: largo, grupo: 'app' });
+  }
+  for (const p of PAPELES) {
+    if (visto.has(clave(p.w, p.h))) continue;
+    visto.add(clave(p.w, p.h));
+    out.push({ ...p, grupo: 'otros' });
+  }
+  return out;
 }
 
 /**

@@ -3,8 +3,9 @@ import { rasterizePdfPagesAt } from '../lib/pdfPreview.js';
 import { cutsForStickerPage } from '../lib/stickerPageCuts.js';
 import { rememberStickerPdf, stickerPdfBytesById } from '../lib/stickerPdfStore.js';
 import {
-  STICKER_PAPERS, STICKER_MODES, STICKER_MARK_MARGIN_MM, orientPaper, fitsOnPaper, artOffset,
-  suggestPaper, defaultModes, shiftCuts, checkStickerPage, buildStickerTemplate,
+  STICKER_MODES, STICKER_MARK_MARGIN_MM, orientPaper, fitsOnPaper, artOffset,
+  suggestPaper, stickerPaperOptions, savedStickerPaper, paperOptionFor, defaultModes, shiftCuts, checkStickerPage, buildStickerTemplate,
+  BORDE_MIN_MM, BORDE_MAX_MM, BORDE_PASO_MM, clampBordeMm,
 } from '../lib/stickerSheets.js';
 
 // PDF DE STICKERS DEL CLIENTE → trabajo para imprimir y cortar.
@@ -18,13 +19,13 @@ import {
 //   onConfirm(template)   plantilla lista (sin id) para abrir en una pestaña
 //   onCancel()
 
-const fmt = (v) => (Math.round(v * 10) / 10).toLocaleString('es-AR', { maximumFractionDigits: 1 });
+const fmt = (v) => (Math.round(v * 10) / 10).toLocaleString('es-AR', { maximumFractionDigits: 1 }).replace('-', '−');
 
-export default function StickerPdfModal({ open, source, onConfirm, onCancel }) {
+export default function StickerPdfModal({ open, source, presets, onConfirm, onCancel }) {
   const [estado, setEstado] = useState('leyendo'); // leyendo | listo | error
   const [error, setError] = useState(null);
   const [paginas, setPaginas] = useState([]);       // [{ widthMm, heightMm, cortes, miniatura }]
-  const [paperId, setPaperId] = useState('SRA3');
+  const [paperId, setPaperId] = useState(null);
   const [modos, setModos] = useState([]);
   const [bordeMm, setBordeMm] = useState(2);
   const [tolerancia] = useState(32);
@@ -68,9 +69,12 @@ export default function StickerPdfModal({ open, source, onConfirm, onCancel }) {
         const lista = r.pages.map((p, i) => ({ ...p, miniatura: minis[i]?.dataUrl || null }));
         const rec = source?.receta;
         setPaginas(lista);
-        setPaperId(rec?.paperId && STICKER_PAPERS.some((x) => x.id === rec.paperId) ? rec.paperId : suggestPaper(p0.widthMm, p0.heightMm));
+        // Reabrir: el papel con que se armó (por medida). Nuevo: el más chico de los
+        // tamaños de hoja de la app donde entra con lugar para las marcas.
+        const opts = stickerPaperOptions(presets, savedStickerPaper(rec));
+        setPaperId(paperOptionFor(opts, savedStickerPaper(rec)) || suggestPaper(p0.widthMm, p0.heightMm, opts));
         setModos(Array.isArray(rec?.modos) && rec.modos.length === lista.length ? rec.modos : defaultModes(lista));
-        setBordeMm(Number.isFinite(rec?.bordeMm) ? rec.bordeMm : 2);
+        setBordeMm(Number.isFinite(rec?.bordeMm) ? clampBordeMm(rec.bordeMm) : 2);
         setBytes(bytes); setPdfId(id);
         setEstado('listo');
       } catch (e) {
@@ -82,9 +86,11 @@ export default function StickerPdfModal({ open, source, onConfirm, onCancel }) {
 
   const artW = paginas[0]?.widthMm ?? 0;
   const artH = paginas[0]?.heightMm ?? 0;
-  const papelBase = STICKER_PAPERS.find((p) => p.id === paperId) || STICKER_PAPERS[0];
+  // Los tamaños de hoja de la app (los mismos que en grillas y "Tamaño de hoja").
+  const papeles = stickerPaperOptions(presets, savedStickerPaper(source?.receta));
+  const papelBase = papeles.find((p) => p.id === paperId) || papeles[0] || { id: null, nombre: '', w: 0, h: 0 };
   const paper = orientPaper(papelBase, artW, artH);
-  const entra = artW > 0 && fitsOnPaper(paper, artW, artH);
+  const entra = artW > 0 && papelBase.w > 0 && fitsOnPaper(paper, artW, artH);
   const off = artOffset(paper, artW, artH);
 
   // ---- Calcular los cortes de cada hoja (de a una, sin trabar la ventana) ----
@@ -152,7 +158,7 @@ export default function StickerPdfModal({ open, source, onConfirm, onCancel }) {
         paginas,
         paper,
         cortesArte: paginas.map((_, i) => resultado[i]?.cortes || []),
-        receta: { paperId, modos, bordeMm, tolerancia },
+        receta: { paperId: papelBase.id, papel: { w: papelBase.w, h: papelBase.h, label: papelBase.nombre }, modos, bordeMm, tolerancia },
       });
       onConfirm?.(tpl);
     } finally {
@@ -230,19 +236,19 @@ export default function StickerPdfModal({ open, source, onConfirm, onCancel }) {
                 <span className="text-ink-400">Se imprime en</span>
                 <select
                   name="papelStickers"
-                  value={paperId}
+                  value={papelBase.id || ''}
                   onChange={(e) => setPaperId(e.target.value)}
                   className="rounded border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none focus:border-accent-500"
                 >
-                  {STICKER_PAPERS.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                  {papeles.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
                 </select>
               </label>
               {usaBorde && (
-                <span className="flex items-center gap-1.5" title="Aire entre el dibujo y la línea de corte, en las hojas donde el corte lo hacemos nosotros.">
-                  <span className="text-ink-400">Borde alrededor</span>
-                  <button type="button" data-borde="menos" onClick={() => setBordeMm((v) => Math.max(0, Math.round((v - 0.5) * 10) / 10))} className="h-6 w-6 rounded border border-ink-700 bg-ink-800 leading-none hover:border-accent-500">−</button>
+                <span className="flex items-center gap-1.5" title="Aire entre el dibujo y la línea de corte, en las hojas donde el corte lo hacemos nosotros. En negativo el corte entra en el dibujo (no queda filete blanco).">
+                  <span className="text-ink-400">{bordeMm < 0 ? 'Corte hacia adentro' : 'Borde alrededor'}</span>
+                  <button type="button" data-borde="menos" disabled={bordeMm <= BORDE_MIN_MM} onClick={() => setBordeMm((v) => clampBordeMm(v - BORDE_PASO_MM))} className="h-6 w-6 rounded border border-ink-700 bg-ink-800 leading-none hover:border-accent-500 disabled:opacity-40">−</button>
                   <span className="w-14 rounded border border-ink-700 bg-ink-950 px-1.5 py-1 text-right tabular-nums" data-campo="borde">{fmt(bordeMm)} mm</span>
-                  <button type="button" data-borde="mas" onClick={() => setBordeMm((v) => Math.min(20, Math.round((v + 0.5) * 10) / 10))} className="h-6 w-6 rounded border border-ink-700 bg-ink-800 leading-none hover:border-accent-500">+</button>
+                  <button type="button" data-borde="mas" disabled={bordeMm >= BORDE_MAX_MM} onClick={() => setBordeMm((v) => clampBordeMm(v + BORDE_PASO_MM))} className="h-6 w-6 rounded border border-ink-700 bg-ink-800 leading-none hover:border-accent-500 disabled:opacity-40">+</button>
                 </span>
               )}
               {haySinLinea && (
