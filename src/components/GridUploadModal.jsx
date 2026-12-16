@@ -567,9 +567,11 @@ export default function GridUploadModal({
                   <span className="block text-[10px] leading-snug text-ink-500">
                     Corta con l&iacute;neas rectas de lado a lado (tipo guillotina) en vez
                     de 4 cortes por pieza: mucho m&aacute;s r&aacute;pido y prolijo. Las piezas
-                    quedan PEGADAS y el borde de afuera se corre 2&nbsp;mm para asegurar
-                    el corte. Solo para dise&ntilde;os de <b>fondo liso compartido</b> (un
-                    peque&ntilde;o desfase entre filas no se nota).
+                    quedan PEGADAS y los cortes caen justo en el borde; alrededor del
+                    bloque se extiende el color del borde 1,5&nbsp;mm hacia afuera para que
+                    no quede filo blanco (se cambia en el panel de corte). Solo para
+                    dise&ntilde;os de <b>fondo liso compartido</b> (un peque&ntilde;o desfase entre
+                    filas no se nota).
                   </span>
                 </span>
               </label>

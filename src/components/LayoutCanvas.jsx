@@ -27,6 +27,9 @@ import {
 
 import LabelTextLayer, { LabelBoxEditor } from './LabelTextLayer.jsx';
 import { hasLabelText } from '../lib/labelText.js';
+import {
+  linearBleedMm, perimeterSides, sidesToExtend, bleedStripRects, containRect, getEdgeStrips,
+} from '../lib/linearBleed.js';
 
 const PX_PER_MM_AT_100 = 3.78;
 
@@ -34,6 +37,59 @@ const PX_PER_MM_AT_100 = 3.78;
 // ENCIMA de la celda y recortado para no pisar a la vecina. Es la misma imagen y
 // la misma ubicación que usa la impresión (exportPdf), así que lo que se ve acá
 // es lo que sale. Mientras se arma no muestra nada (queda la foto de siempre).
+// Corte lineal + "Extender color en el borde": la franja de color hacia afuera
+// del bloque, igual que sale impresa (misma cuenta que exportPdf).
+function LinearBleedOverlay({ image, cell, sides, ext, fitMode, lineColor, pxPerMm }) {
+  const drawn = fitMode === 'cover'
+    ? { x: cell.x, y: cell.y, w: cell.w, h: cell.h }
+    : containRect(cell, image.width, image.height);
+  const franjas = bleedStripRects(cell, drawn, sidesToExtend(cell, drawn, sides), ext, 0.1);
+  const recorte = fitMode === 'cover' ? coverCropRect(image, cell.w, cell.h) : null;
+  const recKey = recorte ? `${recorte.x},${recorte.y},${recorte.w},${recorte.h}` : 'full';
+  const [orillas, setOrillas] = useState(null);
+  const hay = franjas.length > 0;
+  useEffect(() => {
+    if (lineColor || !hay) return undefined;
+    let vivo = true;
+    getEdgeStrips(image, recorte).then((o) => { if (vivo) setOrillas(o); }).catch(() => {});
+    return () => { vivo = false; };
+    // recorte va por recKey (es un objeto nuevo en cada render).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image, recKey, lineColor, hay]);
+  if (!hay || (!lineColor && !orillas)) return null;
+  return franjas.map((f) => {
+    const style = {
+      left: f.rect.x * pxPerMm,
+      top: f.rect.y * pxPerMm,
+      width: f.rect.w * pxPerMm,
+      height: f.rect.h * pxPerMm,
+    };
+    if (lineColor) {
+      return <div key={f.kind} className="pointer-events-none absolute" style={{ ...style, background: lineColor }} />;
+    }
+    if (f.kind.length === 1) {
+      return (
+        <img
+          key={f.kind}
+          src={orillas[f.kind].dataUrl}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute select-none"
+          style={{ ...style, maxWidth: 'none' }}
+        />
+      );
+    }
+    const [r, g, b, a] = orillas.corners[f.kind];
+    return (
+      <div
+        key={f.kind}
+        className="pointer-events-none absolute"
+        style={{ ...style, background: `rgba(${r},${g},${b},${a / 255})` }}
+      />
+    );
+  });
+}
+
 function ColorBleedOverlay({ image, params, cell, allow, pxPerMm }) {
   const [bl, setBl] = useState(null);
   useEffect(() => {
@@ -450,6 +506,9 @@ export default function LayoutCanvas({
   // "sin plantilla" y es una cuenta barata.
   const haloMaxMm = maxHaloMm(template);
   const bleedAllow = colorBleedActive(template) ? bleedAllowances(cells, haloMaxMm) : null;
+  // Corte lineal + "Extender color en el borde" (lados del perímetro por celda).
+  const linExt = linearBleedMm(template);
+  const linSides = linExt > 0 ? perimeterSides(cells) : null;
 
   return (
     <main className="relative flex flex-1 flex-col overflow-hidden bg-ink-950">
@@ -580,6 +639,20 @@ export default function LayoutCanvas({
                     cellWpx={w}
                     cellHpx={h}
                   />
+                  {img && linSides && bMm === 0 && !bleedParams
+                    && !cellNeedsRotation(cell, img, mixedOrientations) && (
+                    <LinearBleedOverlay
+                      image={img}
+                      cell={cell}
+                      sides={linSides[i]}
+                      ext={linExt}
+                      fitMode={fitMode}
+                      lineColor={(Number(img?.frame?.lineMm ?? template.cellBorderLineMm) || 0) > 0
+                        ? (img?.frame?.color ?? template.cellBorderColor ?? '#000000')
+                        : null}
+                      pxPerMm={pxPerMm}
+                    />
+                  )}
                   {bleedParams && (
                     <ColorBleedOverlay
                       image={img}

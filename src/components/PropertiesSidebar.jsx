@@ -18,6 +18,7 @@ import {
   setLineLength, setLineStart, rotateLine90, duplicateLine,
 } from '../lib/perforations.js';
 import SidebarImageItem from './SidebarImageItem.jsx';
+import { clampLinearBleedMm, LINEAR_BLEED_STEP_MM, LINEAR_BLEED_MAX_MM } from '../lib/linearBleed.js';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
 // Chaikin (escala 0–3) que quedarían fuera de la escala nueva 0–0.5 → default 0.12.
@@ -122,6 +123,7 @@ export default function PropertiesSidebar({
   perfSel = null,
   onSelectPerf,
   onSetPerforations,
+  onChangeLinearBleed,
   onSetTagBackLayout,
   labelTextPanel = null,
   onUpdateTemporal,
@@ -944,6 +946,9 @@ export default function PropertiesSidebar({
             {isTagSheet(template) && onSetTagHole && (
               <TagHoleControls template={template} onChange={onSetTagHole} onSetBackLayout={onSetTagBackLayout} />
             )}
+            {onChangeLinearBleed && template.linearCut === true && (template.cutShape ?? 'rect') === 'rect' && hasCuts(template) && (
+              <LinearBleedControls template={template} onChange={onChangeLinearBleed} />
+            )}
             {onSetPerforations && hasCuts(template) && (
               <PerforationControls template={template} selId={perfSel} onSelect={onSelectPerf} onChange={onSetPerforations} />
             )}
@@ -1136,6 +1141,31 @@ export default function PropertiesSidebar({
         )}
       </div>
     </aside>
+  );
+}
+
+// Corte lineal: "Color hacia afuera". Franja con el color del borde de cada
+// pieza, pintada solo por fuera del bloque, para que un corrimiento de la
+// impresión no deje filo blanco donde cae la cuchilla. 0 = apagado.
+function LinearBleedControls({ template, onChange }) {
+  const v = Math.max(0, Number(template.linearBleedMm) || 0);
+  const btn = 'h-5 w-5 rounded border border-ink-700 bg-ink-800 leading-none text-ink-200 hover:border-accent-500 disabled:opacity-40';
+  return (
+    <div className="space-y-1 rounded border border-ink-700 bg-ink-800/40 p-2" data-panel="color-hacia-afuera">
+      <div className="flex items-center justify-between">
+        <dt className="text-ink-400">Color hacia afuera</dt>
+        <dd className="flex items-center gap-1">
+          <button type="button" data-color-afuera="menos" className={btn} disabled={v <= 0} onClick={() => onChange(clampLinearBleedMm(v - LINEAR_BLEED_STEP_MM))} title="Menos">−</button>
+          <span className="w-14 text-center text-xs text-ink-100" data-color-afuera="valor">{v > 0 ? `${formatMm(v)} mm` : 'no'}</span>
+          <button type="button" data-color-afuera="mas" className={btn} disabled={v >= LINEAR_BLEED_MAX_MM} onClick={() => onChange(clampLinearBleedMm(v + LINEAR_BLEED_STEP_MM))} title="Más">+</button>
+        </dd>
+      </div>
+      <p className="text-[10px] leading-snug text-ink-500">
+        Estira el color del borde de las piezas hacia afuera del bloque, así si la
+        impresión sale corrida no queda filo blanco en los cortes de afuera. Las
+        piezas y el corte no cambian.
+      </p>
+    </div>
   );
 }
 

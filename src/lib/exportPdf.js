@@ -22,6 +22,9 @@ import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from './contour/colorBleed.js';
 import { tagBackPlacements } from './tagSheets.js';
+import {
+  linearBleedMm, perimeterSides, sidesToExtend, bleedStripRects, containRect, getEdgeStrips,
+} from './linearBleed.js';
 import { stickerPdfKey, stickerPdfBytes } from './stickerPdfStore.js';
 import {
   hasLabelText, sheetOf, layoutLabel, placeLines, hexToRgb01, layoutBox, normRot, rotatePoint,
@@ -563,6 +566,10 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     // de cada celda sin pisar a la vecina. Solo se calcula si la hoja lo usa.
     const haloMaxMm = maxHaloMm(template);
     const bleedAllow = colorBleedActive(template) ? bleedAllowances(cells, haloMaxMm) : null;
+    // Corte lineal + "Extender color en el borde": qué lados de cada celda dan
+    // al borde de afuera del bloque (solo ahí se pinta la franja).
+    const linExt = linearBleedMm(template);
+    const linSides = linExt > 0 ? perimeterSides(cells) : null;
 
     // Texto en la etiqueta: el de ESTA hoja, ya partido en renglones y con su
     // tamaño (mismas cuentas que la vista en pantalla). Solo en el frente.
@@ -794,6 +801,49 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
           height: pl.h * MM_TO_PT,
         });
         page.pushOperators(popGraphicsState());
+      }
+
+      // Corte lineal: franja de color hacia AFUERA del bloque (solo en los lados
+      // del perímetro), así un corrimiento de la impresión no deja filo blanco
+      // donde cae la cuchilla. El corte y la pieza no cambian. Con borde blanco
+      // no hace falta (el borde ya es blanco); con línea de marco, la franja es
+      // del color de la línea. Si algo falla, la hoja sale como siempre.
+      if (linSides && bMm === 0 && !bleedDraw) {
+        try {
+          const drawn = cellFitMode === 'cover'
+            ? { x: cell.x, y: cell.y, w: cell.w, h: cell.h }
+            : containRect(cell, drawImageObj.width, drawImageObj.height);
+          const on = sidesToExtend(cell, drawn, linSides[i]);
+          const franjas = bleedStripRects(cell, drawn, on, linExt, 0.1);
+          if (franjas.length) {
+            const aPt = (r) => ({
+              x: r.x * MM_TO_PT + offsetXpt,
+              y: pageH - offsetYpt - (r.y + r.h) * MM_TO_PT,
+              width: r.w * MM_TO_PT,
+              height: r.h * MM_TO_PT,
+            });
+            if (lineMm > 0) {
+              for (const f of franjas) page.drawRectangle({ ...aPt(f.rect), color: lineRgb });
+            } else {
+              const recorte = cellFitMode === 'cover' ? coverCropRect(drawImageObj, innerWmm, innerHmm) : null;
+              const orillas = await getEdgeStrips(drawImageObj, recorte, { rotate180 });
+              for (const f of franjas) {
+                if (f.kind.length === 1) {
+                  const o = orillas[f.kind];
+                  const key = `linbleed:${o.dataUrl}`;
+                  let emb = embedCache.get(key);
+                  if (!emb) { emb = await doc.embedPng(dataUrlToBytes(o.dataUrl)); embedCache.set(key, emb); }
+                  page.drawImage(emb, aPt(f.rect));
+                } else {
+                  const [r, g, b, a] = orillas.corners[f.kind];
+                  if (a >= 8) page.drawRectangle({ ...aPt(f.rect), color: rgb(r / 255, g / 255, b / 255) });
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Extender color en el borde: no se pudo armar para', image.name || imgId, err);
+        }
       }
 
       // Línea de marco sobre el borde exterior de la celda. Se dibuja DESPUÉS de

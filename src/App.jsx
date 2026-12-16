@@ -51,6 +51,7 @@ import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
 import { repeatPdfPage } from './rotulos/repeatPages.js';
 import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
+import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
 import { usePaperPresets } from './hooks/usePaperPresets.js';
@@ -1968,6 +1969,9 @@ export default function App() {
       // Corte lineal (guillotina). Se persiste para que al re-editar propiedades
       // (handleUpdateTemporalTemplate) siga generando líneas completas.
       linearCut,
+      // Corte lineal: franja de color hacia afuera del bloque (prendida de
+      // entrada; se cambia en el panel de corte).
+      linearBleedMm: linearCut ? LINEAR_BLEED_DEFAULT_MM : undefined,
       // Corte continuo de círculos pegados ("en S"): dos ondas por fila en vez
       // de un círculo cerrado por pieza.
       serpentineCut,
@@ -4023,6 +4027,8 @@ export default function App() {
         doubleSided,
         conQr,
         linearCut,
+        // Si recién se le prende el corte lineal, la franja de color arranca prendida.
+        linearBleedMm: linearCut ? (base.linearBleedMm ?? LINEAR_BLEED_DEFAULT_MM) : base.linearBleedMm,
         serpentineCut,
         backMirror: doubleSided ? (base.backMirror || 'x') : undefined,
         backRotate180: doubleSided ? !!base.backRotate180 : undefined,
@@ -5437,6 +5443,7 @@ export default function App() {
             onSelectPerf={setPerfSel}
             onSetPerforations={puedeTroquelar ? handleSetPerforations : undefined}
             onSetTagBackLayout={handleSetTagBackLayout}
+            onChangeLinearBleed={(v) => handlePatchActiveTemplate({ linearBleedMm: v })}
             labelTextPanel={labelTextPanel}
             onChangeWhiteBorder={(v) => handlePatchActiveTemplate({ cellWhiteBorderMm: v })}
             onChangeBorderLine={(v) => handlePatchActiveTemplate({ cellBorderLineMm: v })}
