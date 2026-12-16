@@ -51,6 +51,7 @@ import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
 import { repeatPdfPage } from './rotulos/repeatPages.js';
 import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
+import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
@@ -3669,6 +3670,39 @@ export default function App() {
     return api.onRotuloOrderReady((order) => { handleRotuloIntakeOrder(order); });
   }, [handleRotuloIntakeOrder]);
 
+  // Entrada automática de TARJETAS (tabla `pedidos` de la web): la lógica vive
+  // en src/tarjetas/intakeTarjetas.js (probada en node). La tarjeta se dibuja en
+  // vectores con el motor de TarjetasApp y va a la plancha oficial "Tarjetas web".
+  const handleTarjetasIntakeOrder = useMemo(() => createTarjetasIntakeHandler({
+    intake: window.printlayout?.intake,
+    qrcut: window.printlayout?.qrcut,
+    buildPdf,
+    countPdfPages,
+    markType: PLT_MARK_CIRCULO, // plancha sin PDF de fondo: la app dibuja círculos
+    getBladeOffsetMm: () => bladeOffsetRef.current,
+    // Logo WEBP/GIF → PNG (el motor solo acepta PNG/JPG).
+    aPng: async (bytes, mime) => {
+      const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
+      const c = document.createElement('canvas');
+      c.width = bmp.width; c.height = bmp.height;
+      c.getContext('2d').drawImage(bmp, 0, 0);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+      return new Uint8Array(await blob.arrayBuffer());
+    },
+    toast: setToast,
+    // eslint-disable-next-line no-new
+    notify: (title, body) => { new Notification(title, { body }); },
+    log: (...a) => console.error(...a),
+  }), []);
+
+  useEffect(() => {
+    const api = window.printlayout?.intake;
+    if (!api?.onTarjetaOrderReady || !api?.onTarjetaOrderError) return undefined;
+    const offReady = api.onTarjetaOrderReady((order) => { handleTarjetasIntakeOrder(order); });
+    const offError = api.onTarjetaOrderError((p) => { handleTarjetasIntakeOrder.datosInvalidos(p); });
+    return () => { offReady(); offError(); };
+  }, [handleTarjetasIntakeOrder]);
+
   // El main avisa (única fuente) qué pedidos quedaron marcados procesados y
   // cuáles dejaron de venir. Rótulos: se olvidan sus avisos ya dados. Fotos y
   // busca2: si estaban armados y recién ahora se pudieron marcar, se anuncia.
@@ -3677,6 +3711,7 @@ export default function App() {
     if (!api?.onOrderDone || !api?.onOrdersGone) return undefined;
     const offDone = api.onOrderDone((p) => {
       if (p?.cola === 'rotulos') { handleRotuloIntakeOrder.ordenHecha(p); return; }
+      if (p?.cola === 'tarjetas') { handleTarjetasIntakeOrder.ordenHecha(p); return; }
       if (!p?.remarcado) return;
       const label = `PR-${p.numero_presupuesto || p.id}`;
       const que = p.cola === 'dobble' ? 'busca2' : 'de fotos';
@@ -3688,9 +3723,10 @@ export default function App() {
     });
     const offGone = api.onOrdersGone((p) => {
       if (p?.cola === 'rotulos') handleRotuloIntakeOrder.ordenesIdas(p.ids);
+      if (p?.cola === 'tarjetas') handleTarjetasIntakeOrder.ordenesIdas(p.ids);
     });
     return () => { offDone(); offGone(); };
-  }, [handleRotuloIntakeOrder]);
+  }, [handleRotuloIntakeOrder, handleTarjetasIntakeOrder]);
 
   // Pedido de rótulos con cantidad inválida: el main no lo arma ni lo marca
   // procesado; acá solo se avisa (una vez por pedido y valor, lo controla el main).

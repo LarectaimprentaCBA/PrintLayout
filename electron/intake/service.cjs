@@ -18,12 +18,15 @@ const configStore = require('./config-store.cjs');
 const supabase = require('./supabase.cjs');
 const savePdf = require('./save-pdf.cjs');
 const retention = require('./retention-store.cjs');
+const tarjetas = require('./tarjetas.cjs');
+const { crearAssets } = require('./tarjetas-assets.cjs');
 
 let win = null;
 let timer = null;
 let busy = false;
 let busyDobble = false;
 let busyRotulos = false;
+let busyTarjetas = false;
 // id → { sentAt, paths: [objectPath], tmpDir }. Evita reenviar un pedido que ya
 // mandamos al renderer y todavía no confirmó. Se auto-expira (STALE_MS) por si
 // el evento se perdió (p.ej. ventana recargada) para que se reintente.
@@ -33,6 +36,8 @@ const inFlightDobble = new Map();
 // Igual que inFlight pero para pedidos de Rótulos (tabla pedido_rotulo). No hay
 // paths de bucket (receta inline): solo { sentAt, numero }.
 const inFlightRotulos = new Map();
+// Igual para los pedidos de TARJETAS (tabla `pedidos`): { sentAt, numero, tmpDir }.
+const inFlightTarjetas = new Map();
 
 const INITIAL_DELAY_MS = 4000; // dar tiempo a que el renderer monte y suscriba
 const STALE_MS = 5 * 60 * 1000;
@@ -48,10 +53,10 @@ const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 60 * 1000;      // 1 min tras el 1er fallo
 const RETRY_MAX_MS = 30 * 60 * 1000;  // techo del backoff
 
-// Las tres colas de pedidos de la web. Cada una es una tabla distinta de
+// Las cuatro colas de pedidos de la web. Cada una es una tabla distinta de
 // Supabase, así que el mismo id puede existir en dos: todo lo que se recuerda
 // por pedido va con la clave `${cola}:${id}`.
-const COLAS = ['fotos', 'dobble', 'rotulos'];
+const COLAS = ['fotos', 'dobble', 'rotulos', 'tarjetas'];
 const clave = (cola, id) => `${cola}:${id}`;
 
 // `${cola}:${id}` → { cola, id, count, nextAt, lastError, poisoned, numero }
@@ -104,6 +109,11 @@ function resetAttempts() {
 // id → texto del valor ya avisado. Aparte de `attempts` a propósito: el backoff
 // de ahí deja el pedido "en error" tras 5 vueltas y dejaría de mirarlo.
 const cantidadInvalida = new Map();
+// Lo mismo para TARJETAS con datos que no sirven (cantidad, papel que no está en
+// el catálogo, medida del diseño propio, falta la imagen o la plantilla): no se
+// arman ni se marcan, se avisa una vez por pedido y motivo, y salen solos si en
+// la web los corrigen. id → { codigo, error, numero }.
+const tarjetasInvalidas = new Map();
 
 // Pedidos ARMADOS (PDF/hojas ya guardados) que no se pudieron marcar procesados
 // en la web. No se vuelven a armar: en las vueltas siguientes solo se reintenta
@@ -182,6 +192,7 @@ function colaPrendida(cfg, cola) {
   if (!cfg) return false;
   if (cola === 'dobble') return !!cfg.dobbleActive;
   if (cola === 'rotulos') return !!cfg.rotulosActive;
+  if (cola === 'tarjetas') return !!cfg.tarjetasActive;
   return true;
 }
 
@@ -209,6 +220,7 @@ function emitErrored() {
     if (a.poisoned) push(a.cola, a.id, a.numero, a.lastError);
   }
   for (const [id, c] of cantidadInvalida) push('rotulos', id, c.numero, c.error);
+  for (const [id, c] of tarjetasInvalidas) push('tarjetas', id, c.numero, c.error);
   for (const s of sinMarcar.values()) push(s.cola, s.id, s.numero, `${TEXTO_SIN_MARCAR} (${s.error})`);
   status({ errored });
 }
@@ -229,6 +241,10 @@ function limpiarColasApagadas(cfg, { pausa = true } = {}) {
     if (cola === 'rotulos') {
       for (const id of cantidadInvalida.keys()) ids.add(id);
       cantidadInvalida.clear();
+    }
+    if (cola === 'tarjetas') {
+      for (const id of tarjetasInvalidas.keys()) ids.add(id);
+      tarjetasInvalidas.clear();
     }
     if (ids.size) emit('intake:orders-gone', { cola, ids: [...ids], apagada: true });
   }
@@ -264,6 +280,11 @@ function olvidarLosQueYaNoVienen(cola, orders) {
       if (!vienen.has(id)) { cantidadInvalida.delete(id); idos.add(id); }
     }
   }
+  if (cola === 'tarjetas') {
+    for (const id of [...tarjetasInvalidas.keys()]) {
+      if (!vienen.has(id)) { tarjetasInvalidas.delete(id); idos.add(id); }
+    }
+  }
   if (idos.size) {
     emit('intake:orders-gone', { cola, ids: [...idos] });
     emitErrored();
@@ -275,6 +296,7 @@ const MARCAR = {
   fotos: (cfg, id) => supabase.markProcessed(cfg, id),
   dobble: (cfg, id) => supabase.markProcessedDobble(cfg, id),
   rotulos: (cfg, id) => supabase.markProcessedRotulos(cfg, id),
+  tarjetas: (cfg, id) => supabase.markProcessedTarjetas(cfg, id),
 };
 
 // Pedido ya marcado en la web: retención de los originales (si corresponde),
@@ -682,6 +704,139 @@ async function tickRotulos(manual = false) {
   }
 }
 
+// ---- Pedidos de TARJETAS (tabla `pedidos`, contrato WEB-CRM §12) ----
+// El main valida el pedido con las reglas de tarjetas.cjs (cantidad → hojas,
+// papel del catálogo, medida del diseño propio), baja del bucket el diseño propio
+// (`disenos`) o el logo (`logos`) a temp y emite `intake:tarjeta-order-ready`.
+// La pantalla dibuja la tarjeta con el motor de TarjetasApp (vectores), la
+// repite en la plancha oficial, guarda el PDF y confirma con
+// `intake:tarjeta-order-built` → recién ahí se marca `procesado_printlayout`.
+// Nunca se toca `impreso` (es de TarjetasApp). Los originales NO se borran del
+// bucket (la web los guarda; nunca los borró nadie).
+async function processTarjetaOrder(cfg, order, catalogo) {
+  const id = String(order.id);
+  let prep;
+  try {
+    prep = tarjetas.prepararPedidoTarjetas(order, catalogo);
+  } catch (err) {
+    if (!err.code) throw err;
+    avisarTarjetaInvalida(id, order.numero_presupuesto, err);
+    return false;
+  }
+  if (tarjetasInvalidas.delete(id)) emitErrored(); // lo corrigieron en la web
+
+  const dir = path.join(tmpRoot(cfg), 'tarjetas', id);
+  fs.mkdirSync(dir, { recursive: true });
+  const bajar = async (bucket, objectPath, nombre) => {
+    const buf = await supabase.downloadBucketObject(cfg, bucket, objectPath);
+    const local = path.join(dir, nombre);
+    fs.writeFileSync(local, buf);
+    return local;
+  };
+  let disenoLocalPath = null;
+  let logoLocalPath = null;
+  if (prep.disenoPropio) {
+    const r = tarjetas.partirRutaBucket(order.diseno_path);
+    disenoLocalPath = await bajar(r.bucket || 'disenos', r.path, `diseno${path.extname(r.path) || '.png'}`);
+  } else if (order.logo_path) {
+    const r = tarjetas.partirRutaBucket(order.logo_path, 'logos');
+    logoLocalPath = await bajar(r.bucket, r.path, `logo${path.extname(r.path) || ''}`);
+  }
+
+  inFlightTarjetas.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null, tmpDir: dir });
+  emit('intake:tarjeta-order-ready', {
+    id: order.id,
+    numero_presupuesto: order.numero_presupuesto || null,
+    cantidad: prep.cantidad,
+    hojas: prep.hojas,
+    papel: prep.papel,
+    disenoPropio: prep.disenoPropio,
+    disenoSize: prep.disenoSize,
+    disenoLocalPath,
+    logoLocalPath,
+    template_id: order.template_id || null,
+    palette_id: order.palette_id || null,
+    values: order.values ?? null,
+    client_template: order.client_template ?? null,
+    background_override: order.background_override ?? null,
+  });
+  log(`Pedido de tarjetas ${order.numero_presupuesto || id} (${prep.cantidad} u., ${prep.hojas} hoja/s, ${prep.papel.nombre}${prep.papel.laminado ? ', LAMINAR' : ''}): enviado a armar.`);
+  return true;
+}
+
+// Aviso de datos inválidos de un pedido de tarjetas: una vez por pedido y
+// motivo (si cambia el motivo o el texto, se vuelve a avisar).
+function avisarTarjetaInvalida(id, numero, err) {
+  const previo = tarjetasInvalidas.get(id);
+  const error = `[${err.code}] ${err.message}`;
+  if (previo && previo.error === error) return;
+  tarjetasInvalidas.set(id, { codigo: err.code, error, numero: numero || null });
+  const mensaje = `PR-${numero || id}: pedido de tarjetas sin armar: ${err.message}. Revisalo en la web.`;
+  log(mensaje, 'error');
+  emit('intake:tarjeta-order-error', { id, numero_presupuesto: numero || null, code: err.code, mensaje });
+  emitErrored();
+}
+
+// Un ciclo de poll de pedidos de tarjetas. Gateado por `tarjetasActive`
+// (arranca apagada). `manual` ignora la pausa del servicio, no el interruptor.
+async function tickTarjetas(manual = false) {
+  if (busyTarjetas) return { ok: false, error: 'Ya hay un ciclo de tarjetas en curso.' };
+  const cfg = getConfig();
+  if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
+  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
+  if (!cfg.tarjetasActive) { limpiarColasApagadas(cfg, { pausa: false }); return { ok: false, skipped: true }; }
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
+
+  busyTarjetas = true;
+  let found = 0;
+  try {
+    const orders = await supabase.listPendingTarjetas(cfg);
+    olvidarLosQueYaNoVienen('tarjetas', orders);
+    // El catálogo de papeles se baja una vez por vuelta (solo si hay pedidos).
+    let catalogo = null;
+    const now = Date.now();
+    for (const order of orders) {
+      const id = String(order.id);
+      if (shouldSkip('tarjetas', id, now)) continue;
+      if (ocupado('tarjetas', id)) continue;
+      if (await remarcarSiFalta('tarjetas', id)) continue;
+      const entry = inFlightTarjetas.get(id);
+      if (entry && now - entry.sentAt < STALE_MS) continue;
+      try {
+        if (!catalogo) catalogo = await supabase.listCatalogoTarjetas(cfg);
+        if (await processTarjetaOrder(cfg, order, catalogo)) found += 1;
+      } catch (err) {
+        recordFailure('tarjetas', id, order.numero_presupuesto, err.message);
+        log(`Error preparando el pedido de tarjetas ${order.numero_presupuesto || id}: ${err.message}`, 'error');
+      }
+    }
+    if (found > 0) log(`${found} pedido(s) de tarjetas a procesar.`);
+    return { ok: true, found, pending: orders.length };
+  } catch (err) {
+    log(`Error consultando pedidos de tarjetas: ${err.message}`, 'error');
+    return { ok: false, error: err.message };
+  } finally {
+    busyTarjetas = false;
+  }
+}
+
+// Recursos de la web para dibujar las tarjetas (fuentes, fondos, plantillas),
+// con caché en disco. Ver tarjetas-assets.cjs.
+let assetsTarjetas = null;
+async function tarjetasAsset(rel) {
+  if (!assetsTarjetas) {
+    const { net } = require('electron');
+    assetsTarjetas = crearAssets({
+      cacheDir: path.join(app.getPath('userData'), 'tarjetas-assets'),
+      fetch: (url, opts) => net.fetch(url, opts),
+      userAgent: supabase.SERVER_UA || 'PrintLayout',
+      log,
+    });
+  }
+  const r = await assetsTarjetas.get(rel);
+  return r.ok ? { ok: true, bytes: r.bytes, origen: r.origen } : r;
+}
+
 // Barrido de RETENCIÓN (ORDEN 2). Dos partes:
 //  1) Bucket: borra los objetos de los pedidos procesados hace más de
 //     `retentionDays` (según el ledger). Si el borrado falla, la entrada queda
@@ -743,12 +898,12 @@ async function retentionSweep(cfgArg, { now = Date.now() } = {}) {
         if (!d.isDirectory()) continue;
         const full = path.join(base, d.name);
         if (isDobbleParent) { dirs.push(full); continue; }
-        if (d.name === 'dobble') { pushChildren(full, true); continue; }
+        if (d.name === 'dobble' || d.name === 'tarjetas') { pushChildren(full, true); continue; }
         dirs.push(full);
       }
     };
     pushChildren(root, false);
-    const enVuelo = [...inFlight.values(), ...inFlightDobble.values(), ...sinMarcar.values()]
+    const enVuelo = [...inFlight.values(), ...inFlightDobble.values(), ...inFlightTarjetas.values(), ...sinMarcar.values()]
       .map((e) => e.tmpDir && path.resolve(e.tmpDir))
       .filter(Boolean);
     let limpiadas = 0;
@@ -772,17 +927,19 @@ async function pollBoth(manual = false) {
   const photos = await tick(manual).catch((e) => ({ ok: false, error: e.message }));
   const dobble = await tickDobble(manual).catch((e) => ({ ok: false, error: e.message }));
   const rotulos = await tickRotulos(manual).catch((e) => ({ ok: false, error: e.message }));
+  const tarjetasR = await tickTarjetas(manual).catch((e) => ({ ok: false, error: e.message }));
   // Barrido de retención al final de cada ciclo (best-effort: no debe tumbar el poll).
   await retentionSweep().catch((e) => log(`Retención: error en el barrido: ${e.message}`, 'warn'));
   // Al final de cada vuelta, el panel recibe la lista de errores al día (si se
   // abrió el panel después de un error, igual lo ve).
   emitErrored();
   return {
-    ok: photos.ok || dobble.ok || rotulos.ok,
-    found: (photos.found || 0) + (dobble.found || 0) + (rotulos.found || 0),
+    ok: photos.ok || dobble.ok || rotulos.ok || tarjetasR.ok,
+    found: (photos.found || 0) + (dobble.found || 0) + (rotulos.found || 0) + (tarjetasR.found || 0),
     photos,
     dobble,
     rotulos,
+    tarjetas: tarjetasR,
   };
 }
 
@@ -1011,6 +1168,32 @@ async function rotuloOrderBuilt(payload) {
   return { ok: true };
 }
 
+// El renderer confirma el armado de un pedido de TARJETAS:
+//   { id, ok: true, hojas }  → marcar procesado_printlayout (nunca `impreso`).
+//   { id, ok: false, error } → no marcar (se reintenta con backoff).
+async function tarjetaOrderBuilt(payload) {
+  const id = payload && payload.id != null ? String(payload.id) : null;
+  if (!id) return { ok: false, error: 'Falta id.' };
+  const entry = inFlightTarjetas.get(id);
+
+  if (payload.ok === false) {
+    inFlightTarjetas.delete(id);
+    recordFailure('tarjetas', id, entry?.numero, payload.error || 'sin detalle');
+    log(`El armado del pedido de tarjetas ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
+    return { ok: true };
+  }
+
+  const r = await marcarProcesado('tarjetas', id, { numero: entry?.numero, tmpDir: entry?.tmpDir });
+  inFlightTarjetas.delete(id); // recién ahora: la marca ya resolvió
+  if (!r.ok) {
+    log(`Pedido de tarjetas ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
+      + 'Se reintenta marcar, sin volver a armar.', 'error');
+    return r;
+  }
+  log(`Pedido de tarjetas ${entry?.numero || id} procesado (${payload.hojas != null ? `${payload.hojas} hoja/s, ` : ''}1 PDF entregado).`);
+  return { ok: true };
+}
+
 // Publica/quita el catálogo de planchas oficiales (solo modo La Recta).
 async function publishCatalog(rows) {
   const cfg = getConfig();
@@ -1050,6 +1233,8 @@ module.exports = {
   orderBuilt,
   dobbleOrderBuilt,
   rotuloOrderBuilt,
+  tarjetaOrderBuilt,
+  tarjetasAsset,
   retentionSweep,
   publishCatalog,
   publishConfig,

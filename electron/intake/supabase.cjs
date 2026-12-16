@@ -413,6 +413,72 @@ async function upsertConfig(cfg, clave, valor) {
   return true;
 }
 
+// ---- Tarjetas: tabla `pedidos` (contrato WEB-CRM §12) ----
+// Pendientes: no procesados por PrintLayout Y con número de presupuesto (el CRM
+// lo carga antes). Más viejos primero. NO se mira ni se toca `impreso` (es de
+// TarjetasApp).
+async function listPendingTarjetas(cfg, { limit } = {}) {
+  assertCfg(cfg);
+  const q = new URLSearchParams();
+  q.set('procesado_printlayout', 'is.false');
+  q.set('numero_presupuesto', 'not.is.null');
+  q.set('order', 'created_at.asc');
+  q.set('select', '*');
+  if (limit) q.set('limit', String(limit));
+  const url = `${cfg.supabaseUrl}/rest/v1/pedidos?${q.toString()}`;
+  const res = await net.fetch(url, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (!res.ok) throw await readErr(res, 'REST list tarjetas');
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+// Marca el pedido de tarjetas como armado por PrintLayout. Idempotente. Solo
+// toca `procesado_printlayout` (nunca `impreso`).
+async function markProcessedTarjetas(cfg, id) {
+  assertCfg(cfg);
+  const url = `${cfg.supabaseUrl}/rest/v1/pedidos?id=eq.${encodeURIComponent(id)}`;
+  const res = await net.fetch(url, {
+    method: 'PATCH',
+    headers: {
+      ...authHeaders(cfg),
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({ procesado_printlayout: true }),
+  });
+  if (!res.ok) throw await readErr(res, 'REST patch tarjetas');
+  return true;
+}
+
+// Catálogo de papeles de tarjetas (`tarjetas_web`): de acá sale el nombre del
+// papel y si es laminado (nunca del texto del pedido).
+async function listCatalogoTarjetas(cfg) {
+  assertCfg(cfg);
+  const url = `${cfg.supabaseUrl}/rest/v1/tarjetas_web?select=*`;
+  const res = await net.fetch(url, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (!res.ok) throw await readErr(res, 'REST tarjetas_web');
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+// Baja un objeto de un bucket privado (`logos`, `disenos`). Devuelve un Buffer.
+async function downloadBucketObject(cfg, bucket, objectPath) {
+  assertCfg(cfg);
+  if (!/^[a-z0-9_-]+$/i.test(String(bucket || ''))) throw new Error(`bucket inválido: ${bucket}`);
+  const url = `${cfg.supabaseUrl}/storage/v1/object/${bucket}/${encodeObjectPath(objectPath)}`;
+  const res = await net.fetch(url, { method: 'GET', headers: authHeaders(cfg) });
+  if (!res.ok) throw await readErr(res, `Storage GET (${bucket}/${objectPath})`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  assertComplete(res, buf, `${bucket}/${objectPath}`);
+  return buf;
+}
+
 module.exports = {
   SERVER_UA,
   listPendingOrders,
@@ -439,4 +505,9 @@ module.exports = {
   // Rótulos (pedidos con receta inline)
   listPendingRotulos,
   markProcessedRotulos,
+  // Tarjetas (tabla pedidos)
+  listPendingTarjetas,
+  markProcessedTarjetas,
+  listCatalogoTarjetas,
+  downloadBucketObject,
 };

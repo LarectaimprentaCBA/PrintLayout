@@ -172,6 +172,11 @@ contextBridge.exposeInMainWorld('printlayout', {
     orderBuilt: (payload) => ipcRenderer.invoke('intake:order-built', payload),
     dobbleOrderBuilt: (payload) => ipcRenderer.invoke('intake:dobble-order-built', payload),
     rotuloOrderBuilt: (payload) => ipcRenderer.invoke('intake:rotulo-order-built', payload),
+    // Tarjetas (tabla pedidos): confirmar armado, guardar el PDF, recursos de la web.
+    tarjetaOrderBuilt: (payload) => ipcRenderer.invoke('intake:tarjeta-order-built', payload),
+    saveTarjetasPdf: (dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes) =>
+      ipcRenderer.invoke('intake:save-tarjetas-pdf', { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }),
+    tarjetasAsset: (rel) => ipcRenderer.invoke('intake:tarjetas-asset', rel),
     // Guarda silencioso el PDF de un pedido de rótulos. El main arma el nombre
     // "PR-<presupuesto> - <nombre>.pdf".
     saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1) =>
@@ -210,6 +215,17 @@ contextBridge.exposeInMainWorld('printlayout', {
       const handler = (_evt, payload) => cb(payload);
       ipcRenderer.on('intake:order-done', handler);
       return () => ipcRenderer.removeListener('intake:order-done', handler);
+    },
+    onTarjetaOrderReady: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('intake:tarjeta-order-ready', handler);
+      return () => ipcRenderer.removeListener('intake:tarjeta-order-ready', handler);
+    },
+    // Pedido de tarjetas con datos que no sirven (no se armó): para avisar en pantalla.
+    onTarjetaOrderError: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('intake:tarjeta-order-error', handler);
+      return () => ipcRenderer.removeListener('intake:tarjeta-order-error', handler);
     },
     onRotuloOrderReady: (cb) => {
       const handler = (_evt, payload) => cb(payload);

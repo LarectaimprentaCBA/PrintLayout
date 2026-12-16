@@ -23,6 +23,7 @@ const supabase = require('./intake/supabase.cjs');
 const qrCutServer = require('./qrcut/server.cjs');
 const qrCutRelay = require('./qrcut/relay.cjs');
 const { writePdfSilent, dobblePdfFileName, saveRotuloPdf } = require('./intake/save-pdf.cjs');
+const { saveTarjetasPdf } = require('./intake/tarjetas.cjs');
 const colorStore = require('./color/store.cjs');
 const colorPrinters = require('./color/printers.cjs');
 const colorSync = require('./color/sync.cjs');
@@ -2488,6 +2489,14 @@ ipcMain.handle('intake:read-file', (_evt, localPath) => intakeService.readFile(l
 ipcMain.handle('intake:order-built', (_evt, payload) => intakeService.orderBuilt(payload));
 ipcMain.handle('intake:dobble-order-built', (_evt, payload) => intakeService.dobbleOrderBuilt(payload));
 ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rotuloOrderBuilt(payload));
+// Tarjetas (tabla `pedidos`): confirmación del armado, guardado silencioso del
+// PDF ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR].pdf") y recursos de la web
+// (fuentes, fondos, plantillas) con caché.
+ipcMain.handle('intake:tarjeta-order-built', (_evt, payload) => intakeService.tarjetaOrderBuilt(payload));
+ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }) => (
+  saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes)
+));
+ipcMain.handle('intake:tarjetas-asset', (_evt, rel) => intakeService.tarjetasAsset(rel));
 // Guardado SILENCIOSO del PDF de un pedido de rótulos (sin diálogo): lo deja
 // directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre>.pdf".
 // Si falla devuelve también `code` (motivo fijo: PDF_INCOMPLETO, PDF_INVALIDO…),

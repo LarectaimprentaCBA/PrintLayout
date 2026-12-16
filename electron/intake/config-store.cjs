@@ -8,7 +8,7 @@
 // Forma: { supabaseUrl, serviceKey, pollSeconds, outputDir, activo, laRecta,
 //          modoEntrega, dobbleActive, dobbleComboTemplateId, dobbleOutputDir,
 //          dobbleBackMirror, dobbleBackRotate180, rotulosActive,
-//          rotulosOutputDir }.
+//          rotulosOutputDir, tarjetasActive, tarjetasOutputDir }.
 
 const { app } = require('electron');
 const fs = require('node:fs');
@@ -59,6 +59,12 @@ const DEFAULTS = {
   rotulosActive: false,
   // Carpeta donde se deja el PDF de cada pedido de rótulos.
   rotulosOutputDir: '',
+  // Cola "Tarjetas" (tabla `pedidos`, contrato WEB-CRM §12). ARRANCA APAGADA: la
+  // prende Mariano en el momento del cambio, cuando apaga la Fase 2 de
+  // TarjetasApp (si estuvieran las dos prendidas, se imprimiría dos veces).
+  tarjetasActive: false,
+  // Carpeta donde se deja el PDF de cada pedido de tarjetas.
+  tarjetasOutputDir: '',
 };
 
 function getFilePath() {
@@ -101,6 +107,8 @@ function sanitize(cfg) {
     })(),
     rotulosActive: !!c.rotulosActive,
     rotulosOutputDir: typeof c.rotulosOutputDir === 'string' ? c.rotulosOutputDir : '',
+    tarjetasActive: !!c.tarjetasActive,
+    tarjetasOutputDir: typeof c.tarjetasOutputDir === 'string' ? c.tarjetasOutputDir : '',
   };
 }
 

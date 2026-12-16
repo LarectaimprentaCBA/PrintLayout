@@ -1,0 +1,21 @@
+{
+  "origen": "TarjetasApp packages/core/src",
+  "commit": "c96d92a",
+  "copiado": "2026-12-16T18:38:06.455Z",
+  "entrada": "pdf/dibujarTarjeta.js",
+  "paquetesNecesarios": [
+    "@pdf-lib/fontkit",
+    "pdf-lib"
+  ],
+  "archivos": [
+    "color/gradient.js",
+    "pdf/dibujarTarjeta.js",
+    "pdf/fitText.js",
+    "pdf/mmToPt.js",
+    "pdf/pdfExport.js",
+    "pdf/textOps.js",
+    "qr/qr.js",
+    "qr/vendor/qrcode-generator.js",
+    "render/icons.js"
+  ]
+}
