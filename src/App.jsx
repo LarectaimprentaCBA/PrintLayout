@@ -3652,7 +3652,8 @@ export default function App() {
     intake: window.printlayout?.intake,
     qrcut: window.printlayout?.qrcut,
     buildTemplate: buildRotulosTemplate,
-    buildPdf: buildRotulosPdfBytes,
+    // Estricto: sin tipografía o sin arte NO se entrega (sería un PDF incompleto).
+    buildPdf: (spec) => buildRotulosPdfBytes(spec, { estricto: true }),
     repeatPdfPage,
     markType: PLT_MARK_L, // rótulos: marcas L (drawCornerMarks)
     getBladeOffsetMm: () => bladeOffsetRef.current,

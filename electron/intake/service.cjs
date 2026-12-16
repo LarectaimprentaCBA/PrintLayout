@@ -107,26 +107,93 @@ const cantidadInvalida = new Map();
 
 // Pedidos ARMADOS (PDF/hojas ya guardados) que no se pudieron marcar procesados
 // en la web. No se vuelven a armar: en las vueltas siguientes solo se reintenta
-// marcarlos (con el mismo backoff de `attempts`).
+// marcarlos (con el mismo backoff de `attempts`). Se guarda en disco
+// (userData/intake-sin-marcar.json, junto a la config del intake) para que un
+// reinicio de la app tampoco los rearme: al arrancar, primero se intenta marcar.
 // `${cola}:${id}` → { cola, id, numero, paths, tmpDir, retener, error }
 const sinMarcar = new Map();
 const TEXTO_SIN_MARCAR = 'PDF armado pero no se pudo marcar en la web; se reintenta';
+const SIN_MARCAR_FILE = 'intake-sin-marcar.json';
+
+function sinMarcarPath() {
+  return path.join(app.getPath('userData'), SIN_MARCAR_FILE);
+}
+
+function guardarSinMarcar() {
+  try {
+    const file = sinMarcarPath();
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify([...sinMarcar.values()], null, 2));
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    log(`No se pudo guardar la lista de pedidos sin marcar: ${err.message}`, 'warn');
+  }
+}
+
+function cargarSinMarcar() {
+  sinMarcar.clear();
+  let lista = [];
+  try {
+    lista = JSON.parse(fs.readFileSync(sinMarcarPath(), 'utf8'));
+  } catch (_) {
+    return; // no hay archivo (lo normal) o ilegible: nada pendiente de marcar
+  }
+  if (!Array.isArray(lista)) return;
+  for (const s of lista) {
+    if (!s || !COLAS.includes(s.cola) || s.id == null) continue;
+    const id = String(s.id);
+    sinMarcar.set(clave(s.cola, id), {
+      cola: s.cola, id, numero: s.numero || null,
+      paths: Array.isArray(s.paths) ? s.paths : [], tmpDir: s.tmpDir || null,
+      retener: !!s.retener, error: String(s.error || ''),
+    });
+  }
+  if (sinMarcar.size) {
+    log(`${sinMarcar.size} pedido(s) armado(s) que quedaron sin marcar en la web: se intenta marcarlos (no se rearman).`, 'warn');
+  }
+}
+
+function ponerSinMarcar(k, v) { sinMarcar.set(k, v); guardarSinMarcar(); }
+function sacarSinMarcar(k) {
+  if (!sinMarcar.delete(k)) return false;
+  guardarSinMarcar();
+  return true;
+}
+
+// Pedidos cuya marca en la web está EN CURSO (`${cola}:${id}`). Desde que el
+// renderer confirma el armado hasta que la marca resuelve (bien o mal), la
+// vuelta del poll no lo toca: si no, un pedido con la marca en vuelo se volvía
+// a mandar a armar (PDF u hojas duplicados o pisados).
+const marcando = new Set();
+// Pedidos RECIÉN marcados (`${cola}:${id}` → cuándo). Si la vuelta bajó la lista
+// antes de que se marcaran, todavía los trae como pendientes: sin esto, el loop
+// los volvía a armar aunque la marca ya hubiera salido bien. Salen cuando dejan
+// de venir en la lista (lo normal: la vuelta siguiente) o a los 10 minutos.
+const recienMarcados = new Map();
+const RECIEN_MS = 10 * 60 * 1000;
 
 // Último lote de pendientes visto por cola (ids), para saber cuáles dejaron
 // de venir entre una vuelta y la otra.
 const ultimosPendientes = new Map(); // cola → Set(id)
 
-// ¿La cola está encendida? Servicio activo + (para busca2 y rótulos) su
-// casilla propia. Los errores de una cola apagada no se muestran como actuales.
-function colaEncendida(cfg, cola) {
-  if (!cfg || !cfg.activo) return false;
+// ¿La cola está prendida? (busca2 y rótulos tienen su casilla propia; fotos
+// siempre). Sus errores se muestran en el panel; los de una cola apagada no.
+function colaPrendida(cfg, cola) {
+  if (!cfg) return false;
   if (cola === 'dobble') return !!cfg.dobbleActive;
   if (cola === 'rotulos') return !!cfg.rotulosActive;
   return true;
 }
 
+// ¿La cola procesa sola? Prendida y con el servicio activo (no en pausa).
+function colaActiva(cfg, cola) {
+  return !!cfg && !!cfg.activo && colaPrendida(cfg, cola);
+}
+
 // Publica al panel la lista de pedidos "en error" (para mostrarlos, no en el
-// log). Solo los de colas encendidas.
+// log). Solo los de colas prendidas. Con el servicio en PAUSA sí se muestran:
+// al pausar se borran los de antes (ver setConfig), así que lo que aparece es
+// de un "Buscar ahora" hecho en pausa, que procesa igual.
 function emitErrored() {
   let cfg = null;
   try { cfg = getConfig(); } catch (_) { /* sin config: no mostrar nada */ }
@@ -134,7 +201,7 @@ function emitErrored() {
   const vistos = new Set();
   const push = (cola, id, numero, error) => {
     const k = clave(cola, id);
-    if (vistos.has(k) || !colaEncendida(cfg, cola)) return;
+    if (vistos.has(k) || !colaPrendida(cfg, cola)) return;
     vistos.add(k);
     errored.push({ id, cola, numero, error });
   };
@@ -146,35 +213,51 @@ function emitErrored() {
   status({ errored });
 }
 
-// Una cola apagada (o el servicio en pausa) no deja errores viejos colgados:
-// se olvidan sus fallos y sus cantidades inválidas. Al volver a encenderla, la
-// primera vuelta recalcula todo desde cero. Lo que NO se olvida es `sinMarcar`
-// (el PDF ya está hecho: al volver solo hay que marcarlo, no rehacerlo); con la
-// cola apagada simplemente no se muestra.
-function limpiarColasApagadas(cfg) {
+// Una cola apagada (o, con `pausa`, el servicio en pausa) no deja errores
+// viejos colgados: se olvidan sus fallos y sus cantidades inválidas, y se le
+// avisa a la pantalla (`intake:orders-gone`) con todos sus pedidos, para que
+// también olvide qué notificaciones ya sonaron. Al volver a encenderla, la
+// primera vuelta recalcula todo desde cero (y avisa de nuevo lo que siga mal).
+// Lo que NO se olvida es `sinMarcar` (el PDF ya está hecho: al volver solo hay
+// que marcarlo, no rehacerlo).
+function limpiarColasApagadas(cfg, { pausa = true } = {}) {
   for (const cola of COLAS) {
-    if (colaEncendida(cfg, cola)) continue;
-    for (const [k, a] of attempts) if (a.cola === cola) attempts.delete(k);
-    if (cola === 'rotulos') cantidadInvalida.clear();
+    if (pausa ? colaActiva(cfg, cola) : colaPrendida(cfg, cola)) continue;
+    const ids = new Set(ultimosPendientes.get(cola) || []);
+    ultimosPendientes.delete(cola);
+    for (const [k, a] of attempts) if (a.cola === cola) { attempts.delete(k); ids.add(a.id); }
+    if (cola === 'rotulos') {
+      for (const id of cantidadInvalida.keys()) ids.add(id);
+      cantidadInvalida.clear();
+    }
+    if (ids.size) emit('intake:orders-gone', { cola, ids: [...ids], apagada: true });
   }
   emitErrored();
 }
 
 // Pedidos que YA NO vienen entre los pendientes de su cola (los marcaron
 // procesados, los borraron en la web, o se marcaron solos tras un fallo): salen
-// de los fallos, de las cantidades inválidas, de "sin marcar" y del panel, y se
-// le avisa a la pantalla (`intake:orders-gone`) para que olvide qué
-// notificaciones ya sonaron. Si un pedido vuelve, se lo trata como nuevo.
+// de los fallos, de las cantidades inválidas y del panel, y se le avisa a la
+// pantalla (`intake:orders-gone`) para que olvide qué notificaciones ya
+// sonaron. Si un pedido vuelve, se lo trata como nuevo.
+// Uno que estaba "armado, sin marcar" y deja de venir es porque la marca SÍ se
+// aplicó (se había perdido la respuesta): se avisa "quedó marcado".
 function olvidarLosQueYaNoVienen(cola, orders) {
   const vienen = new Set(orders.map((o) => String(o.id)));
   const idos = new Set();
   for (const id of ultimosPendientes.get(cola) || []) if (!vienen.has(id)) idos.add(id);
   ultimosPendientes.set(cola, vienen);
-  for (const [k, a] of attempts) {
-    if (a.cola === cola && !vienen.has(a.id)) { attempts.delete(k); idos.add(a.id); }
+  for (const k of [...recienMarcados.keys()]) {
+    if (k.startsWith(`${cola}:`) && !vienen.has(k.slice(cola.length + 1))) recienMarcados.delete(k);
   }
-  for (const [k, s] of sinMarcar) {
-    if (s.cola === cola && !vienen.has(s.id)) { sinMarcar.delete(k); idos.add(s.id); }
+  for (const [k, a] of attempts) {
+    if (a.cola === cola && !vienen.has(a.id) && !marcando.has(k)) { attempts.delete(k); idos.add(a.id); }
+  }
+  for (const [k, s] of [...sinMarcar]) {
+    if (s.cola !== cola || vienen.has(s.id) || marcando.has(k)) continue;
+    cerrarMarcado(cola, s.id, s, true);
+    log(`Pedido ${s.numero || s.id}: ya no está pendiente en la web, quedó marcado (el PDF ya estaba armado).`);
+    idos.add(s.id);
   }
   if (cola === 'rotulos') {
     for (const id of [...cantidadInvalida.keys()]) {
@@ -194,26 +277,13 @@ const MARCAR = {
   rotulos: (cfg, id) => supabase.markProcessedRotulos(cfg, id),
 };
 
-// Marca un pedido ya ARMADO como procesado en la web. Si sale bien: retención
-// de los originales (si corresponde), se olvidan sus fallos y se avisa a la
-// pantalla (`intake:order-done`). Si falla: queda en `sinMarcar` (la vuelta
-// siguiente SOLO reintenta marcar, no rearma) y cuenta como intento fallido.
-// info: { numero, paths, tmpDir, retener, remarcado }
-async function marcarProcesado(cola, id, info) {
-  id = String(id);
+// Pedido ya marcado en la web: retención de los originales (si corresponde),
+// se olvidan sus fallos y su "sin marcar", y se avisa a la pantalla
+// (`intake:order-done`; `remarcado` = estaba armado y recién ahora quedó).
+function cerrarMarcado(cola, id, info, remarcado) {
   const k = clave(cola, id);
-  const cfg = getConfig();
-  try {
-    await MARCAR[cola](cfg, id);
-  } catch (err) {
-    sinMarcar.set(k, {
-      cola, id, numero: info.numero || null, paths: info.paths || [], tmpDir: info.tmpDir || null,
-      retener: !!info.retener, error: err.message,
-    });
-    recordFailure(cola, id, info.numero, `${TEXTO_SIN_MARCAR} (${err.message})`);
-    return { ok: false, code: 'MARCAR_FALLO', error: err.message };
-  }
-  const estabaSinMarcar = sinMarcar.delete(k);
+  recienMarcados.set(k, Date.now());
+  const estabaSinMarcar = sacarSinMarcar(k);
   // RETENCIÓN (ORDEN 2): los originales del bucket NO se borran en el acto; se
   // anotan para que el barrido los borre recién a los N días.
   if (info.retener) {
@@ -221,8 +291,35 @@ async function marcarProcesado(cola, id, info) {
   }
   const teniaFallos = attempts.delete(k);
   if (teniaFallos || estabaSinMarcar) emitErrored();
-  emit('intake:order-done', { cola, id, numero_presupuesto: info.numero || null, remarcado: !!info.remarcado });
-  return { ok: true };
+  emit('intake:order-done', { cola, id, numero_presupuesto: info.numero || null, remarcado: !!remarcado });
+}
+
+// Marca un pedido ya ARMADO como procesado en la web. Si sale bien: cerrarMarcado.
+// Si falla: queda en `sinMarcar` (la vuelta siguiente SOLO reintenta marcar, no
+// rearma) y cuenta como intento fallido. Mientras la marca está en vuelo, el
+// pedido figura en `marcando` y el poll no lo toca.
+// info: { numero, paths, tmpDir, retener, remarcado }
+async function marcarProcesado(cola, id, info) {
+  id = String(id);
+  const k = clave(cola, id);
+  marcando.add(k); // ANTES de cualquier await: sin hueco para el poll
+  try {
+    const cfg = getConfig();
+    try {
+      await MARCAR[cola](cfg, id);
+    } catch (err) {
+      ponerSinMarcar(k, {
+        cola, id, numero: info.numero || null, paths: info.paths || [], tmpDir: info.tmpDir || null,
+        retener: !!info.retener, error: err.message,
+      });
+      recordFailure(cola, id, info.numero, `${TEXTO_SIN_MARCAR} (${err.message})`);
+      return { ok: false, code: 'MARCAR_FALLO', error: err.message };
+    }
+    cerrarMarcado(cola, id, info, info.remarcado);
+    return { ok: true };
+  } finally {
+    marcando.delete(k);
+  }
 }
 
 // Un pedido que quedó armado pero sin marcar: en la vuelta siguiente solo se
@@ -234,6 +331,18 @@ async function remarcarSiFalta(cola, id) {
   const r = await marcarProcesado(cola, id, { ...s, remarcado: true });
   if (r.ok) log(`Pedido ${s.numero || id}: quedó marcado procesado en la web (ya estaba armado, no se rehizo).`);
   return true;
+}
+
+// ¿El pedido está ocupado? Su marca está en vuelo, o se acaba de marcar y la
+// lista que se está recorriendo es de antes. El poll lo saltea.
+function ocupado(cola, id) {
+  const k = clave(cola, id);
+  if (marcando.has(k)) return true;
+  const t = recienMarcados.get(k);
+  if (t == null) return false;
+  if (Date.now() - t < RECIEN_MS) return true;
+  recienMarcados.delete(k);
+  return false;
 }
 
 function emit(channel, payload) {
@@ -262,7 +371,7 @@ function setConfig(patch) {
   // chance limpia a los pedidos que estaban en backoff o en error.
   resetAttempts();
   // Pausa o cola apagada: sus errores no quedan colgados como si fueran de ahora.
-  limpiarColasApagadas(cfg);
+  limpiarColasApagadas(cfg, { pausa: true });
   reschedule(cfg);
   return cfg;
 }
@@ -430,8 +539,8 @@ async function tickDobble(manual = false) {
   if (busyDobble) return { ok: false, error: 'Ya hay un ciclo Dobble en curso.' };
   const cfg = getConfig();
   if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
-  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
-  if (!cfg.dobbleActive) { limpiarColasApagadas(cfg); return { ok: false, skipped: true }; }
+  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
+  if (!cfg.dobbleActive) { limpiarColasApagadas(cfg, { pausa: false }); return { ok: false, skipped: true }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
 
   busyDobble = true;
@@ -443,6 +552,7 @@ async function tickDobble(manual = false) {
     for (const order of orders) {
       const id = String(order.id);
       if (shouldSkip('dobble', id, now)) continue; // en error o esperando backoff
+      if (ocupado('dobble', id)) continue; // su marca en la web está en vuelo
       // Ya armado pero sin marcar en la web: solo se reintenta marcar.
       if (await remarcarSiFalta('dobble', id)) continue;
       // Mazo NUESTRO (origen 'catalogo'): copiar el PDF ya armado, sin bajar nada
@@ -535,8 +645,8 @@ async function tickRotulos(manual = false) {
   if (busyRotulos) return { ok: false, error: 'Ya hay un ciclo de rótulos en curso.' };
   const cfg = getConfig();
   if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
-  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
-  if (!cfg.rotulosActive) { limpiarColasApagadas(cfg); return { ok: false, skipped: true }; }
+  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
+  if (!cfg.rotulosActive) { limpiarColasApagadas(cfg, { pausa: false }); return { ok: false, skipped: true }; }
   if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
 
   busyRotulos = true;
@@ -550,6 +660,7 @@ async function tickRotulos(manual = false) {
     for (const order of orders) {
       const id = String(order.id);
       if (shouldSkip('rotulos', id, now)) continue; // en error o esperando backoff
+      if (ocupado('rotulos', id)) continue; // su marca en la web está en vuelo
       // Ya armado pero sin marcar en la web: solo se reintenta marcar.
       if (await remarcarSiFalta('rotulos', id)) continue;
       const entry = inFlightRotulos.get(id);
@@ -578,11 +689,13 @@ async function tickRotulos(manual = false) {
 //  2) Temporal: borra del disco cualquier carpeta de pedido más vieja que el
 //     corte (por mtime) —incluye pedidos interrumpidos o a medio bajar—, salvo
 //     las que están EN VUELO ahora mismo.
-async function retentionSweep(cfgArg) {
+// `now` se puede pasar (tests). "N días" = se borra lo que tiene N días o más:
+// con 0, todo lo que ya está hecho (incluido lo de este mismo milisegundo).
+async function retentionSweep(cfgArg, { now = Date.now() } = {}) {
   const c = cfgArg || getConfig();
   if (!configStore.isLaRecta(c)) return;
   const days = Number.isFinite(c.retentionDays) ? c.retentionDays : 7;
-  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
 
   // 1) Bucket (ledger de pedidos procesados).
   const canBucket = !!(c.supabaseUrl && c.serviceKey);
@@ -642,7 +755,10 @@ async function retentionSweep(cfgArg) {
     for (const dir of dirs) {
       let mtime = 0;
       try { mtime = fs.statSync(dir).mtimeMs; } catch (_) { continue; }
-      if (mtime > cutoff) continue;
+      // mtimeMs trae fracción de milisegundo y Date.now() no: una carpeta escrita
+      // en este mismo milisegundo daba "más nueva que ahora" y no se borraba
+      // con 0 días. Se compara en milisegundos enteros.
+      if (Math.floor(mtime) > cutoff) continue;
       if (enVuelo.includes(path.resolve(dir))) continue; // no tocar lo que está en vuelo
       try { fs.rmSync(dir, { recursive: true, force: true }); limpiadas += 1; } catch (_) { /* ignore */ }
     }
@@ -678,7 +794,7 @@ async function tick(manual = false) {
   if (!configStore.isLaRecta(cfg)) {
     return { ok: false, error: 'Esta PC no está en modo La Recta.' };
   }
-  if (!manual && !cfg.activo) { limpiarColasApagadas(cfg); return { ok: false, error: 'Servicio en pausa.' }; }
+  if (!manual && !cfg.activo) return { ok: false, error: 'Servicio en pausa.' };
   if (!cfg.supabaseUrl || !cfg.serviceKey) {
     log('Falta URL o service key.', 'warn');
     return { ok: false, error: 'Falta URL o service key.' };
@@ -694,6 +810,7 @@ async function tick(manual = false) {
     for (const order of orders) {
       const id = String(order.id);
       if (shouldSkip('fotos', id, now)) continue; // en error o esperando backoff
+      if (ocupado('fotos', id)) continue; // su marca en la web está en vuelo
       // Ya armado pero sin marcar en la web: solo se reintenta marcar (no se
       // vuelven a bajar las fotos ni a armar las hojas).
       if (await remarcarSiFalta('fotos', id)) continue;
@@ -741,8 +858,12 @@ function reschedule(cfg) {
 
 function start(browserWin) {
   win = browserWin;
+  // Pedidos armados que quedaron sin marcar antes de cerrar la app: la primera
+  // vuelta intenta marcarlos (no los rearma).
+  cargarSinMarcar();
   const cfg = getConfig();
   status({ activo: cfg.activo, pollSeconds: cfg.pollSeconds });
+  emitErrored();
   reschedule(cfg);
 }
 
@@ -805,11 +926,13 @@ async function orderBuilt(payload) {
   }
 
   const cfg = getConfig();
-  inFlight.delete(id);
-  // Fotos retenidas N días antes de borrar del bucket (retener: true).
+  // Fotos retenidas N días antes de borrar del bucket (retener: true). El
+  // in-flight se libera recién cuando la marca resolvió (bien o mal): mientras
+  // tanto el poll no lo vuelve a mandar a armar.
   const r = await marcarProcesado('fotos', id, {
     numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
   });
+  inFlight.delete(id);
   if (!r.ok) {
     log(`Pedido ${entry?.numero || id}: hojas armadas pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -843,10 +966,10 @@ async function dobbleOrderBuilt(payload) {
   }
 
   const cfg = getConfig();
-  inFlightDobble.delete(id);
   const r = await marcarProcesado('dobble', id, {
     numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
   });
+  inFlightDobble.delete(id); // recién ahora: la marca ya resolvió
   if (!r.ok) {
     log(`Pedido busca2 ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -876,9 +999,9 @@ async function rotuloOrderBuilt(payload) {
     return { ok: true };
   }
 
-  inFlightRotulos.delete(id);
   // Rótulos no baja nada del bucket (receta inline) → no hay original que retener.
   const r = await marcarProcesado('rotulos', id, { numero: entry?.numero });
+  inFlightRotulos.delete(id); // recién ahora: la marca ya resolvió
   if (!r.ok) {
     log(`Pedido de rótulos ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');

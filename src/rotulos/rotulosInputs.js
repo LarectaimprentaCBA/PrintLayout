@@ -1,0 +1,97 @@
+// Carga de lo que necesita una plancha de rótulos: modelo, arte por tamaño y
+// tipografía. Separado de planchaJob.js (que arrastra el motor de PDF) para
+// poder probarlo en node con la API inyectada.
+//
+// Los errores llevan un CÓDIGO FIJO de motivo (err.code). Los pedidos de la web
+// avisan una vez por pedido y código: si el pedido falla porque el modelo no
+// existe y después (ya publicado el modelo) falla por la tipografía, son dos
+// avisos distintos.
+//   API_NO_DISPONIBLE      la app no tiene la API de rótulos (no debería pasar)
+//   MODELOS_NO_DISPONIBLES no se pudo leer la lista de modelos
+//   MODELO_INEXISTENTE     el modelo del pedido no está en esta PC
+//   FUENTE                 (estricto) hay nombre y la tipografía no se pudo cargar
+//   ARTE                   (estricto) el modelo tiene el tamaño y su arte no se pudo leer
+//
+// `estricto` lo usan los pedidos automáticos: ahí un PDF sin el nombre o sin el
+// arte se entregaría mal sin que nadie lo vea, así que es un error. A mano (la
+// pantalla de rótulos) sigue como siempre: lo que falta se ve en la vista.
+
+import { planchaCeldas } from './planchas.js';
+
+export const fallo = (code, message) => Object.assign(new Error(message), { code });
+
+// Cache de familias de fuente cargadas como FontFace (por fontId) para no
+// re-registrarlas en cada armado/impresión.
+const fontFamilyCache = new Map();
+
+export async function ensureFamily(api, fontId) {
+  if (!fontId || !api) return null;
+  if (fontFamilyCache.has(fontId)) return fontFamilyCache.get(fontId);
+  let r = null;
+  try { r = await api.readFont(fontId); } catch { r = null; }
+  if (!r?.ok) return null;
+  const fam = `PLRot_${fontId}`;
+  try {
+    const buf = await fetch(r.dataUrl).then((x) => x.arrayBuffer());
+    const face = new FontFace(fam, buf);
+    await face.load();
+    document.fonts.add(face);
+    fontFamilyCache.set(fontId, fam);
+    return fam;
+  } catch {
+    return null;
+  }
+}
+
+// Saneo mínimo de una caja {x,y,w,h,rotation} con NaN (datos viejos).
+export function sanitizeBox(box) {
+  if (!box) return box;
+  if ([box.x, box.y, box.w, box.h].every(Number.isFinite)) return box;
+  const num = (v, d) => (Number.isFinite(v) ? v : d);
+  return { ...box, x: num(box.x, 0), y: num(box.y, 0), w: num(box.w, 2), h: num(box.h, 1) };
+}
+
+// Tamaños que USA una plancha (en orden de aparición).
+export function planchaUsedSizes(planchaId) {
+  const seen = new Set(); const list = [];
+  for (const c of planchaCeldas(planchaId).celdas) if (!seen.has(c.size)) { seen.add(c.size); list.push(c.size); }
+  return list;
+}
+
+// Carga modelo + arte + fuente para una receta. Devuelve, por tamaño presente,
+// el arte (dataUrl) + su textBox EFECTIVO (override de la plancha o el del
+// modelo). Lo usan tanto los PNG de pantalla como el PDF impreso.
+// `api`: la de window.printlayout.rotulos (se puede inyectar en tests).
+export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } = {}) {
+  const api = apiIn !== undefined ? apiIn : (typeof window !== 'undefined' ? window.printlayout?.rotulos : null);
+  if (!api) throw fallo('API_NO_DISPONIBLE', 'API de rótulos no disponible.');
+  let models;
+  try {
+    models = await api.modelsList();
+  } catch (err) {
+    throw fallo('MODELOS_NO_DISPONIBLES', `No se pudo leer la lista de modelos de rótulos (${err?.message || err}).`);
+  }
+  const model = (Array.isArray(models) ? models : []).find((m) => m.id === spec.modeloId);
+  if (!model) throw fallo('MODELO_INEXISTENTE', 'El modelo de rótulos ya no existe.');
+
+  const usedSizes = planchaUsedSizes(spec.planchaId);
+  const drawBox = !model.arteIncluyeRecuadro && !spec.noBox;
+  const family = await ensureFamily(api, spec.fontId);
+  if (estricto && !family && String(spec.text ?? '').trim().length > 0) {
+    throw fallo('FUENTE', `No se pudo cargar la tipografía del pedido (${spec.fontId || 'sin tipografía'}) en esta PC: el nombre saldría sin letra.`);
+  }
+
+  const sizesInput = {};
+  for (const size of usedSizes) {
+    const s = model.sizes?.[size];
+    if (!s?.artePath || !s?.textBox) continue; // tamaño que el modelo no tiene
+    let arteDataUrl = null;
+    try { const r = await api.readImage({ modelId: model.id, arteFile: s.arteFile }); if (r?.ok) arteDataUrl = r.dataUrl; } catch { /* noop */ }
+    if (estricto && !arteDataUrl) {
+      throw fallo('ARTE', `No se pudo leer el arte del tamaño "${size}" del modelo "${model.nombre || model.id}" en esta PC.`);
+    }
+    const textBox = sanitizeBox(spec.boxOverrides?.[size] || s.textBox);
+    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox };
+  }
+  return { model, family, usedSizes, drawBox, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
+}

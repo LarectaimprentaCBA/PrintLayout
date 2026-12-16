@@ -18,40 +18,14 @@ import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize } fro
 import { makeCanvasMeasure, drawRotuloOverlay } from './drawOverlay.js';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { buildRotulosPlanchaPdf, centerCoverRect } from './exportRotulos.js';
+import { loadRotulosInputs, planchaUsedSizes, fallo } from './rotulosInputs.js';
+
+// Siguen exportándose desde acá (los usaban otros archivos).
+export { loadRotulosInputs, planchaUsedSizes };
 
 const LINE_HEIGHT = 1.15;
 const MIN_PT = 3;
 const MAX_PT = 120;
-
-// Cache de familias de fuente cargadas como FontFace (por fontId) para no
-// re-registrarlas en cada armado/impresión.
-const fontFamilyCache = new Map();
-
-async function ensureFamily(api, fontId) {
-  if (!fontId || !api) return null;
-  if (fontFamilyCache.has(fontId)) return fontFamilyCache.get(fontId);
-  const r = await api.readFont(fontId);
-  if (!r?.ok) return null;
-  const fam = `PLRot_${fontId}`;
-  try {
-    const buf = await fetch(r.dataUrl).then((x) => x.arrayBuffer());
-    const face = new FontFace(fam, buf);
-    await face.load();
-    document.fonts.add(face);
-    fontFamilyCache.set(fontId, fam);
-    return fam;
-  } catch {
-    return null;
-  }
-}
-
-// Saneo mínimo de una caja {x,y,w,h,rotation} con NaN (datos viejos).
-function sanitizeBox(box) {
-  if (!box) return box;
-  if ([box.x, box.y, box.w, box.h].every(Number.isFinite)) return box;
-  const num = (v, d) => (Number.isFinite(v) ? v : d);
-  return { ...box, x: num(box.x, 0), y: num(box.y, 0), w: num(box.w, 2), h: num(box.h, 1) };
-}
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -60,13 +34,6 @@ function loadImage(src) {
     img.onerror = reject;
     img.src = src;
   });
-}
-
-// Tamaños que USA una plancha (en orden de aparición).
-export function planchaUsedSizes(planchaId) {
-  const seen = new Set(); const list = [];
-  for (const c of planchaCeldas(planchaId).celdas) if (!seen.has(c.size)) { seen.add(c.size); list.push(c.size); }
-  return list;
 }
 
 // Template compatible con el editor. celdas llevan `size` extra (buildPdf lo
@@ -90,32 +57,6 @@ export function buildRotulosTemplate(planchaId, spec) {
     cellBorderLineMm: 0,
     rotulos: { ...spec, planchaId }, // la receta completa para re-editar/imprimir
   };
-}
-
-// Carga modelo + arte + fuente para una receta. Devuelve, por tamaño presente,
-// el arte (dataUrl) + su textBox EFECTIVO (override de la plancha o el del
-// modelo). Lo usan tanto los PNG de pantalla como el PDF impreso.
-export async function loadRotulosInputs(spec) {
-  const api = typeof window !== 'undefined' ? window.printlayout?.rotulos : null;
-  if (!api) throw new Error('API de rótulos no disponible.');
-  const models = await api.modelsList();
-  const model = (Array.isArray(models) ? models : []).find((m) => m.id === spec.modeloId);
-  if (!model) throw new Error('El modelo de rótulos ya no existe.');
-
-  const usedSizes = planchaUsedSizes(spec.planchaId);
-  const drawBox = !model.arteIncluyeRecuadro && !spec.noBox;
-  const family = await ensureFamily(api, spec.fontId);
-
-  const sizesInput = {};
-  for (const size of usedSizes) {
-    const s = model.sizes?.[size];
-    if (!s?.artePath || !s?.textBox) continue; // tamaño que el modelo no tiene
-    let arteDataUrl = null;
-    try { const r = await api.readImage({ modelId: model.id, arteFile: s.arteFile }); if (r?.ok) arteDataUrl = r.dataUrl; } catch { /* noop */ }
-    const textBox = sanitizeBox(spec.boxOverrides?.[size] || s.textBox);
-    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox };
-  }
-  return { model, family, usedSizes, drawBox, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
 }
 
 // Resuelve líneas + tamaño de fuente para un tamaño (igual que el preview 2C).
@@ -194,8 +135,10 @@ export async function buildRotulosSheet(spec) {
 
 // PDF IMPRESO con el motor probado. `qr` es opcional: si no se pasa, lo arma con
 // la config del server QR + el qrId de la plancha.
-export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true } = {}) {
-  const inputs = await loadRotulosInputs(spec);
+// `estricto` (pedidos de la web): sin tipografía o sin arte es un error con su
+// código (ver rotulosInputs.js), y una falla del motor sale como MOTOR_PDF.
+export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estricto = false } = {}) {
+  const inputs = await loadRotulosInputs(spec, { estricto });
   const sizes = {};
   for (const size of inputs.usedSizes) {
     const si = inputs.sizesInput[size];
@@ -215,11 +158,16 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true } = {}) 
       : null;
   }
 
-  return buildRotulosPlanchaPdf({
-    model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
-    family: inputs.family,
-    color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, boxPadMm: spec.boxPadMm,
-    text: spec.text, lineModes: spec.lineModes, outline: spec.outline, textScales: spec.textScales,
-    planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
-  });
+  try {
+    return await buildRotulosPlanchaPdf({
+      model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
+      family: inputs.family,
+      color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, boxPadMm: spec.boxPadMm,
+      text: spec.text, lineModes: spec.lineModes, outline: spec.outline, textScales: spec.textScales,
+      planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
+    });
+  } catch (err) {
+    if (err && typeof err.code === 'string' && /^[A-Z_]+$/.test(err.code)) throw err;
+    throw fallo('MOTOR_PDF', `No se pudo generar el PDF de la plancha (${err?.message || err}).`);
+  }
 }

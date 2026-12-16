@@ -499,7 +499,7 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                 )}
                 {Array.isArray(status?.errored) && status.errored.length > 0 && (
                   <div className="mt-1 text-amber-300">
-                    ⚠ {status.errored.length} pedido(s) con error — pausados para no reintentar en loop.
+                    ⚠ {status.errored.length} pedido(s) con error{status?.activo === false ? ' (de la última búsqueda a mano)' : ''} — pausados para no reintentar en loop.
                     Corregí la config (p. ej. mapeá el mazo→PDF que falte) y apretá “Buscar ahora”.
                   </div>
                 )}
@@ -542,6 +542,9 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
             type="button"
             onClick={pollNow}
             disabled={polling || !loaded}
+            title={status?.activo === false
+              ? 'Con el servicio en pausa, busca y procesa UNA vez (no se reanuda). Los pedidos con error de esta búsqueda se ven arriba.'
+              : 'Busca pedidos ya y reintenta los que estaban esperando o en error.'}
             className="rounded border border-ink-700 px-3 py-1 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-40"
           >
             {polling ? 'Buscando…' : 'Buscar ahora'}

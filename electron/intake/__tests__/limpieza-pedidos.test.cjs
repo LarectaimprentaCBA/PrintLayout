@@ -11,6 +11,11 @@
 //   D) avisos de rótulos: se olvidan al procesarse o al dejar de venir (y si
 //      vuelve a fallar, se avisa de nuevo); se agrupan por un código FIJO de
 //      motivo, no por el texto (que trae números que cambian).
+//   E) carrera: un pedido con la marca en vuelo (o recién marcada) no se
+//      vuelve a armar, en las 3 colas; F) cada motivo conocido de rótulos con
+//      su código; G) "Buscar ahora" en pausa muestra sus errores; H) apagar una
+//      cola olvida los avisos; I) marca aplicada con la respuesta perdida →
+//      "quedó marcado"; J) "sin marcar" sobrevive a un reinicio.
 //
 // Correr:  npm run test:limpieza-pedidos
 
@@ -51,7 +56,10 @@ const pend = { fotos: [], dobble: [], rotulos: [] };
 const marcados = { fotos: [], dobble: [], rotulos: [] };
 const fallaMarca = { fotos: 0, dobble: 0, rotulos: 0 }; // cuántas veces más falla marcar
 const bajadas = [];
+const frenarMarca = { fotos: null, dobble: null, rotulos: null }; // promesa: la marca espera (y si rechaza, falla)
+const frenarLista = { fotos: null, dobble: null, rotulos: null }; // promesa: la lista se baja y espera
 const marcar = (cola) => async (_cfg, id) => {
+  if (frenarMarca[cola]) await frenarMarca[cola];
   if (fallaMarca[cola] > 0) { fallaMarca[cola] -= 1; throw new Error('la web no contestó (timeout)'); }
   marcados[cola].push(String(id));
   return true;
@@ -63,9 +71,9 @@ const configStub = {
   MIN_POLL: 15, DEFAULTS: {},
 };
 const supaStub = {
-  listPendingOrders: async () => pend.fotos.map((o) => ({ ...o })),
-  listPendingDobble: async () => pend.dobble.map((o) => ({ ...o })),
-  listPendingRotulos: async () => pend.rotulos.map((o) => ({ ...o })),
+  listPendingOrders: async () => { const l = pend.fotos.map((o) => ({ ...o })); if (frenarLista.fotos) await frenarLista.fotos; return l; },
+  listPendingDobble: async () => { const l = pend.dobble.map((o) => ({ ...o })); if (frenarLista.dobble) await frenarLista.dobble; return l; },
+  listPendingRotulos: async () => { const l = pend.rotulos.map((o) => ({ ...o })); if (frenarLista.rotulos) await frenarLista.rotulos; return l; },
   downloadObject: async (_c, p) => { bajadas.push(p); return Buffer.from([0xff, 0xd8, 0xff]); },
   downloadDobbleObject: async (_c, p) => { bajadas.push(p); return Buffer.from('{}'); },
   markProcessed: marcar('fotos'),
@@ -265,7 +273,7 @@ async function main() {
     },
     qrcut: { ensureBaseCut: async () => ({ ok: true }) },
     buildTemplate: () => ({ cutId: 'p1', cortes: [], pageWidthMm: 320, pageHeightMm: 450, markMarginMm: 10 }),
-    buildPdf: () => fabricar(),
+    buildPdf: (sp) => fabricar(sp),
     repeatPdfPage,
     markType: 0,
     getBladeOffsetMm: () => 0,
@@ -322,8 +330,11 @@ async function main() {
   await service.pollNow(); await despachar();
   ok(marcados.rotulos.includes('d-1'), 'arreglado: se procesa');
   ok(handler.avisosRegistrados() === 0, 'procesado OK → registro de avisos limpio');
+  pend.rotulos = []; // marcado: la web deja de traerlo…
+  await service.pollCycle(); await despachar();
+  pend.rotulos = [pedido.rotulos('d-1')]; // …y después lo vuelve a dejar pendiente
   fabricar = async () => dos;
-  await service.pollNow(); await despachar(); // (la web lo volvió a dejar pendiente)
+  await service.pollNow(); await despachar();
   ok(sinArmar('PR-Rd-1').length === 2, 'vuelve a fallar por lo mismo → se notifica de nuevo');
   // D3) Deja de venir → registro limpio; vuelve fallando → avisa de nuevo.
   pend.rotulos = [];
@@ -358,6 +369,186 @@ async function main() {
   ok(sinArmar('PR-Rd-4').length === 2 && /tipografia_id/.test(sinArmar('PR-Rd-4')[1].body), 'otro motivo (falta tipografía) → otra notificación');
   pend.rotulos = [];
   await service.pollCycle(); await despachar();
+
+  // ---------------------------------------------------------------- E
+  console.log('\nE) Carrera: un pedido no se arma dos veces mientras (o justo después de) se marca');
+  const portero = () => { let abrir; const p = new Promise((r) => { abrir = r; }); return { p, abrir }; };
+  const armar = {
+    fotos: (id, ok = true) => service.orderBuilt({ id, ok, built: 1, delivered: 1 }),
+    dobble: (id, ok = true) => service.dobbleOrderBuilt({ id, ok, pages: 6, expectedPages: 6 }),
+    rotulos: (id, ok = true) => service.rotuloOrderBuilt({ id, ok }),
+  };
+  for (const cola of ['fotos', 'dobble', 'rotulos']) {
+    // E1) La marca está en vuelo (lenta) y llega una vuelta, aunque pasen más de
+    //     5 minutos (el vencimiento del "en vuelo").
+    const id1 = `e1-${cola}`;
+    pend[cola] = [pedido[cola](id1)];
+    await service.pollCycle();
+    const g1 = portero(); frenarMarca[cola] = g1.p;
+    const p1 = armar[cola](id1);
+    await new Promise((r) => setImmediate(r));
+    adelantar(6 * 60 * 1000);
+    await service.pollCycle();
+    ok(readyDe(READY[cola], id1).length === 1, `${cola}: marca en vuelo + vuelta del poll (aun pasados 5 min) → NO se vuelve a armar`);
+    g1.abrir(); frenarMarca[cola] = null;
+    const r1 = await p1;
+    ok(r1.ok && marcados[cola].includes(id1), `${cola}: la marca termina bien`);
+    pend[cola] = []; await service.pollCycle();
+
+    // E2) La vuelta bajó la lista ANTES de que se marcara y llega al pedido
+    //     cuando la marca ya terminó.
+    const id2 = `e2-${cola}`;
+    pend[cola] = [pedido[cola](id2)];
+    await service.pollCycle();
+    const gl = portero(); frenarLista[cola] = gl.p;
+    const vuelta = service.pollCycle(); // baja la lista (con id2) y espera
+    await new Promise((r) => setTimeout(r, 20));
+    const r2 = await armar[cola](id2); // la marca sale bien mientras tanto
+    gl.abrir(); frenarLista[cola] = null;
+    await vuelta;
+    ok(r2.ok && readyDe(READY[cola], id2).length === 1, `${cola}: lista bajada antes + marca terminada → NO se vuelve a armar`);
+    pend[cola] = []; await service.pollCycle();
+
+    // E3) La marca lenta FALLA: mientras está en vuelo no se toca; al fallar
+    //     pasa a "sin marcar" sin hueco, y después solo se remarca.
+    const id3 = `e3-${cola}`;
+    pend[cola] = [pedido[cola](id3)];
+    await service.pollCycle();
+    const g3 = portero();
+    frenarMarca[cola] = g3.p.then(() => { throw new Error('la web no contestó (timeout)'); });
+    frenarMarca[cola].catch(() => {});
+    const p3 = armar[cola](id3);
+    await new Promise((r) => setImmediate(r));
+    await service.pollCycle();
+    g3.abrir();
+    const r3 = await p3; frenarMarca[cola] = null;
+    await service.pollCycle();
+    ok(r3.ok === false && readyDe(READY[cola], id3).length === 1, `${cola}: marca lenta que falla → no se rearmó ni durante ni después`);
+    ok(enPanel(cola, id3), `${cola}: queda "armado, sin marcar" en el panel`);
+    adelantar(61 * 1000);
+    await service.pollCycle();
+    ok(marcados[cola].includes(id3) && readyDe(READY[cola], id3).length === 1, `${cola}: la vuelta siguiente solo lo marca`);
+    pend[cola] = []; await service.pollCycle();
+  }
+
+  // ---------------------------------------------------------------- F
+  console.log('\nF) Cada motivo conocido tiene su código (no todo es "ARMADO")');
+  const { loadRotulosInputs } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'rotulos', 'rotulosInputs.js')).href);
+  const { planchaCeldas } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'rotulos', 'planchas.js')).href);
+  const tamanos = [...new Set(planchaCeldas('plancha1').celdas.map((c) => c.size))];
+  const modelo = {
+    id: 'm1', nombre: 'Modelo 1', arteIncluyeRecuadro: false,
+    sizes: Object.fromEntries(tamanos.map((t) => [t, { artePath: `a-${t}.png`, arteFile: `a-${t}.png`, textBox: { x: 1, y: 1, w: 10, h: 5 }, wPx: 100, hPx: 100, cutMm: { w: 20, h: 20 } }])),
+  };
+  let hayModelo = false, hayFuente = false, hayArte = true;
+  const apiRot = {
+    modelsList: async () => (hayModelo ? [modelo] : []),
+    readFont: async () => ({ ok: hayFuente, dataUrl: 'data:font/ttf;base64,' }),
+    readImage: async () => (hayArte ? { ok: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } : { ok: false }),
+  };
+  const spec = { planchaId: 'plancha1', modeloId: 'm1', fontId: 'f1', text: 'Juan' };
+  const codigo = async (fn) => { try { await fn(); return 'sin error'; } catch (e) { return e.code || `(sin código) ${e.message}`; } };
+  ok(await codigo(() => loadRotulosInputs(spec, { estricto: true, api: null })) === 'API_NO_DISPONIBLE', 'sin API → API_NO_DISPONIBLE');
+  ok(await codigo(() => loadRotulosInputs(spec, { estricto: true, api: { ...apiRot, modelsList: async () => { throw new Error('disco'); } } })) === 'MODELOS_NO_DISPONIBLES', 'no se puede leer la lista de modelos → MODELOS_NO_DISPONIBLES');
+  ok(await codigo(() => loadRotulosInputs(spec, { estricto: true, api: apiRot })) === 'MODELO_INEXISTENTE', 'el modelo no está → MODELO_INEXISTENTE');
+  hayModelo = true;
+  ok(await codigo(() => loadRotulosInputs(spec, { estricto: true, api: apiRot })) === 'FUENTE', 'hay nombre y la tipografía no carga → FUENTE');
+  ok(await codigo(() => loadRotulosInputs(spec, { estricto: false, api: apiRot })) === 'sin error', '…a mano (no estricto) sigue como siempre');
+  hayArte = false;
+  ok(await codigo(() => loadRotulosInputs({ ...spec, text: '' }, { estricto: true, api: apiRot })) === 'ARTE', 'el arte de un tamaño no se puede leer → ARTE');
+  hayArte = true;
+  ok(await codigo(() => loadRotulosInputs({ ...spec, text: '' }, { estricto: true, api: apiRot })) === 'sin error', 'con todo en su lugar (sin nombre) → sin error');
+  // El escenario de la orden: falla por el modelo, Mariano lo publica, falla
+  // por la tipografía → DOS notificaciones.
+  hayModelo = false; hayFuente = false;
+  fabricar = async (sp) => { await loadRotulosInputs(sp, { estricto: true, api: apiRot }); return uno; };
+  pend.rotulos = [pedido.rotulos('f-1')];
+  await service.pollNow(); await despachar();
+  ok(sinArmar('PR-Rf-1').length === 1 && /modelo de rótulos ya no existe/.test(sinArmar('PR-Rf-1')[0].body), 'falla porque el modelo no existe → avisa');
+  hayModelo = true; // Mariano publica el modelo
+  await service.pollNow(); await despachar();
+  ok(sinArmar('PR-Rf-1').length === 2 && /tipografía/.test(sinArmar('PR-Rf-1')[1].body), 'publicado el modelo, falla por la tipografía → avisa de nuevo (otro código)');
+  await service.pollNow(); await despachar();
+  ok(sinArmar('PR-Rf-1').length === 2, '…y la tipografía otra vez no repite');
+  ok(!marcados.rotulos.includes('f-1'), '…y no se marca procesado');
+  pend.rotulos = []; await service.pollCycle(); await despachar();
+  fabricar = async () => uno;
+
+  // ---------------------------------------------------------------- G
+  console.log('\nG) "Buscar ahora" con el servicio en pausa: procesa y sus errores se ven en el panel');
+  service.setConfig({ activo: false });
+  ok(errored().length === 0, 'en pausa, panel vacío');
+  pend.rotulos = [{ ...pedido.rotulos('g-cant'), cantidad: 0 }, pedido.rotulos('g-ok')];
+  await service.pollNow(); await despachar();
+  ok(marcados.rotulos.includes('g-ok'), '"Buscar ahora" en pausa procesa los pedidos buenos');
+  ok(enPanel('rotulos', 'g-cant'), '…y el que tiene error aparece en el panel');
+  service.setConfig({ activo: true });
+  pend.rotulos = []; await service.pollCycle(); await despachar();
+
+  // ---------------------------------------------------------------- H
+  console.log('\nH) Apagar una cola también olvida qué notificaciones sonaron');
+  pend.rotulos = [{ ...pedido.rotulos('h-1'), tipografia_id: null }];
+  await service.pollCycle(); await despachar();
+  ok(sinArmar('PR-Rh-1').length === 1, 'falla (falta tipografía) → una notificación');
+  service.setConfig({ rotulosActive: false }); await despachar();
+  ok(ev('intake:orders-gone').some((p) => p.cola === 'rotulos' && p.apagada && p.ids.includes('h-1')), 'al apagar, el main avisa a la pantalla con sus pedidos');
+  ok(handler.avisosRegistrados() === 0, '…y la pantalla olvida los avisos');
+  service.setConfig({ rotulosActive: true });
+  await service.pollCycle(); await despachar();
+  ok(sinArmar('PR-Rh-1').length === 2, 'al prenderla y fallar igual → avisa de nuevo (igual que la cantidad inválida)');
+  pend.rotulos = []; await service.pollCycle(); await despachar();
+
+  // ---------------------------------------------------------------- I
+  console.log('\nI) La marca se aplicó pero se perdió la respuesta → se avisa "quedó marcado"');
+  pend.rotulos = [pedido.rotulos('i-r')];
+  fallaMarca.rotulos = 1;
+  await service.pollCycle(); await despachar();
+  ok(enPanel('rotulos', 'i-r') && notifsDe('Pedido de rótulos sin marcar', 'PR-Ri-r').length === 1, 'rótulos: "no se pudo marcar"');
+  const procesadoAntes = notifsDe('Pedido de rótulos procesado', 'PR-Ri-r').length;
+  pend.rotulos = []; // en la web SÍ quedó marcado
+  await service.pollCycle(); await despachar();
+  ok(hechos('rotulos', 'i-r').some((p) => p.remarcado), 'rótulos: deja de venir → el main avisa "quedó marcado"');
+  ok(notifsDe('Pedido de rótulos procesado', 'PR-Ri-r').length === procesadoAntes + 1 && /marcado/.test(toasts.at(-1)?.text || ''), `rótulos: toast "${toasts.at(-1)?.text}"`);
+  ok(!enPanel('rotulos', 'i-r') && handler.avisosRegistrados() === 0, 'rótulos: sale del panel y de los avisos');
+  pend.fotos = [pedido.fotos('i-f')];
+  await service.pollCycle();
+  fallaMarca.fotos = 1;
+  await service.orderBuilt({ id: 'i-f', ok: true, built: 1, delivered: 1 });
+  pend.fotos = [];
+  await service.pollCycle();
+  ok(hechos('fotos', 'i-f').some((p) => p.remarcado) && !enPanel('fotos', 'i-f'), 'fotos: igual (aviso "quedó marcado" y sale del panel)');
+
+  // ---------------------------------------------------------------- J
+  console.log('\nJ) "Sin marcar" sobrevive a un reinicio: al arrancar se marca, no se rearma');
+  pend.rotulos = [pedido.rotulos('j-r')];
+  pend.fotos = [pedido.fotos('j-f')];
+  await service.pollCycle(); await despachar();
+  fallaMarca.fotos = 1;
+  await service.orderBuilt({ id: 'j-f', ok: true, built: 1, delivered: 1 });
+  ok(!marcados.fotos.includes('j-f'), 'fotos j-f: armado pero sin marcar');
+  // rótulos j-r: el manejador ya lo armó y la marca… falla
+  fallaMarca.rotulos = 1;
+  pend.rotulos = [pedido.rotulos('j-r2')];
+  await service.pollCycle(); await despachar();
+  pend.rotulos = [pedido.rotulos('j-r'), pedido.rotulos('j-r2')];
+  const archivo = path.join(TMP, 'intake-sin-marcar.json');
+  const guardado = JSON.parse(fs.readFileSync(archivo, 'utf8'));
+  ok(guardado.some((s) => s.cola === 'fotos' && s.id === 'j-f') && guardado.some((s) => s.cola === 'rotulos' && s.id === 'j-r2'), `se guardó en disco (${guardado.map((s) => s.cola + ':' + s.id).join(', ')})`);
+  const readyAntes = { f: readyDe(READY.fotos, 'j-f').length, r: readyDe(READY.rotulos, 'j-r2').length };
+  const bajadasJ = bajadas.filter((p) => p.startsWith('f/j-f/')).length;
+  // "Reinicio": se carga el servicio de cero (mapas vacíos) y arranca.
+  delete require.cache[require.resolve('../service.cjs')];
+  const service2 = require('../service.cjs');
+  service2.start(fakeWin);
+  ok(enPanel('fotos', 'j-f') && enPanel('rotulos', 'j-r2'), 'al arrancar, el panel los muestra como "armado, sin marcar"');
+  await service2.pollCycle();
+  ok(marcados.fotos.includes('j-f') && marcados.rotulos.includes('j-r2'), 'la primera vuelta los marca');
+  ok(readyDe(READY.fotos, 'j-f').length === readyAntes.f && readyDe(READY.rotulos, 'j-r2').length === readyAntes.r, 'y NO los vuelve a mandar a armar');
+  ok(bajadas.filter((p) => p.startsWith('f/j-f/')).length === bajadasJ, 'ni vuelve a bajar las fotos');
+  ok(JSON.parse(fs.readFileSync(archivo, 'utf8')).length === 0, 'el archivo queda vacío');
+  ok(readyDe(READY.rotulos, 'j-r').length >= 1, '(el otro pedido, que no había llegado a marcarse, sigue su curso normal)');
+  pend.fotos = []; pend.rotulos = [];
+  await service2.pollCycle();
 
   // Códigos fijos del guardado.
   const malo = savePdf.saveRotuloPdf(SALIDA_ROTULOS, '1', 'x', Buffer.from('hola'), 1);

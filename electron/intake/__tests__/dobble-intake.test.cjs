@@ -138,10 +138,22 @@ async function main() {
 
   // Barrido de retención con plazo 0 → ahora sí borra del bucket y del temp.
   cfg.retentionDays = 0;
-  await service.retentionSweep();
+  // Reloj controlado: el barrido corre "un segundo después" (el temp del pedido
+  // se escribió recién; con Date.now() a secas el resultado dependía del milisegundo).
+  await service.retentionSweep(undefined, { now: Date.now() + 1000 });
   ok(Array.isArray(calls.remove[0]) && calls.remove[0].includes('uuid-abc-123/receta.json'),
     'el barrido borró los objetos del bucket dobble');
   ok(!fs.existsSync(orderDir), 'el barrido limpió el temp del pedido');
+  // Reloj FIJO (sin depender de la suerte): una carpeta escrita en el mismo
+  // milisegundo que "ahora", pero con fracción (mtimeMs = T + 0,6), con 0 días
+  // también se borra. Antes daba "más nueva que ahora" y quedaba (test intermitente).
+  const T = Math.floor(Date.now() / 1000) * 1000 - 5000;
+  const dirMismoMs = path.join(TMP, '.intake-tmp', 'dobble', 'mismo-ms');
+  fs.mkdirSync(dirMismoMs, { recursive: true });
+  fs.utimesSync(dirMismoMs, (T + 0.6) / 1000, (T + 0.6) / 1000);
+  const mt = fs.statSync(dirMismoMs).mtimeMs;
+  await service.retentionSweep(undefined, { now: T });
+  ok(mt > T && !fs.existsSync(dirMismoMs), `0 días: carpeta del mismo milisegundo (mtime ${mt} > ahora ${T}) se borra igual`);
   cfg.retentionDays = 7; // restaurar para el resto del test
 
   const markBefore = calls.mark.length;
