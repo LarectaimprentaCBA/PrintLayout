@@ -6,7 +6,12 @@
 //      no arma, no marca procesado, avisa UNA vez por pedido y valor, y el
 //      pedido sigue pendiente (Supabase / electron / config MOCKEADOS);
 //   3) el nombre del archivo lleva " x<N>" cuando hay más de una;
-//   4) el PDF sale con N páginas iguales; uno de 2 páginas da error.
+//   4) el PDF sale con N páginas iguales; uno de 2 páginas da error;
+//   5) DE PUNTA A PUNTA: servicio (main) → evento → manejador de la pantalla
+//      (src/rotulos/intakeOrder.js, el mismo que usa App.jsx) → PDF → guardado
+//      → confirmación al main → marcar procesado. Con un PDF de 2 páginas el
+//      pedido NO se marca procesado y la notificación de Windows suena una sola
+//      vez por pedido y motivo (el toast, en cada intento).
 //
 // Correr:  npm run test:rotulos-cantidad
 
@@ -79,6 +84,12 @@ async function main() {
   }
   ok(!('rotuloCantidad' in app), 'la app ya no tiene su propia regla de cantidad');
 
+  console.log('\n1b) Cómo se muestra el valor en el aviso');
+  for (const [v, esp] of [[NaN, 'no es un número'], ['', 'vacío'], ['   ', 'vacío'], ['abc', '"abc"'], ['3,5', '"3,5"'], ['3', '"3"'], [2.5, '2.5'], [11, '11'], [0, '0'], [true, 'true'], [{}, '{}'], [[2], '[2]']]) {
+    const r = validarCantidadRotulo(v);
+    ok(r.valor === esp && r.error === `cantidad de planchas inválida (${esp})`, `${typeof v === 'string' ? JSON.stringify(v) : String(v)} → (${r.valor})`);
+  }
+
   console.log('\n2) El servicio');
   service.start(fakeWin);
   const base = {
@@ -134,6 +145,21 @@ async function main() {
   const st2 = events.filter((e) => e.ch === 'intake:status' && Array.isArray(e.payload.errored)).pop();
   ok(st2 && !st2.payload.errored.some((x) => x.id === 'r-11'), '…y sale de la lista de pedidos con error');
 
+  console.log('\n2b) Un pedido inválido que deja de venir sale del panel');
+  const errored = () => (events.filter((e) => e.ch === 'intake:status' && Array.isArray(e.payload.errored)).pop() || { payload: { errored: [] } }).payload.errored;
+  ok(errored().some((x) => x.id === 'r-0'), 'antes: r-0 (cantidad 0) figura con error en el panel');
+  const r0 = pending.find((o) => o.id === 'r-0');
+  pending = pending.filter((o) => o.id !== 'r-0'); // lo marcaron procesado a mano / lo borraron
+  await service.pollNow();
+  ok(!errored().some((x) => x.id === 'r-0'), 'deja de venir → en la vuelta siguiente sale de la lista de errores');
+  ok(errored().some((x) => x.id === 'r-abc'), '…sin tocar a los otros que siguen viniendo');
+  const avR0 = avisos().filter((e) => e.payload.id === 'r-0').length;
+  pending = [...pending, r0]; // vuelve con el MISMO valor inválido
+  await service.pollNow();
+  ok(avisos().filter((e) => e.payload.id === 'r-0').length === avR0 + 1, 'vuelve con el mismo valor inválido → se avisa de nuevo');
+  ok(errored().some((x) => x.id === 'r-0'), '…y vuelve a figurar en el panel');
+  ok(!marcados.includes('r-0') && readyEv('r-0').length === 0, '…y sigue sin armarse ni marcarse');
+
   console.log('\n3) El nombre del archivo');
   ok(rotuloPdfFileName('701', 'Juan Pérez', 3) === 'PR-701 - Juan Pérez x3.pdf', `con 3: ${rotuloPdfFileName('701', 'Juan Pérez', 3)}`);
   ok(rotuloPdfFileName('702', 'Juan Pérez') === 'PR-702 - Juan Pérez.pdf', 'sin cantidad: igual que antes');
@@ -177,6 +203,84 @@ async function main() {
   ok(!!err, 'una cantidad que no es entero no se arma (error)');
   const diez = await PDFDocument.load(await app.repeatPdfPage(uno, 10));
   ok(diez.getPageCount() === 10, 'cantidad 10 → 10 páginas');
+
+  console.log('\n5) De punta a punta (servicio → pantalla → main)');
+  const { createRotuloIntakeHandler } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'rotulos', 'intakeOrder.js')).href);
+  const { writePdfSilent } = require('../save-pdf.cjs');
+  const SALIDA = path.join(TMP, 'salida-rotulos');
+  const toasts = []; const notifs = []; const guardados = [];
+  let fabricar = async () => uno;
+  // Lo mismo que hace main.cjs con 'intake:save-rotulo-pdf'.
+  const saveRotuloPdf = async (dir, numero, nombre, bytes, cantidad) => {
+    const filePath = path.join(dir, rotuloPdfFileName(numero, nombre, cantidad));
+    writePdfSilent(filePath, bytes);
+    guardados.push(filePath);
+    return { ok: true, path: filePath, fileName: path.basename(filePath) };
+  };
+  const handler = createRotuloIntakeHandler({
+    intake: {
+      getConfig: async () => ({ rotulosOutputDir: SALIDA }),
+      saveRotuloPdf,
+      rotuloOrderBuilt: (p) => service.rotuloOrderBuilt(p), // el main de verdad
+    },
+    qrcut: { ensureBaseCut: async () => ({ ok: true, existed: true }) },
+    buildTemplate: () => ({ cutId: 'plancha1', cortes: [[[0, 0], [1, 1]]], pageWidthMm: 320, pageHeightMm: 450, markMarginMm: 10 }),
+    buildPdf: (spec) => fabricar(spec),
+    repeatPdfPage: app.repeatPdfPage, // el de verdad
+    markType: 0,
+    getBladeOffsetMm: () => 0.25,
+    toast: (t) => toasts.push(t),
+    notify: (title, body) => notifs.push({ title, body }),
+  });
+  // Lo que hace App.jsx con el evento: pasárselo al manejador.
+  const correrEventos = async (id) => {
+    const evs = readyEv(id);
+    for (const e of evs.slice(correrEventos.vistos[id] || 0)) await handler(e.payload);
+    correrEventos.vistos[id] = evs.length;
+  };
+  correrEventos.vistos = {};
+  const errNotifs = () => notifs.filter((n) => n.title === 'Pedido de rótulos sin armar');
+
+  // a) La plancha sale de 2 páginas → error → no se marca procesado.
+  fabricar = async () => dosBytes;
+  pending = [...pending, { ...base, id: 'e2e-2pag', numero_presupuesto: '801', cantidad: 3 }];
+  await service.pollNow();
+  ok(readyEv('e2e-2pag').length === 1, 'el main la manda a armar (cantidad 3)');
+  await correrEventos('e2e-2pag');
+  ok(!marcados.includes('e2e-2pag'), 'PDF de 2 páginas: NO se marca procesado');
+  ok(guardados.length === 0 && !fs.existsSync(SALIDA), 'no se guardó ningún PDF');
+  ok(toasts.at(-1)?.kind === 'error' && /2 páginas, se esperaba 1/.test(toasts.at(-1).text), `toast de error: ${toasts.at(-1)?.text}`);
+  ok(errNotifs().length === 1 && /PR-801: el PDF de la plancha tiene 2 páginas/.test(errNotifs()[0].body), `una notificación de Windows: ${errNotifs()[0]?.body}`);
+  ok(events.some((e) => e.ch === 'intake:log' && /801: intento 1\/5 falló \(el PDF de la plancha tiene 2 páginas/.test(e.payload.message)), 'el main lo anota como intento fallido (1/5) y lo reintenta más tarde');
+
+  // b) Reintentos ("Buscar ahora" ×2): toast cada vez, notificación NO.
+  const nToast = toasts.filter((t) => t.kind === 'error').length;
+  for (let k = 0; k < 2; k++) { await service.pollNow(); await correrEventos('e2e-2pag'); }
+  ok(readyEv('e2e-2pag').length === 3, 'se reintentó 2 veces más');
+  ok(toasts.filter((t) => t.kind === 'error').length === nToast + 2, 'toast de error en cada intento');
+  ok(errNotifs().length === 1, `notificación de Windows: sigue siendo 1 (${errNotifs().length})`);
+  ok(!marcados.includes('e2e-2pag'), 'sigue sin marcarse procesado');
+
+  // c) Otro motivo para el mismo pedido → otra notificación (una).
+  fabricar = async () => { throw new Error('el modelo no está en el catálogo de esta PC'); };
+  for (let k = 0; k < 2; k++) { await service.pollNow(); await correrEventos('e2e-2pag'); }
+  ok(errNotifs().length === 2 && /modelo no está/.test(errNotifs()[1].body), `otro motivo: una notificación más (${errNotifs().length})`);
+
+  // d) Otro pedido con el mismo motivo → su propia notificación.
+  fabricar = async () => dosBytes;
+  pending = [...pending, { ...base, id: 'e2e-otro', numero_presupuesto: '802', cantidad: 1 }];
+  await service.pollNow(); await correrEventos('e2e-otro');
+  ok(errNotifs().length === 3 && /PR-802/.test(errNotifs()[2].body), 'otro pedido con el mismo problema: avisa (es otro pedido)');
+  ok(!marcados.includes('e2e-otro'), '…y tampoco se marca procesado');
+
+  // e) Arreglado: sale bien, se guarda con xN, 3 páginas y se marca procesado.
+  fabricar = async () => uno;
+  await service.pollNow(); await correrEventos('e2e-2pag');
+  ok(marcados.includes('e2e-2pag'), 'corregido el problema: se marca procesado');
+  const okFile = guardados.find((f) => /PR-801/.test(f));
+  ok(okFile && path.basename(okFile) === 'PR-801 - Juan Pérez x3.pdf', `archivo: ${okFile && path.basename(okFile)}`);
+  ok(okFile && (await PDFDocument.load(fs.readFileSync(okFile))).getPageCount() === 3, 'el PDF guardado tiene 3 páginas');
+  ok(notifs.some((n) => n.title === 'Pedido de rótulos procesado' && /PR-801 · 3 planchas/.test(n.body)), 'notificación de procesado con "3 planchas"');
 
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* da igual */ }
   console.log(`\nRÓTULOS CANTIDAD: ${pass} OK, ${fail} fallas`);

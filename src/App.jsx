@@ -50,6 +50,7 @@ import RotulosManagerModal from './components/RotulosManagerModal.jsx';
 import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
 import { repeatPdfPage } from './rotulos/repeatPages.js';
+import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
 import { usePaperPresets } from './hooks/usePaperPresets.js';
@@ -3618,104 +3619,26 @@ export default function App() {
     return api.onDobbleOrderReady((order) => { handleDobbleIntakeOrder(order); });
   }, [handleDobbleIntakeOrder]);
 
-  // Entrada automática de RÓTULOS (sin clic). La receta viene INLINE en la fila
-  // (no baja nada del bucket): el arte y la fuente ya están en el catálogo
-  // local/compartido de esta PC. Mapeamos la receta web → la spec del escritorio
-  // y generamos el PDF con el MISMO motor probado (buildRotulosPdfBytes: raster
-  // 600dpi, marcas L, QR, corte fijo) → guardamos en la carpeta sin diálogo → al
-  // confirmar, el main marca procesado.
-  const handleRotuloIntakeOrder = useCallback(async (order) => {
-    const id = order?.id;
-    const label = `PR-${order?.numero_presupuesto || id}`;
-    try {
-      setToast({ kind: 'info', text: `Procesando pedido de rótulos ${label}…` });
-      const cfg = await window.printlayout.intake.getConfig().catch(() => null);
-      const outDir = (cfg?.rotulosOutputDir || '').replace(/[\\/]+$/, '');
-      if (!outDir) throw new Error('No hay carpeta de salida de rótulos configurada (elegila en Pedidos).');
-
-      // overrides puede venir como objeto jsonb o como string JSON.
-      let ov = order?.overrides ?? {};
-      if (typeof ov === 'string') { try { ov = JSON.parse(ov); } catch { ov = {}; } }
-      if (!ov || typeof ov !== 'object') ov = {};
-
-      // Receta web → spec del escritorio (la MISMA que arma RotulosPlanchaModal y
-      // que consume buildRotulosPdfBytes). Claves: planchaId/modeloId/fontId/text/
-      // color + (de overrides) noBox/boxColor/boxPadMm/outline/lineModes/boxOverrides.
-      const spec = {
-        planchaId: order.plancha_id,
-        modeloId: order.modelo_id,
-        fontId: order.tipografia_id,
-        text: order.nombre || '',
-        color: order.color || '#000000',
-        noBox: !!ov.noBox,
-        boxColor: ov.boxColor || '#ffffff',
-        // objeto {grande,intermedio,chico} o número; padForSize maneja ambos + default 0.8.
-        boxPadMm: ov.boxPadMm ?? undefined,
-        outline: ov.outline || null,
-        lineModes: ov.lineModes || {},
-        textScales: ov.textScales || {},
-        boxOverrides: ov.boxOverrides || {},
-      };
-      if (!spec.planchaId) throw new Error('El pedido no trae plancha_id.');
-      if (!spec.modeloId) throw new Error('El pedido no trae modelo_id.');
-      if (!spec.fontId) throw new Error('El pedido no trae tipografia_id.');
-
-      // Asegurar el corte base .plt de la plancha (idempotente), igual que el
-      // flujo manual (handleRotulosSubmit): así cada pedido que entra deja el
-      // .plt garantizado en la carpeta Cortes QR, sin depender de haber armado
-      // esa plancha a mano. best-effort: no bloquea generar el PDF.
-      try {
-        const tpl = buildRotulosTemplate(spec.planchaId, spec);
-        await window.printlayout.qrcut.ensureBaseCut({
-          planchaId: tpl.cutId,
-          cortes: tpl.cortes,
-          pageWidthMm: tpl.pageWidthMm,
-          pageHeightMm: tpl.pageHeightMm,
-          markMarginMm: tpl.markMarginMm,
-          // Rótulos: marcas L (drawCornerMarks).
-          markType: PLT_MARK_L,
-          bladeOffsetMm,
-        });
-      } catch { /* best-effort: el .plt no bloquea generar el PDF */ }
-
-      // Genera con el motor probado. Si el modelo/fuente no están en el catálogo
-      // local, buildRotulosPdfBytes lanza → cae al catch → NO se marca procesado
-      // (se reintenta cuando el modelo se publique/copie a esta PC). El QR queda
-      // en automático (config del server QR + qrId de la plancha), igual que a mano.
-      // Pedido de varias planchas iguales: el PDF lleva una página por plancha
-      // (cada una con sus marcas y su QR), así imprimir el archivo ya da todas.
-      // El .plt es el mismo para todas (mismo QR).
-      // La cantidad ya viene VALIDADA por el main (la única regla vive allá).
-      const cantidad = order.cantidad;
-      const bytes = await repeatPdfPage(await buildRotulosPdfBytes(spec), cantidad);
-      const planchas = cantidad > 1 ? ` · ${cantidad} planchas` : '';
-
-      const saved = await window.printlayout.intake.saveRotuloPdf(
-        outDir, order.numero_presupuesto, order.nombre, bytes, cantidad,
-      );
-      if (!saved?.ok) throw new Error(saved?.error || 'No se pudo guardar el PDF.');
-      const fileName = saved.fileName || 'PDF';
-
-      await window.printlayout.intake.rotuloOrderBuilt({ id, ok: true });
-      try {
-        // eslint-disable-next-line no-new
-        new Notification('Pedido de rótulos procesado', {
-          body: `${label}${planchas}: PDF guardado en la carpeta (${fileName}).`,
-        });
-      } catch (_) { /* sin permiso de notificaciones */ }
-      setToast({ kind: 'success', text: `${label}${planchas}: PDF de rótulos guardado (${fileName}).` });
-    } catch (err) {
-      console.error('[intake-rotulos] armado falló:', err);
-      try {
-        await window.printlayout.intake.rotuloOrderBuilt({ id, ok: false, error: err.message });
-      } catch (_) { /* ignore */ }
-      setToast({ kind: 'error', text: `Error procesando el pedido de rótulos ${label}: ${err.message}` });
-      try {
-        // eslint-disable-next-line no-new
-        new Notification('Pedido de rótulos sin armar', { body: `${label}: ${err.message}` });
-      } catch (_) { /* sin permiso de notificaciones */ }
-    }
-  }, [bladeOffsetMm]);
+  // Entrada automática de RÓTULOS (sin clic): la lógica vive en
+  // src/rotulos/intakeOrder.js (probada en node de punta a punta). Acá solo se
+  // le pasan las piezas de la app. Se crea UNA vez (recuerda a qué pedidos ya
+  // les sonó la notificación de Windows); la compensación de cuchilla se lee
+  // del ref, así siempre usa la actual.
+  const bladeOffsetRef = useRef(bladeOffsetMm);
+  bladeOffsetRef.current = bladeOffsetMm;
+  const handleRotuloIntakeOrder = useMemo(() => createRotuloIntakeHandler({
+    intake: window.printlayout?.intake,
+    qrcut: window.printlayout?.qrcut,
+    buildTemplate: buildRotulosTemplate,
+    buildPdf: buildRotulosPdfBytes,
+    repeatPdfPage,
+    markType: PLT_MARK_L, // rótulos: marcas L (drawCornerMarks)
+    getBladeOffsetMm: () => bladeOffsetRef.current,
+    toast: setToast,
+    // eslint-disable-next-line no-new
+    notify: (title, body) => { new Notification(title, { body }); },
+    log: (...a) => console.error(...a),
+  }), []);
 
   useEffect(() => {
     const api = window.printlayout?.intake;

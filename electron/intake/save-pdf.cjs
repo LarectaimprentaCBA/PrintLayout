@@ -54,10 +54,22 @@ function validarCantidadRotulo(v) {
   if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= ROTULO_CANTIDAD_MAX) {
     return { ok: true, cantidad: v };
   }
-  let mostrado;
-  try { mostrado = typeof v === 'string' ? `"${v}"` : JSON.stringify(v); } catch { mostrado = String(v); }
-  if (mostrado === undefined) mostrado = String(v);
+  const mostrado = mostrarCantidad(v);
   return { ok: false, valor: mostrado, error: `cantidad de planchas inválida (${mostrado})` };
+}
+
+// Cómo se muestra en el aviso el valor que llegó: tal cual, salvo los que no
+// se leerían bien. Texto entre comillas (así "3" escrito como texto no se
+// confunde con el número 3); texto en blanco = vacío; NaN = no es un número.
+function mostrarCantidad(v) {
+  if (typeof v === 'number') return Number.isNaN(v) ? 'no es un número' : String(v);
+  if (typeof v === 'string') return v.trim() === '' ? 'vacío' : `"${v}"`;
+  if (typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  try {
+    const j = JSON.stringify(v);
+    if (j !== undefined) return j;
+  } catch (_) { /* referencia circular, etc. */ }
+  return 'no es un número';
 }
 
 // Nombre de archivo del PDF de un pedido de rótulos: "PR-<numero> - <nombre>.pdf"

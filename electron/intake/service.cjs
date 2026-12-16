@@ -397,6 +397,21 @@ function avisarCantidadInvalida(id, numero, cant) {
   emitErrored();
 }
 
+// Un pedido con cantidad inválida que YA NO viene entre los pendientes (lo
+// marcaron procesado a mano o lo borraron en Supabase) sale de la lista de
+// errores del panel y del registro de avisos. Si vuelve a aparecer, aunque sea
+// con el mismo valor, se avisa de nuevo. Corre en cada vuelta y en "Buscar
+// ahora" (que también pasa por tickRotulos).
+function olvidarCantidadesQueYaNoVienen(orders) {
+  if (!cantidadInvalida.size) return;
+  const vienen = new Set(orders.map((o) => String(o.id)));
+  let cambio = false;
+  for (const id of [...cantidadInvalida.keys()]) {
+    if (!vienen.has(id)) { cantidadInvalida.delete(id); cambio = true; }
+  }
+  if (cambio) emitErrored();
+}
+
 // Un ciclo de poll de pedidos de Rótulos. Molde de tickDobble pero SIN descarga
 // de bucket; gateado por `rotulosActive` (toggle propio). `manual` ignora el
 // flag activo.
@@ -412,6 +427,7 @@ async function tickRotulos(manual = false) {
   let found = 0;
   try {
     const orders = await supabase.listPendingRotulos(cfg);
+    olvidarCantidadesQueYaNoVienen(orders);
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
