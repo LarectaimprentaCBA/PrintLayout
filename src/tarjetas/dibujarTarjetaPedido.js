@@ -64,8 +64,9 @@ async function jsonDeLaWeb(deps, rel, code, queEs) {
 
 // Códigos que el motor de TarjetasApp ya trae en err.code (versiones nuevas):
 // se usan tal cual. CARACTER = un texto tiene letras que la fuente no tiene;
-// PALETA = la paleta del pedido no está en la plantilla.
-const CODIGOS_DEL_MOTOR = new Set(['FUENTE', 'FONDO', 'LOGO', 'PLANTILLA', 'CARACTER', 'PALETA']);
+// PALETA = la paleta del pedido no está en la plantilla; IMAGEN = un logo o
+// imagen que no es PNG/JPG o viene rota (pdf/errores.js del motor, 5a0eb73).
+const CODIGOS_DEL_MOTOR = new Set(['FUENTE', 'FONDO', 'LOGO', 'IMAGEN', 'PLANTILLA', 'CARACTER', 'PALETA']);
 
 // Error del motor → código de motivo (el suyo si lo trae; si no, por el texto).
 function codigoDelMotor(err) {

@@ -54,7 +54,7 @@ Los dos programas no pueden estar prendidos a la vez: imprimirían dos veces el 
 | `DORSO` | La plantilla trae dorso. |
 | `PAPEL` | Papel fuera del catálogo. |
 | `MEDIDA_DISENO` | Diseño propio que no mide 89 × 54. |
-| `FUENTE`, `FONDO`, `PLANTILLA`, `CARACTER`, `PALETA` | Falta una fuente, un fondo o la plantilla, o el motor no puede dibujar un texto o una paleta. |
+| `FUENTE`, `FONDO`, `PLANTILLA`, `CARACTER`, `PALETA`, `IMAGEN` | Falta una fuente, un fondo o la plantilla; o el motor no puede dibujar un texto, una paleta o un logo (que no es PNG/JPG o viene roto). |
 | `BAJADA_LOGO`, `BAJADA_DISENO` | No se pudo bajar el logo o el diseño. |
 | `CORTE` | No se pudo dejar el corte base del plotter. |
 | `FASE2_IMPRESO` | Ya lo imprimió TarjetasApp. |

@@ -575,6 +575,13 @@ async function main() {
   ok(typeof motor.dibujarTarjetaPedido === 'function', 'módulo del dibujo cargado');
   const dSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'tarjetas', 'dibujarTarjetaPedido.js'), 'utf8');
   ok(/CODIGOS_DEL_MOTOR = new Set\(\[[^\]]*'CARACTER'[^\]]*'PALETA'/.test(dSrc), 'los códigos nuevos del motor (CARACTER, PALETA) se toman tal cual');
+  const { CODIGOS } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'vendor', 'tarjetas-motor', 'pdf', 'errores.js')).href);
+  const conjunto = dSrc.match(/CODIGOS_DEL_MOTOR = new Set\(\[([^\]]*)\]/)[1];
+  const sinMapear = Object.values(CODIGOS).filter((c) => !conjunto.includes(`'${c}'`));
+  ok(sinMapear.length === 0, `todos los códigos del motor copiado están mapeados${sinMapear.length ? ` (faltan: ${sinMapear.join(', ')})` : ''}`);
+  // Un pedido con paleta inexistente: el motor nuevo lo dice con su código.
+  const rpal = await mk(async () => ({ ok: true }))({ ...pedidoBase, id: 'p1', palette_id: 'no-existe-esta-paleta' });
+  ok(rpal.ok === true || rpal.code === 'PALETA', `paleta inexistente → ${rpal.ok ? 'el motor usa la primera' : rpal.code}`);
   // Un texto con una letra que la fuente no tiene: el motor actual lo dice por mensaje.
   const rcar = await mk(async () => ({ ok: true }))({ ...pedidoBase, id: 'k1', values: { name: 'Ana \u{1F600}' } }).catch((e) => ({ ok: false, code: e.code }));
   ok(rcar.ok === true || ['CARACTER', 'FUENTE', 'MOTOR'].includes(rcar.code), `texto con un emoji → ${rcar.ok ? 'el motor lo resuelve' : rcar.code}`);
