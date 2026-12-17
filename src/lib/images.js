@@ -4,6 +4,7 @@ import { prepareIncomingImageFiles } from './heic.js';
 import { reportImportSkips } from './importReport.js';
 import { rasterizePdfPagesAt } from './pdfPreview.js';
 import { registerPdfSource } from './pdfRegion.js';
+import { crearExtractorPaginas, adjuntarPaginaPdf } from './pdfPaginaSuelta.js';
 
 // Re-codifica la imagen pasandola por canvas. Esto:
 // 1) Deja la imagen en sRGB: el perfil ICC embebido ya se aplicó al decodificar
@@ -180,6 +181,8 @@ export async function readAnyFileToImage(file) {
     const img = await readImageFile(pngFile);
     // Si después se recorta, la zona se vuelve a dibujar desde el PDF.
     registerPdfSource(img.dataUrl, { bytes, pageIndex: 1 });
+    // En la plantilla sale en VECTORES mientras no se edite (ver pdfCell.js).
+    adjuntarPaginaPdf(img, await crearExtractorPaginas(bytes)(1));
     return img;
   }
   // Imagen: convierte HEIC si hace falta y procesa.
@@ -211,6 +214,7 @@ export async function readFilesToImages(fileList, opts = {}) {
           as: 'arraybuffer',
         });
         const baseName = (file.name || 'pdf').replace(/\.pdf$/i, '');
+        const paginaSuelta = crearExtractorPaginas(bytes);
         for (const pg of pages) {
           if (!pg?.buffer) continue;
           const label = pages.length > 1 ? ` p${pg.pageIndex}` : '';
@@ -220,6 +224,8 @@ export async function readFilesToImages(fileList, opts = {}) {
             : {};
           const img = await readImageFile(pngFile, medida);
           registerPdfSource(img.dataUrl, { bytes, pageIndex: pg.pageIndex });
+          // En la plantilla sale en VECTORES mientras no se edite (ver pdfCell.js).
+          adjuntarPaginaPdf(img, await paginaSuelta(pg.pageIndex));
           out.push(img);
         }
       } else {

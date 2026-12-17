@@ -68,7 +68,7 @@ export function createRotuloIntakeHandler(deps) {
     } catch (_) { /* sin permiso de notificaciones */ }
   };
 
-  async function handleRotuloIntakeOrder(order) {
+  async function armarRotulo(order) {
     const id = order?.id;
     const label = `PR-${order?.numero_presupuesto || id}`;
     try {
@@ -168,6 +168,20 @@ export function createRotuloIntakeHandler(deps) {
       deps.toast({ kind: 'error', text: `Error procesando el pedido de rótulos ${label}: ${err.message}` });
       notifyOnce(id, code, 'Pedido de rótulos sin armar', `${label}: ${err.message}`);
       return { ok: false, code, error: err.message };
+    }
+  }
+
+  // Un pedido que YA se está armando acá no se arma dos veces (si el main lo
+  // reenvía, se ignora: el armado en curso es el que confirma).
+  const armando = new Set();
+  async function handleRotuloIntakeOrder(order) {
+    const k = String(order?.id);
+    if (armando.has(k)) return { ok: false, ignorado: true, code: 'YA_ARMANDO' };
+    armando.add(k);
+    try {
+      return await armarRotulo(order);
+    } finally {
+      armando.delete(k);
     }
   }
 

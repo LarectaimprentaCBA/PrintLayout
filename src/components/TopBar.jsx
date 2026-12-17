@@ -208,7 +208,28 @@ function AcomodarMenu({ items }) {
 // opciones con una línea que explica para qué sirve cada una.
 //   items: [{ label, hint, shortcut, onClick, disabled } | { separator: true }]
 //   footer: contenido libre al pie (p. ej. el ajuste de la cuchilla).
-function BarMenu({ label, items = [], footer = null, name }) {
+// Globito rojo del menú Pedidos: cuántos pedidos están con error (o "!" si
+// solo hay un aviso del servicio, p. ej. no se puede leer la web).
+function avisoPedidos(e) {
+  if (!e) return null;
+  if (e.pedidos > 0) return { texto: String(e.pedidos), titulo: `${e.pedidos} pedido(s) web con error` };
+  if (e.avisos > 0) return { texto: '!', titulo: 'Hay un aviso de los pedidos web' };
+  return null;
+}
+
+function Globito({ badge }) {
+  if (!badge) return null;
+  return (
+    <span
+      title={badge.titulo}
+      className="ml-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white"
+    >
+      {badge.texto}
+    </span>
+  );
+}
+
+function BarMenu({ label, items = [], footer = null, name, badge = null }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
 
@@ -237,6 +258,7 @@ function BarMenu({ label, items = [], footer = null, name }) {
         className={`flex items-center gap-1 rounded px-2.5 py-1 text-xs ${open ? 'bg-ink-700 text-white' : 'text-ink-100 hover:bg-ink-800'}`}
       >
         <span>{label}</span>
+        <Globito badge={badge} />
         <span className="text-[9px] text-ink-400">▼</span>
       </button>
       {open && (
@@ -252,7 +274,7 @@ function BarMenu({ label, items = [], footer = null, name }) {
               className="block w-full px-3 py-1.5 text-left hover:bg-ink-700 disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <span className="flex items-baseline justify-between gap-3">
-                <span className="text-sm text-ink-100">{it.label}</span>
+                <span className="text-sm text-ink-100">{it.label}<Globito badge={it.badge} /></span>
                 {it.shortcut && <span className="shrink-0 text-[10px] text-ink-500">{it.shortcut}</span>}
               </span>
               {it.hint && <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">{it.hint}</span>}
@@ -421,6 +443,7 @@ export default function TopBar({
   onSaveJobAs,
   onOpenJob,
   onOpenIntake,
+  intakeErrores,
   onOpenMazosPublicados,
   onOpenQrCut,
   onOpenColorCal,
@@ -517,8 +540,16 @@ export default function TopBar({
             <BarMenu
               name="pedidos"
               label="Pedidos"
+              badge={avisoPedidos(intakeErrores)}
               items={[
-                onOpenIntake && { label: 'Pedidos de fotos', hint: 'Entrada automática de pedidos desde la web', onClick: onOpenIntake },
+                onOpenIntake && {
+                  label: 'Pedidos de fotos',
+                  hint: intakeErrores?.pedidos
+                    ? `${intakeErrores.pedidos} pedido(s) con error: abrí para verlos`
+                    : 'Entrada automática de pedidos desde la web',
+                  badge: avisoPedidos(intakeErrores),
+                  onClick: onOpenIntake,
+                },
                 onOpenMazosPublicados && { label: 'Mazos web', hint: 'Mazos publicados en la web /busca2', onClick: onOpenMazosPublicados },
               ]}
             />

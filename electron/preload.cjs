@@ -181,7 +181,16 @@ contextBridge.exposeInMainWorld('printlayout', {
     getErrored: () => ipcRenderer.invoke('intake:get-errored'),
     resolverAMano: (cola, id) => ipcRenderer.invoke('intake:resolver-a-mano', { cola, id }),
     tarjetasYaImpresas: () => ipcRenderer.invoke('intake:tarjetas-ya-impresas'),
-    marcarTarjetasYaImpresas: () => ipcRenderer.invoke('intake:marcar-tarjetas-ya-impresas'),
+    // Marca procesados EXACTAMENTE los pedidos que se le mostraron al operador.
+    marcarTarjetasYaImpresas: (pedidos) => ipcRenderer.invoke('intake:marcar-tarjetas-ya-impresas', pedidos),
+    volverAArmar: (cola, id, numero) => ipcRenderer.invoke('intake:volver-a-armar', { cola, id, numero }),
+    tarjetasArmadas: (numero) => ipcRenderer.invoke('intake:tarjetas-armadas', { numero }),
+    // Un pedido no se pudo armar (o quedó en error): { cola, id, numero_presupuesto, code, etapa, mensaje }.
+    onOrderFailed: (cb) => {
+      const handler = (_e, payload) => cb(payload);
+      ipcRenderer.on('intake:order-failed', handler);
+      return () => ipcRenderer.removeListener('intake:order-failed', handler);
+    },
     // Guarda silencioso el PDF de un pedido de rótulos. El main arma el nombre
     // "PR-<presupuesto> - <nombre>.pdf".
     saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1) =>

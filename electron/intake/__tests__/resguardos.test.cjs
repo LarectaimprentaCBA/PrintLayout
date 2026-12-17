@@ -120,24 +120,46 @@ async function main() {
     { crm_precio_id: 2, faz: 'simple', papel: 'Laminado mate', papel_label: 'Laminado mate', papel_id: 'laminado-mate' },
   ];
   let bajadaFalla = false;
+  let catalogoFalla = false;
+  let desmarcar = 'ok';
+  const desmarcados = [];
+  let armadosWeb = [];
+  let pendientesFotos = [];
+  let marcaFotos = 'ok';
+  let bajadas = 0;
+  const procesadasWeb = new Set();
   supaStub = {
     SERVER_UA: 'test',
-    listPendingOrders: async () => [],
+    listPendingOrders: async () => pendientesFotos.filter((o) => !marcados.includes(`fotos:${o.id}`)).map((o) => ({ ...o })),
+    downloadObject: async () => Buffer.from('foto'),
     listPendingDobble: async () => [],
     listPendingRotulos: async () => pendientesRot.map((o) => ({ ...o })),
-    listPendingTarjetas: async () => pendientes.map((o) => ({ ...o })),
-    listCatalogoTarjetas: async () => catalogo.map((c) => ({ ...c })),
+    // Como la base: lo marcado procesado deja de venir; lo desmarcado vuelve.
+    listPendingTarjetas: async () => pendientes.filter((o) => !procesadasWeb.has(String(o.id))).map((o) => ({ ...o })),
+    listCatalogoTarjetas: async () => {
+      if (catalogoFalla) throw new Error('REST tarjetas_web 503');
+      return catalogo.map((c) => ({ ...c }));
+    },
+    unmarkTarjetas: async (_c, id) => {
+      if (desmarcar === 'falla') throw new Error('PATCH 503');
+      desmarcados.push(String(id)); procesadasWeb.delete(String(id)); return true;
+    },
+    listProcessedTarjetas: async (_c, { numero }) => armadosWeb.filter((o) => !numero || String(o.numero_presupuesto) === String(numero)),
     downloadBucketObject: async (_c, bucket, p) => {
+      bajadas += 1;
       if (bajadaFalla) throw new Error(`Storage GET (${bucket}/${p}) 404`);
       return Buffer.from('x');
     },
     markProcessedTarjetas: async (_c, id) => {
       if (marca === 'cuelga') return new Promise(() => {});
       if (marca === 'falla') throw new Error('PATCH 503');
-      marcados.push(`tarjetas:${id}`); return true;
+      marcados.push(`tarjetas:${id}`); procesadasWeb.add(String(id)); return true;
     },
     markProcessedRotulos: async (_c, id) => { marcados.push(`rotulos:${id}`); return true; },
-    markProcessed: async (_c, id) => { marcados.push(`fotos:${id}`); return true; },
+    markProcessed: async (_c, id) => {
+      if (marcaFotos === 'falla') throw new Error('PATCH 503');
+      marcados.push(`fotos:${id}`); return true;
+    },
     markProcessedDobble: async (_c, id) => { marcados.push(`dobble:${id}`); return true; },
     upsertCatalog: async () => true,
     upsertConfig: async () => true,
@@ -170,25 +192,32 @@ async function main() {
   ];
   await service.pollNow();
   const listos = () => events.filter((e) => e.ch === 'intake:tarjeta-order-ready').map((e) => String(e.payload.id));
-  const avisosF2 = () => events.filter((e) => e.ch === 'intake:tarjeta-order-error' && e.payload.code === 'FASE2_IMPRESO');
+  const errTarj = (code) => events.filter((e) => e.ch === 'intake:tarjeta-order-error' && e.payload.code === code);
   ok(!listos().includes('t1') && !listos().includes('t2'), 'los que ya imprimió TarjetasApp NO se mandan a armar');
   ok(listos().includes('t3'), 'el que no imprimió, sí');
-  ok(avisosF2().length === 2 && avisosF2().every((e) => /TarjetasApp sigue procesando pedidos: apagá su Fase 2/.test(e.payload.mensaje)), `avisa "TarjetasApp sigue procesando pedidos: apagá su Fase 2" (${avisosF2().length})`);
+  ok(errTarj('FASE2_IMPRESO').length === 2 && errTarj('FASE2_IMPRESO').every((e) => !/sigue procesando/.test(e.payload.mensaje) && /Volver a armar/.test(e.payload.mensaje)),
+    'los que ya llegaron impresos (de antes del cambio) se listan SIN la alarma de Fase 2, con "Volver a armar"');
+  ok(errTarj('FASE2_ACTIVA').length === 0, 'no hay alarma: nadie imprimió nada mientras PrintLayout miraba');
   await service.pollNow();
   await service.pollNow();
-  ok(avisosF2().length === 2, 'otras dos vueltas: el aviso no se repite');
+  ok(errTarj('FASE2_IMPRESO').length === 2, 'otras dos vueltas: el aviso no se repite');
   const g1 = service.getErrored();
   ok(['t1', 't2'].every((id) => g1.errored.some((e) => e.id === id && e.cola === 'tarjetas' && e.tipo === 'datos' && /FASE2_IMPRESO/.test(e.error))), 'quedan en la lista de pedidos con error');
-  // al PRENDER la cola: contar y marcar uno por uno
+  // al PRENDER la cola: contar y marcar EXACTAMENTE los que se mostraron
   const cuenta = await service.tarjetasYaImpresas();
   ok(cuenta.ok && cuenta.count === 2 && cuenta.pedidos.map((p) => p.numero).join() === '5001,5002', `al prender: cuenta los ya impresos (${cuenta.count})`);
+  // Entre la pregunta y el "sí", aparece otro ya impreso: NO se marca (no se mostró).
+  pendientes.push({ ...base, id: 't11', numero_presupuesto: '5011', impreso: true });
   const nLog = events.filter((e) => e.ch === 'intake:log').length;
-  const m = await service.marcarTarjetasYaImpresas();
+  const m = await service.marcarTarjetasYaImpresas(cuenta.pedidos);
   ok(m.ok && m.marcados === 2 && marcados.includes('tarjetas:t1') && marcados.includes('tarjetas:t2'), 'los marca procesados');
+  ok(!marcados.includes('tarjetas:t11'), 'el que apareció después de la pregunta NO se marca (antes se volvía a listar)');
   const logsMarca = events.filter((e) => e.ch === 'intake:log').slice(nLog).filter((e) => /ya lo había impreso TarjetasApp/.test(e.payload.message));
   ok(logsMarca.length === 2, 'uno por uno, con una línea de log cada uno');
   ok(!service.getErrored().errored.some((e) => ['t1', 't2'].includes(e.id)), 'y salen de la lista de errores');
   ok(!marcados.includes('tarjetas:t3'), 'el que no imprimió TarjetasApp no se toca');
+  ok((await service.marcarTarjetasYaImpresas()).ok === false, 'sin la lista de lo que se mostró, no marca nada');
+  pendientes = pendientes.filter((o) => !['t1', 't2'].includes(o.id));
 
   // 2) Marca colgada en el servicio
   console.log('\n2) Marca colgada → "sin marcar" en disco');
@@ -207,6 +236,61 @@ async function main() {
   const nListos = listos().length;
   await service.pollNow();
   ok(marcados.includes('tarjetas:t3') && listos().length === nListos, 'la vuelta siguiente solo lo marca (no lo rearma)');
+
+  // 5b) La alarma de verdad: otro sistema imprime un pedido que estaba pendiente acá.
+  console.log('\n5b) Alarma solo cuando de verdad hay otro sistema marcando');
+  pendientes.push({ ...base, id: 't12', numero_presupuesto: '5012', impreso: false });
+  adelanto += 60 * 60 * 1000;
+  await service.pollCycle();
+  ok(listos().includes('t12'), 'pedido nuevo sin imprimir: se manda a armar');
+  pendientes = pendientes.map((o) => (o.id === 't12' ? { ...o, impreso: true } : o)); // la Fase 2 lo imprimió a la vez
+  await service.pollCycle();
+  const alarma = errTarj('FASE2_ACTIVA');
+  ok(alarma.length === 1 && /TarjetasApp sigue procesando pedidos: apagá su Fase 2/.test(alarma[0].payload.mensaje) && /5012/.test(alarma[0].payload.mensaje),
+    `lo vimos sin imprimir y aparece impreso → alarma "TarjetasApp sigue procesando pedidos: apagá su Fase 2" (${alarma.length})`);
+  await service.pollCycle();
+  ok(errTarj('FASE2_ACTIVA').length === 1, 'la alarma sale una vez por pedido');
+  ok(!errTarj('FASE2_IMPRESO').some((e) => e.payload.id === 't12'), 'y no se repite como "ya impreso"');
+  await service.tarjetaOrderBuilt({ id: 't12', ok: true, hojas: 4 });
+  ok(marcados.includes('tarjetas:t12'), 'el armado que ya estaba en curso termina y se marca');
+
+  // 2b) "Volver a armar"
+  console.log('\n2b) Volver a armar un pedido (sin tocar la base a mano)');
+  // t11: pendiente y ya impreso por TarjetasApp → no se arma solo.
+  await service.pollCycle();
+  ok(!listos().includes('t11') && service.getErrored().errored.some((e) => e.id === 't11' && /FASE2_IMPRESO/.test(e.error)), 't11 (impreso por TarjetasApp) no se arma solo: queda en la lista');
+  const rv1 = await service.volverAArmar({ cola: 'tarjetas', id: 't11', numero: '5011' });
+  await espera(50);
+  ok(rv1.ok && desmarcados.includes('t11'), 'lo desmarca en la web');
+  ok(listos().includes('t11'), 'y lo arma enseguida AUNQUE figure impreso');
+  ok(!service.getErrored().errored.some((e) => e.id === 't11'), 'sale de la lista de errores');
+  ok(events.some((e) => e.ch === 'intake:log' && /VOLVER A ARMAR/.test(e.payload.message) && /5011/.test(e.payload.message)), 'queda en el log');
+  const rvEnCurso = await service.volverAArmar({ cola: 'tarjetas', id: 't11' });
+  ok(rvEnCurso.ok === false && /armando/.test(rvEnCurso.error), 'mientras se arma, no se deja pedir de nuevo');
+  await service.tarjetaOrderBuilt({ id: 't11', ok: true, hojas: 4 });
+  ok(marcados.filter((x) => x === 'tarjetas:t11').length === 1, 'armado y marcado');
+  // Uno ya armado y marcado (no está entre los pendientes): se desmarca y vuelve.
+  armadosWeb = [{ id: 't1', numero_presupuesto: '5001', cantidad: 100, created_at: '2026-12-16T10:00:00Z', impreso: true }];
+  const arm = await service.tarjetasArmadas({ numero: '5001' });
+  ok(arm.ok && arm.pedidos.length === 1 && arm.pedidos[0].id === 't1' && arm.pedidos[0].impreso === true, 'busca los ya armados por número (solo lee)');
+  pendientes.push({ ...base, id: 't1', numero_presupuesto: '5001', impreso: true });
+  procesadasWeb.add('t1');
+  await service.volverAArmar({ cola: 'tarjetas', id: 't1', numero: '5001' });
+  await espera(50);
+  ok(listos().filter((x) => x === 't1').length === 1, 'un pedido ya procesado (PR-1954 de la prueba) se vuelve a armar con el botón');
+  await service.tarjetaOrderBuilt({ id: 't1', ok: true, hojas: 4 });
+  desmarcar = 'falla';
+  const rvMal = await service.volverAArmar({ cola: 'tarjetas', id: 't2', numero: '5002' });
+  ok(rvMal.ok === false && !listos().includes('t2'), 'si la web no deja desmarcarlo: avisa y no se arma');
+  desmarcar = 'ok';
+  ok((await service.volverAArmar({ cola: 'rotulos', id: 'r1' })).ok === false, 'por ahora es solo para tarjetas');
+  // Con la cola apagada: lo desmarca y avisa que se arma al prenderla.
+  cfg.tarjetasActive = false;
+  const rvApagada = await service.volverAArmar({ cola: 'tarjetas', id: 't2', numero: '5002' });
+  ok(rvApagada.ok && /apagada/.test(rvApagada.nota || ''), `cola apagada: "${rvApagada.nota}"`);
+  cfg.tarjetasActive = true;
+  await espera(20);
+  pendientes = pendientes.filter((o) => o.id !== 't2');
 
   // 6) "Ya lo resolví a mano"
   console.log('\n6) "Ya lo resolví a mano"');
@@ -319,6 +403,204 @@ async function main() {
   });
   const rCo = await h2({ id: 'ry', numero_presupuesto: '6002', plancha_id: 'plancha1', modelo_id: 'm1', tipografia_id: 'f1', nombre: 'Ana', cantidad: 1 });
   ok(rCo && rCo.ok === false && rCo.code === 'CORTE' && confirmaciones.at(-1).ok === false && /CORTE/.test(confirmaciones.at(-1).error || ''), 'rótulos: el corte base no se pudo dejar → CORTE, no se marca');
+
+  // ===================================================================
+  console.log('\n10) Un pedido que no se puede armar se AVISA (aunque el panel esté cerrado)');
+  const fallidos = (id, etapa) => events.filter((e) => e.ch === 'intake:order-failed' && e.payload.id === id && (!etapa || e.payload.etapa === etapa));
+  const notifDesde = (n, re) => notificaciones.slice(n).filter((x) => re.test(x.title));
+  pendientes = [{ ...base, id: 't20', numero_presupuesto: '5020', impreso: false, logo_path: 'l20.png' }];
+  bajadaFalla = true;
+  adelanto += 2 * 60 * 60 * 1000;
+  let nN = notificaciones.length;
+  await service.pollCycle();
+  ok(fallidos('t20', 'primer').length === 1 && fallidos('t20', 'primer')[0].payload.code === 'BAJADA_LOGO', 'primer fallo → evento a la pantalla con su código (BAJADA_LOGO)');
+  ok(notifDesde(nN, /sin armar/).length === 1 && /5020/.test(notifDesde(nN, /sin armar/)[0].body), 'y aviso de Windows');
+  for (let i = 2; i <= 5; i++) { adelanto += 31 * 60 * 1000; await service.pollCycle(); }
+  ok(fallidos('t20', 'primer').length === 1, 'los intentos 2 a 4 no repiten el aviso');
+  ok(fallidos('t20', 'enError').length === 1 && /cada hora/.test(fallidos('t20', 'enError')[0].payload.mensaje), 'al 5to intento: "quedó EN ERROR… se reintenta solo cada hora"');
+  ok(notifDesde(nN, /EN ERROR/).length === 1, 'con su aviso de Windows');
+  ok(service.getErrored().errored.some((e) => e.id === 't20' && e.tipo === 'fallo'), 'figura en la lista (y en el contador del botón Pedidos)');
+  const b0 = bajadas;
+  adelanto += 10 * 60 * 1000;
+  await service.pollCycle();
+  ok(bajadas === b0, 'en error: no se reintenta antes de la hora');
+  adelanto += 55 * 60 * 1000;
+  await service.pollCycle();
+  ok(bajadas === b0 + 1, 'pasada la hora, se reintenta solo (antes: nunca más hasta reiniciar)');
+  ok(fallidos('t20', 'enError').length === 1, 'sigue fallando igual: no se repite el aviso');
+  bajadaFalla = false;
+  adelanto += 61 * 60 * 1000;
+  await service.pollCycle();
+  ok(listos().includes('t20'), 'cuando la web vuelve, el reintento de la hora lo arma');
+  await service.tarjetaOrderBuilt({ id: 't20', ok: true, hojas: 4 });
+  ok(!service.getErrored().errored.some((e) => e.id === 't20'), 'armado y marcado: sale de la lista');
+
+  console.log('\n11) El catálogo que no se puede leer es un fallo de la VUELTA, no de cada pedido');
+  pendientes = [
+    { ...base, id: 't21', numero_presupuesto: '5021', impreso: false },
+    { ...base, id: 't22', numero_presupuesto: '5022', impreso: false },
+  ];
+  catalogoFalla = true;
+  nN = notificaciones.length;
+  for (let i = 0; i < 6; i++) { adelanto += 2 * 60 * 1000; await service.pollCycle(); }
+  ok(!service.getErrored().errored.some((e) => ['t21', 't22'].includes(e.id)) && fallidos('t21').length === 0,
+    '6 vueltas sin catálogo: ningún pedido suma intentos ni queda "en error"');
+  ok(service.getErrored().avisos.some((a) => /catálogo de papeles/.test(a)), 'desde la 3ra vuelta seguida: aviso en el panel');
+  ok(notifDesde(nN, /sin leer/).length === 1, 'y UN aviso de Windows por racha');
+  catalogoFalla = false;
+  adelanto += 2 * 60 * 1000;
+  await service.pollCycle();
+  ok(!service.getErrored().avisos.some((a) => /catálogo/.test(a)), 'cuando vuelve, el aviso se va solo');
+  ok(listos().includes('t21') && listos().includes('t22'), 'y los pedidos se arman');
+
+  console.log('\n12) Fallos que avisa la pantalla: el main no los repite, salvo "en error"');
+  for (let i = 1; i <= 5; i++) {
+    await service.tarjetaOrderBuilt({ id: 't22', ok: false, error: '[MOTOR] se rompió' });
+    if (i < 5) { adelanto += 31 * 60 * 1000; await service.pollCycle(); }
+  }
+  ok(fallidos('t22', 'primer').length === 0, 'el primer fallo de la pantalla no se repite desde el main (ya lo avisó ella)');
+  ok(fallidos('t22', 'enError').length === 1, 'pero sí el "quedó EN ERROR"');
+  await service.tarjetaOrderBuilt({ id: 't21', ok: true });
+  pendientes = pendientes.filter((o) => o.id !== 't22');
+
+  console.log('\n13) Un pedido armándose no se reenvía a los 5 minutos');
+  pendientes = [{ ...base, id: 't23', numero_presupuesto: '5023', impreso: false }];
+  adelanto += 2 * 60 * 60 * 1000;
+  await service.pollCycle();
+  const veces23 = () => listos().filter((x) => x === 't23').length;
+  ok(veces23() === 1, 'se manda a armar');
+  adelanto += 10 * 60 * 1000;
+  await service.pollCycle();
+  ok(veces23() === 1, 'a los 10 minutos sin confirmar: NO se reenvía (antes, a los 5, sí)');
+  nN = notificaciones.length;
+  adelanto += 25 * 60 * 1000;
+  await service.pollCycle();
+  await service.pollCycle();
+  ok(veces23() === 1 && events.filter((e) => e.ch === 'intake:log' && /5023.*lleva más de 30 minutos/.test(e.payload.message)).length === 1,
+    'a los 35 minutos tampoco: se avisa UNA vez que lleva más de 30 minutos');
+  ok(notifDesde(nN, /hace mucho/).length === 1, 'con aviso de Windows');
+  ok(service.pantallaRecargada() === 1, 'la pantalla se recarga: lo que estaba armando se suelta');
+  await service.pollCycle();
+  ok(veces23() === 2, 'y se vuelve a mandar');
+  const svcSrc = fs.readFileSync(path.join(__dirname, '..', 'service.cjs'), 'utf8');
+  ok(/'did-navigate'/.test(svcSrc) && /'render-process-gone'/.test(svcSrc), 'la recarga o caída de la pantalla se escucha en el arranque');
+  ok(!/STALE_MS/.test(svcSrc), 'ya no queda el vencimiento de 5 minutos');
+  await service.tarjetaOrderBuilt({ id: 't23', ok: true });
+  // La pantalla ignora un pedido que YA está armando.
+  const { createTarjetasIntakeHandler } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'tarjetas', 'intakeTarjetas.js')).href);
+  let soltar;
+  const compuerta = new Promise((r) => { soltar = r; });
+  const confT = [];
+  const hT = createTarjetasIntakeHandler({
+    intake: { getConfig: () => compuerta, tarjetaOrderBuilt: async (p) => { confT.push(p); return { ok: true }; } },
+    qrcut: {}, buildPdf: async () => null, countPdfPages: async () => 0,
+    toast: () => {}, notify: () => {}, log: () => {},
+  });
+  const pr1 = hT({ id: 'dup', numero_presupuesto: '9', hojas: 1 });
+  const r2 = await hT({ id: 'dup', numero_presupuesto: '9', hojas: 1 });
+  soltar({ tarjetasOutputDir: '' });
+  await pr1;
+  ok(r2.ignorado === true && confT.length === 1, 'tarjetas: el segundo envío del mismo pedido se ignora (una sola confirmación)');
+  const r3 = await (async () => { const p = hT({ id: 'dup', numero_presupuesto: '9', hojas: 1 }); return p; })();
+  ok(!r3.ignorado, 'terminado el armado, el pedido se puede volver a armar');
+  const { createRotuloIntakeHandler: crearRot } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'rotulos', 'intakeOrder.js')).href);
+  let soltarR;
+  const compuertaR = new Promise((r) => { soltarR = r; });
+  const confR = [];
+  const hR = crearRot({
+    intake: { getConfig: () => compuertaR, rotuloOrderBuilt: async (p) => { confR.push(p); return { ok: true }; } },
+    qrcut: {}, buildTemplate: () => null, buildPdf: async () => null, repeatPdfPage: async (b) => b,
+    toast: () => {}, notify: () => {}, log: () => {},
+  });
+  const pR = hR({ id: 'dupR', numero_presupuesto: '8' });
+  const rR2 = await hR({ id: 'dupR', numero_presupuesto: '8' });
+  soltarR({ rotulosOutputDir: '' });
+  await pR;
+  ok(rR2.ignorado === true && confR.length === 1, 'rótulos: igual');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'App.jsx'), 'utf8');
+  ok(/onOrderReady\(unaVezPorPedido\(armandoFotosRef\.current/.test(appSrc) && /onDobbleOrderReady\(unaVezPorPedido\(armandoDobbleRef\.current/.test(appSrc),
+    'fotos y busca2: la pantalla ignora un pedido que ya está armando');
+
+  console.log('\n14) Corte base con candado por plancha');
+  const { crearEnsureBaseCut } = require('../../qrcut/baseCut.cjs');
+  const CORTES = path.join(TMP, 'cortes');
+  fs.mkdirSync(CORTES, { recursive: true });
+  let llamadasPy = 0; let enParalelo = 0; let maxParalelo = 0; let romper = false;
+  const ensure = crearEnsureBaseCut({
+    getConfig: () => ({ cortesDir: CORTES }),
+    runPython: async (_s, { stdin }) => {
+      llamadasPy += 1; enParalelo += 1; maxParalelo = Math.max(maxParalelo, enParalelo);
+      await espera(60);
+      enParalelo -= 1;
+      if (romper) { romper = false; throw new Error('python se cayó'); }
+      const { outPath } = JSON.parse(stdin);
+      fs.writeFileSync(outPath, 'PLT');
+      return { stdout: JSON.stringify({ ok: true, path: outPath }) };
+    },
+  });
+  const pedidoCorte = (id, m = 10) => ({ planchaId: id, cortes: [[0, 0, 1, 1]], pageWidthMm: 322, pageHeightMm: 472, markMarginMm: m, bladeOffsetMm: 0.25, markType: 5 });
+  const [c1, c2, c3] = await Promise.all([ensure(pedidoCorte('tarjetas-web')), ensure(pedidoCorte('tarjetas-web')), ensure(pedidoCorte('tarjetas-web'))]);
+  ok(llamadasPy === 1 && maxParalelo === 1, `tres pedidos a la vez, misma plancha: el .plt se genera UNA vez (${llamadasPy})`);
+  ok(c1.ok && c1.existed === false && c2.ok && c2.existed === true && c3.existed === true, 'los otros esperan y lo encuentran hecho');
+  llamadasPy = 0; maxParalelo = 0;
+  await Promise.all([ensure(pedidoCorte('plancha-a')), ensure(pedidoCorte('plancha-b'))]);
+  ok(llamadasPy === 2 && maxParalelo === 2, 'planchas distintas no se esperan entre sí');
+  llamadasPy = 0;
+  romper = true;
+  const [ec1, ec2] = await Promise.all([ensure(pedidoCorte("plancha-c")), ensure(pedidoCorte("plancha-c"))]);
+  ok(ec1.ok === false && /python/.test(ec1.error) && ec2.ok === true && llamadasPy === 2, 'si el primero falla, el segundo igual lo intenta (no queda trabado)');
+  llamadasPy = 0;
+  const cambio = await ensure(pedidoCorte('tarjetas-web', 25));
+  ok(cambio.ok && cambio.existed === false && llamadasPy === 1, 'si cambian los parámetros (margen), se regenera');
+
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'main.cjs'), 'utf8');
+  ok(/ipcMain\.handle\('qrcut:ensure-base-cut', \(_evt, payload\) => ensureBaseCut\(payload\)\)/.test(mainSrc), 'la app usa el corte base con candado');
+
+  console.log('\n15) "Ya lo resolví a mano": rótulos en vuelo y fotos armadas sin marcar');
+  pendientesRot = [{ id: 'r30', numero_presupuesto: '7030', cantidad: 1, plancha_id: 'plancha1', modelo_id: 'm1', nombre: 'Ana' }];
+  adelanto += 2 * 60 * 60 * 1000;
+  await service.pollCycle();
+  ok(events.some((e) => e.ch === 'intake:rotulo-order-ready' && e.payload.id === 'r30'), 'r30 mandado a armar');
+  const rRot = await service.resolverAMano({ cola: 'rotulos', id: 'r30' });
+  ok(rRot.ok === false && /armando/.test(rRot.error) && !marcados.includes('rotulos:r30'), 'rótulos armándose: no se deja marcar a mano (antes no miraba)');
+  await service.rotuloOrderBuilt({ id: 'r30', ok: true });
+  pendientesRot = [];
+  pendientesFotos = [{ id: 'f30', numero_presupuesto: '8030', items: [{ tamano: '10x15', fotos: [{ path: 'pedidos/f30/a.jpg', copias: 1 }] }] }];
+  await service.pollCycle();
+  ok(events.some((e) => e.ch === 'intake:order-ready' && e.payload.id === 'f30'), 'f30 bajado y mandado a armar');
+  marcaFotos = 'falla';
+  const rbF = await service.orderBuilt({ id: 'f30', ok: true, built: 1, delivered: 1 });
+  ok(rbF.ok === false && rbF.code === 'MARCAR_FALLO', 'armado pero sin marcar');
+  marcaFotos = 'ok';
+  const rF = await service.resolverAMano({ cola: 'fotos', id: 'f30' });
+  const reten = JSON.parse(fs.readFileSync(path.join(TMP, 'intake-retention.json'), 'utf8'));
+  const ent = (Array.isArray(reten) ? reten : reten.list || []).find((e) => String(e.id) === 'f30');
+  ok(rF.ok && ent && ent.paths && ent.paths.includes('pedidos/f30/a.jpg'),
+    'a mano un "armado sin marcar" de fotos: sus originales van a la retención (antes quedaban para siempre en el bucket)');
+  pendientesFotos = [];
+
+  console.log('\n16) Panel: "Buscar ahora" y "Probar conexión" no guardan');
+  const { firmaCfg, tarjetasPrendidaEn, CONFIG_VACIA } = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'src', 'intake', 'panelConfig.js')).href);
+  const guardadaCfg = { ...CONFIG_VACIA, pollSeconds: 60, tarjetasActive: false, dobbleMazoPdfMap: { a: 'A.pdf', b: 'B.pdf' } };
+  const f0 = firmaCfg(guardadaCfg);
+  ok(firmaCfg({ ...guardadaCfg, pollSeconds: '60' }) === f0, 'el número escrito como texto no cuenta como cambio');
+  ok(firmaCfg(guardadaCfg, [{ mazoId: 'b', pdfPath: 'B.pdf' }, { mazoId: 'a', pdfPath: 'A.pdf' }, { mazoId: '', pdfPath: '' }]) === f0, 'el orden de las filas mazo → PDF tampoco');
+  ok(firmaCfg({ ...guardadaCfg, tarjetasActive: true }) !== f0, 'tildar una cola sí es un cambio sin guardar');
+  ok(!tarjetasPrendidaEn(f0) && tarjetasPrendidaEn(firmaCfg({ ...guardadaCfg, tarjetasActive: true })), 'se sabe si la guardada tiene tarjetas prendida');
+  const panel = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'components', 'IntakePanelModal.jsx'), 'utf8');
+  const cuerpoFn = (nombre) => { const i = panel.indexOf(`const ${nombre} = async`); return panel.slice(i, panel.indexOf('\n  };', i)); };
+  ok(!/setConfig/.test(cuerpoFn('pollNow')) && !/setConfig/.test(cuerpoFn('testConnection')), '"Buscar ahora" y "Probar conexión" ya no llaman a setConfig');
+  ok(/AVISO_SIN_GUARDAR/.test(cuerpoFn('pollNow')) && /AVISO_SIN_GUARDAR/.test(cuerpoFn('testConnection')), 'si hay cambios sin guardar, lo avisan');
+  const toggle = panel.slice(panel.indexOf('const toggleTarjetas'), panel.indexOf('};', panel.indexOf('const toggleTarjetas')));
+  ok(!/tarjetasYaImpresas/.test(toggle) && /revisarTarjetasYaImpresas\(\)/.test(cuerpoFn('save')), 'la revisión de los ya impresos corre al Guardar, no al tildar');
+  ok(/marcarTarjetasYaImpresas\(r\.pedidos\)/.test(panel), 'se marcan los mismos pedidos que se mostraron');
+  ok(!/procesado_printlayout = false/.test(panel.slice(panel.indexOf('PASOS_CAMBIO_TARJETAS'), panel.indexOf('export default'))), 'los pasos ya no mandan a tocar la base para rehacer un pedido');
+  const docCambio = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'cambio-tarjetas.md'), 'utf8');
+  ok(/Volver a armar/.test(docCambio) && /aunque figure `impreso = true`/.test(docCambio), 'el documento explica "Volver a armar"');
+  for (const c of ['FAZ', 'CANTIDAD', 'DISENO_FALTA', 'LOGO', 'DISENO', 'MEDIDA_TARJETA', 'QR', 'PDF_PAGINAS', 'GUARDAR', 'SIN_CARPETA', 'MOTOR', 'ARMADO', 'PDF_INVALIDO', 'PDF_INCOMPLETO', 'MARCAR_FALLO', 'FASE2_ACTIVA']) {
+    if (!new RegExp(`\`${c}\``).test(docCambio)) ok(false, `falta el código ${c} en la tabla del documento`);
+  }
+  ok(true, 'la tabla de códigos del documento está completa');
 
   service.stop?.();
   console.log(`\nRESGUARDOS: ${pass} OK, ${fail} fallas`);

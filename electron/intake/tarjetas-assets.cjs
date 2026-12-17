@@ -9,9 +9,11 @@
 //
 // Caché en disco (userData/tarjetas-assets/): cada archivo con su ETag. En cada
 // pedido se PREGUNTA a la web si cambió (If-None-Match): 304 = se usa la copia,
-// 200 = se reemplaza. Si la web no contesta (sin internet), se usa la copia
-// guardada y queda anotado. Si la web dice que el archivo NO existe (404), es
-// un error aunque haya copia: el cliente tampoco lo pudo ver así.
+// 200 = se reemplaza. Si la web no contesta (sin internet), contesta con error
+// (5xx) o corta la descarga a la mitad, se usa la copia guardada y queda
+// anotado. Si la web dice que el archivo NO existe (404): con copia guardada se
+// usa la copia (avisando en el log: es lo que el cliente vio al hacer el
+// pedido); sin copia, error NO_EXISTE y el pedido no se arma.
 //
 // Puro salvo `fetch` (inyectado) → se testea en node.
 

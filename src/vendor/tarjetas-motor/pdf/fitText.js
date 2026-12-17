@@ -7,7 +7,9 @@
 //   1. Probar el fontSize maximo. Si entra, devolverlo.
 //   2. Sino, bajar de a `step` (default 0.5pt) hasta el piso. Devolver el
 //      mas grande que entra.
-//   3. Si ni siquiera al piso entra, truncar con "..." hasta que entre.
+//   3. Si ni siquiera al piso entra, truncar con `elipsis` hasta que entre.
+//      `elipsis` (default "…") lo elige el caller según la fuente: si la fuente no
+//      tiene "…" hay que pasar "..." (si no, se imprime un cuadradito).
 //
 // Piso (orden de precedencia):
 //   - minFontSize explicito del caller, si esta y es > 0
@@ -24,6 +26,7 @@ export function fitTextToWidth({
   minFontSize,
   step = 0.5,
   measure,
+  elipsis = '…',
 }) {
   if (!text) return { text, fontSize };
   // Sin ancho disponible (ej. un icono mas ancho que el field) no hay nada que
@@ -40,8 +43,11 @@ export function fitTextToWidth({
     size = Math.max(min, size - step);
   }
   let s = text;
-  while (s.length > 1 && measure(s + '…', min) > maxWidth) {
-    s = s.slice(0, -1);
+  // Recorta por caracteres completos (no parte un emoji/surrogate a la mitad).
+  const chars = [...s];
+  while (chars.length > 1 && measure(chars.join('') + elipsis, min) > maxWidth) {
+    chars.pop();
   }
-  return { text: s + '…', fontSize: min };
+  s = chars.join('');
+  return { text: s + elipsis, fontSize: min };
 }

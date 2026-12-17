@@ -28,8 +28,10 @@ let busyDobble = false;
 let busyRotulos = false;
 let busyTarjetas = false;
 // id → { sentAt, paths: [objectPath], tmpDir }. Evita reenviar un pedido que ya
-// mandamos al renderer y todavía no confirmó. Se auto-expira (STALE_MS) por si
-// el evento se perdió (p.ej. ventana recargada) para que se reintente.
+// mandamos al renderer y todavía no confirmó. NO vence solo: sigue "en vuelo"
+// hasta que la pantalla confirme (bien o mal) o se RECARGUE (pantallaRecargada).
+// Antes vencía a los 5 minutos y un armado largo se volvía a mandar (en fotos
+// con modo "abrir", pestañas duplicadas).
 const inFlight = new Map();
 // Igual que inFlight pero para pedidos Dobble (tabla pedido_dobble).
 const inFlightDobble = new Map();
@@ -40,18 +42,22 @@ const inFlightRotulos = new Map();
 const inFlightTarjetas = new Map();
 
 const INITIAL_DELAY_MS = 4000; // dar tiempo a que el renderer monte y suscriba
-const STALE_MS = 5 * 60 * 1000;
+// Un pedido que lleva más que esto armándose se avisa UNA vez (no se reenvía).
+let LENTO_MS = 30 * 60 * 1000;
+const NOMBRE_COLA = { fotos: 'fotos', dobble: 'busca2', rotulos: 'rótulos', tarjetas: 'tarjetas' };
 
 // --- Reintentos con backoff (evita el loop de re-descarga infinita) ---
 // Un pedido que falla siempre (foto corrupta, mazo sin PDF mapeado, etc.) no se
 // marca procesado, así que sin control se reintentaría —y en fotos/dobble se
 // RE-BAJARÍA todo— en cada ciclo para siempre. Llevamos un contador por id:
 // tras cada fallo esperamos un backoff exponencial antes de reintentar, y tras
-// MAX_ATTEMPTS el pedido queda "en error" y NO se reintenta hasta que el
-// operador reconfigure (setConfig) o apriete "Buscar ahora" (pollNow).
+// MAX_ATTEMPTS el pedido queda "en error": se muestra en el panel (y en el
+// contador del botón Pedidos) y se reintenta solo CADA HORA (o ya, con "Buscar
+// ahora"). Antes no se reintentaba nunca más hasta reiniciar.
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 60 * 1000;      // 1 min tras el 1er fallo
 const RETRY_MAX_MS = 30 * 60 * 1000;  // techo del backoff
+let REINTENTO_EN_ERROR_MS = 60 * 60 * 1000; // "en error": una vez por hora
 
 // Las cuatro colas de pedidos de la web. Cada una es una tabla distinta de
 // Supabase, así que el mismo id puede existir en dos: todo lo que se recuerda
@@ -62,30 +68,64 @@ const clave = (cola, id) => `${cola}:${id}`;
 // `${cola}:${id}` → { cola, id, count, nextAt, lastError, poisoned, numero }
 const attempts = new Map();
 
-// ¿Saltear este pedido en este ciclo? true si está "en error" (poisoned) o si
-// todavía no venció su backoff.
+// ¿Saltear este pedido en este ciclo? true si todavía no venció su espera: el
+// backoff de los primeros intentos, o la hora de un pedido "en error".
 function shouldSkip(cola, id, now) {
   const a = attempts.get(clave(cola, id));
   if (!a) return false;
-  if (a.poisoned) return true;
   return now < a.nextAt;
 }
 
+// Código de un error: el que viene al principio entre corchetes ("[CORTE] …").
+function codigoDe(error) {
+  const m = /^\[([A-Z0-9_]+)\]/.exec(String(error || ''));
+  return m ? m[1] : 'ERROR';
+}
+
+// Avisos de pedidos que no se pudieron armar: con la app en la bandeja (panel
+// cerrado) el log no lo ve nadie. Aviso de Windows + evento a la pantalla, UNA
+// vez por pedido, código y etapa ('primer' fallo / 'enError').
+// `${cola}:${id}` → Set(`${etapa}:${code}`)
+const avisosFallo = new Map();
+function avisarFallo(cola, id, numero, error, etapa) {
+  const k = clave(cola, id);
+  const code = codigoDe(error);
+  let ya = avisosFallo.get(k);
+  if (!ya) { ya = new Set(); avisosFallo.set(k, ya); }
+  const marca = `${etapa}:${code}`;
+  if (ya.has(marca)) return;
+  ya.add(marca);
+  const pr = `PR-${numero || id}`;
+  const que = NOMBRE_COLA[cola] || cola;
+  const mensaje = etapa === 'enError'
+    ? `${pr} (${que}) quedó EN ERROR tras ${MAX_ATTEMPTS} intentos: ${error}. Se reintenta solo cada hora; miralo en Pedidos.`
+    : `${pr} (${que}) no se pudo armar: ${error}. Se reintenta solo.`;
+  emit('intake:order-failed', { cola, id, numero_presupuesto: numero || null, code, etapa, mensaje });
+  avisarAfuera(etapa === 'enError' ? 'Pedido web EN ERROR' : 'Pedido web sin armar', mensaje);
+}
+
 // Registra un fallo del pedido: sube el contador, programa el próximo intento
-// (backoff) o lo marca "en error" tras MAX_ATTEMPTS (log una sola vez).
-function recordFailure(cola, id, numero, error) {
+// (backoff) o lo marca "en error" tras MAX_ATTEMPTS (reintento cada hora).
+// `avisar: false` = la pantalla ya avisó este fallo (rótulos y tarjetas avisan
+// los suyos): no se repite el aviso del primer fallo, sí el de "en error".
+function recordFailure(cola, id, numero, error, { avisar = true } = {}) {
   id = String(id);
   const a = attempts.get(clave(cola, id)) || { cola, id, count: 0, nextAt: 0, poisoned: false, numero: null };
   a.count += 1;
   a.lastError = error;
   if (numero != null) a.numero = numero;
   if (a.count >= MAX_ATTEMPTS) {
+    a.nextAt = Date.now() + REINTENTO_EN_ERROR_MS;
     if (!a.poisoned) {
       a.poisoned = true;
       log(`Pedido ${a.numero || id} quedó EN ERROR tras ${a.count} intentos: ${error}. `
-        + 'No se reintenta hasta reconfigurar o apretar "Buscar ahora".', 'error');
+        + 'Se reintenta solo cada hora (o ya, con "Buscar ahora").', 'error');
+    } else {
+      log(`Pedido ${a.numero || id}: sigue en error (${error}). Próximo intento en una hora.`, 'warn');
     }
+    avisarFallo(cola, id, a.numero, error, 'enError');
   } else {
+    if (a.count === 1 && avisar) avisarFallo(cola, id, a.numero, error, 'primer');
     const backoff = Math.min(RETRY_BASE_MS * (2 ** (a.count - 1)), RETRY_MAX_MS);
     a.nextAt = Date.now() + backoff;
     log(`Pedido ${a.numero || id}: intento ${a.count}/${MAX_ATTEMPTS} falló (${error}). `
@@ -279,18 +319,75 @@ function listaErrores() {
 }
 
 function emitErrored() {
-  status({ errored: listaErrores(), avisos: [...avisosServicio] });
+  status({ errored: listaErrores(), avisos: avisosActuales() });
 }
 
 // Avisos del servicio que no son de un pedido (p. ej. la lista de "sin marcar"
 // del disco estaba ilegible). Se muestran en el panel hasta reiniciar la app.
 const avisosServicio = [];
 
-// Lo que el panel muestra al abrirse (los eventos de antes no los vio).
+// Fallos de la VUELTA entera (no de un pedido): no se pudo leer la lista de
+// pendientes o el catálogo de papeles. No le suman intentos a ningún pedido.
+// Se anotan en el log cada vez; desde la 3ra vuelta seguida fallando se avisan
+// en el panel y con un aviso de Windows (una vez por racha). Se borran solos en
+// cuanto la vuelta sale bien.
+// `${cola}:${que}` → { racha, texto, avisado }
+const fallosVuelta = new Map();
+const RACHA_AVISO = 3;
+function falloDeVuelta(cola, que, err) {
+  const k = `${cola}:${que}`;
+  const f = fallosVuelta.get(k) || { racha: 0, texto: '', avisado: false };
+  f.racha += 1;
+  f.texto = `Pedidos de ${NOMBRE_COLA[cola] || cola}: no se pudo leer ${que} (${err.message}). No se arma nada de esta cola hasta que vuelva.`;
+  fallosVuelta.set(k, f);
+  log(`Error leyendo ${que} (${NOMBRE_COLA[cola] || cola}): ${err.message}`, 'error');
+  if (f.racha >= RACHA_AVISO && !f.avisado) {
+    f.avisado = true;
+    avisarAfuera('PrintLayout: pedidos web sin leer', f.texto);
+    emitErrored();
+  }
+}
+function vueltaOk(cola, que) {
+  const f = fallosVuelta.get(`${cola}:${que}`);
+  if (!f) return;
+  fallosVuelta.delete(`${cola}:${que}`);
+  if (f.avisado) {
+    log(`Pedidos de ${NOMBRE_COLA[cola] || cola}: ${que} se volvió a leer bien.`);
+    emitErrored();
+  }
+}
+function avisosActuales() {
+  return [...avisosServicio, ...[...fallosVuelta.values()].filter((f) => f.avisado).map((f) => f.texto)];
+}
+
+// Lo que el panel (y el contador del botón Pedidos) muestran al abrirse.
 function getErrored() {
   let cfg = null;
   try { cfg = getConfig(); } catch (_) { /* sin config */ }
-  return { errored: listaErrores(), avisos: [...avisosServicio], activo: !!(cfg && cfg.activo) };
+  return { errored: listaErrores(), avisos: avisosActuales(), activo: !!(cfg && cfg.activo) };
+}
+
+// ¿Sigue armándose? Un pedido en vuelo NO se reenvía nunca (hasta que la
+// pantalla confirme o se recargue); si lleva más de LENTO_MS se avisa una vez.
+function sigueEnVuelo(cola, id, entry, now) {
+  if (!entry) return false;
+  if (now - entry.sentAt > LENTO_MS && !entry.avisadoLento) {
+    entry.avisadoLento = true;
+    const texto = `PR-${entry.numero || id} (${NOMBRE_COLA[cola] || cola}) lleva más de ${Math.round(LENTO_MS / 60000)} minutos armándose. `
+      + 'No se vuelve a mandar; si la pantalla quedó trabada, recargala o reiniciá PrintLayout.';
+    log(texto, 'warn');
+    avisarAfuera('Pedido web armándose hace mucho', texto);
+  }
+  return true;
+}
+
+// La pantalla se RECARGÓ (o se cayó): los armados que tenía en curso se
+// perdieron, así que esos pedidos se vuelven a mandar en la vuelta siguiente.
+function pantallaRecargada() {
+  const n = inFlight.size + inFlightDobble.size + inFlightRotulos.size + inFlightTarjetas.size;
+  inFlight.clear(); inFlightDobble.clear(); inFlightRotulos.clear(); inFlightTarjetas.clear();
+  if (n) log(`La pantalla se recargó: ${n} pedido(s) que se estaban armando se vuelven a mandar.`, 'warn');
+  return n;
 }
 
 // "Ya lo resolví a mano" (panel): el operador armó el pedido por su cuenta o
@@ -303,11 +400,13 @@ async function resolverAMano({ cola, id } = {}) {
   id = String(id);
   const k = clave(cola, id);
   if (marcando.has(k)) return { ok: false, error: 'Ese pedido se está marcando en este momento; probá en unos segundos.' };
-  const enVuelo = { fotos: inFlight, dobble: inFlightDobble, tarjetas: inFlightTarjetas }[cola];
-  if (enVuelo && enVuelo.has(id)) return { ok: false, error: 'Ese pedido se está armando en este momento; esperá a que termine.' };
+  if (enVueloDe(cola).has(id)) return { ok: false, error: 'Ese pedido se está armando en este momento; esperá a que termine.' };
   const item = listaErrores().find((e) => e.cola === cola && String(e.id) === id);
   const numero = item ? item.numero : null;
   const motivo = item ? item.error : 'sin error registrado';
+  // Si estaba "armado sin marcar" (fotos / busca2), sus originales del bucket se
+  // retienen y se borran a los N días como cualquier pedido procesado.
+  const pendienteDeMarcar = sinMarcar.get(k) || null;
   marcando.add(k);
   try {
     await conTiempo(MARCAR[cola](getConfig(), id), MARCA_TIEMPO_MS);
@@ -319,7 +418,7 @@ async function resolverAMano({ cola, id } = {}) {
   }
   if (cola === 'rotulos') cantidadInvalida.delete(id);
   if (cola === 'tarjetas') tarjetasInvalidas.delete(id);
-  cerrarMarcado(cola, id, { numero }, false);
+  cerrarMarcado(cola, id, pendienteDeMarcar ? { ...pendienteDeMarcar, numero: numero || pendienteDeMarcar.numero } : { numero }, false);
   log(`PR-${numero || id} (${cola}): marcado procesado A MANO desde el panel ("Ya lo resolví a mano"). Motivo que tenía: ${motivo}.`, 'warn');
   emitErrored();
   return { ok: true };
@@ -341,18 +440,23 @@ async function tarjetasYaImpresas() {
   }
 }
 
-// Los marca procesados UNO POR UNO, con log de cada uno.
-async function marcarTarjetasYaImpresas() {
-  const r = await tarjetasYaImpresas();
-  if (!r.ok) return r;
+// Marca procesados UNO POR UNO (con log de cada uno) exactamente los pedidos
+// que se le mostraron al operador y confirmó (no vuelve a listar: entre la
+// pregunta y el "sí" pudo cambiar la lista y se marcarían otros).
+async function marcarTarjetasYaImpresas(pedidos) {
+  if (!Array.isArray(pedidos)) return { ok: false, error: 'Faltan los pedidos a marcar.', marcados: 0, fallidos: [] };
+  const lista = pedidos
+    .filter((p) => p && p.id != null && String(p.id) !== '')
+    .map((p) => ({ id: String(p.id), numero: p.numero || null }));
   const cfg = getConfig();
   let marcados = 0;
   const fallidos = [];
-  for (const p of r.pedidos) {
+  for (const p of lista) {
     try {
       await conTiempo(MARCAR.tarjetas(cfg, p.id), MARCA_TIEMPO_MS);
       marcados += 1;
       tarjetasInvalidas.delete(p.id);
+      recienMarcados.set(clave('tarjetas', p.id), Date.now());
       log(`PR-${p.numero || p.id}: ya lo había impreso TarjetasApp → marcado procesado (no lo arma PrintLayout).`);
     } catch (err) {
       fallidos.push({ ...p, error: err.message });
@@ -362,6 +466,81 @@ async function marcarTarjetasYaImpresas() {
   log(`Pedidos de tarjetas ya impresos por TarjetasApp: ${marcados} marcado(s)${fallidos.length ? `, ${fallidos.length} con error` : ''}.`, fallidos.length ? 'warn' : 'info');
   emitErrored();
   return { ok: fallidos.length === 0, marcados, fallidos };
+}
+
+// Mapa "en vuelo" de cada cola.
+function enVueloDe(cola) {
+  return { fotos: inFlight, dobble: inFlightDobble, rotulos: inFlightRotulos, tarjetas: inFlightTarjetas }[cola] || new Map();
+}
+
+// ---- "Volver a armar" un pedido de tarjetas (panel) ----
+// Antes había que tocar la base a mano (procesado_printlayout = false), y si el
+// pedido tenía `impreso = true` (lo había impreso TarjetasApp) PrintLayout no lo
+// armaba y encima avisaba que la Fase 2 seguía prendida. Ahora: el botón lo
+// desmarca en la web, lo anota en `rearmar` y lo arma en la vuelta (sin mirar
+// `impreso`). Si se reinicia la app antes, el pedido queda pendiente y se ve
+// en el panel con su botón para pedirlo de nuevo.
+const rearmar = new Set(); // ids de tarjetas pedidos desde el panel
+// Último `impreso` visto de cada pendiente de tarjetas: si un pedido que vimos
+// SIN imprimir aparece impreso, es que OTRO sistema (la Fase 2 de TarjetasApp)
+// lo está procesando de verdad → alarma. Uno que ya llega impreso (de antes del
+// cambio) solo se lista, sin alarma.
+const impresoVisto = new Map(); // id → false
+const alarmaFase2 = new Set(); // ids ya alarmados
+
+async function volverAArmar({ cola = 'tarjetas', id, numero = null } = {}) {
+  if (cola !== 'tarjetas') return { ok: false, error: 'Por ahora "Volver a armar" es solo para tarjetas.' };
+  if (id == null || id === '') return { ok: false, error: 'Falta el id del pedido.' };
+  id = String(id);
+  const k = clave(cola, id);
+  if (marcando.has(k)) return { ok: false, error: 'Ese pedido se está marcando en este momento; probá en unos segundos.' };
+  if (inFlightTarjetas.has(id)) return { ok: false, error: 'Ese pedido se está armando en este momento.' };
+  const cfg = getConfig();
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
+  try {
+    await conTiempo(supabase.unmarkTarjetas(cfg, id), MARCA_TIEMPO_MS);
+  } catch (err) {
+    log(`PR-${numero || id}: no se pudo desmarcar en la web para volver a armarlo (${err.message}).`, 'error');
+    return { ok: false, error: err.message };
+  }
+  rearmar.add(id);
+  recienMarcados.delete(k);
+  attempts.delete(k);
+  avisosFallo.delete(k);
+  tarjetasInvalidas.delete(id);
+  alarmaFase2.delete(id);
+  impresoVisto.delete(id);
+  sacarSinMarcar(k);
+  log(`PR-${numero || id} (tarjetas): VOLVER A ARMAR pedido desde el panel. Se arma en la próxima vuelta aunque figure impreso.`, 'warn');
+  emitErrored();
+  let nota = null;
+  if (!colaActiva(cfg, 'tarjetas')) {
+    nota = colaPrendida(cfg, 'tarjetas')
+      ? 'El servicio está en pausa: se arma con "Buscar ahora" o al reanudarlo.'
+      : 'La cola de tarjetas está apagada: se arma cuando la prendas.';
+  } else {
+    // Ya: no hace falta esperar la vuelta del timer.
+    setTimeout(() => { tickTarjetas(false).then(() => emitErrored()).catch(() => {}); }, 0);
+  }
+  return { ok: true, nota };
+}
+
+// Pedidos de tarjetas ya armados (para elegir cuál volver a armar). Solo lee.
+async function tarjetasArmadas({ numero = null, limit = 15 } = {}) {
+  const cfg = getConfig();
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return { ok: false, error: 'Falta URL o service key.' };
+  try {
+    const filas = await supabase.listProcessedTarjetas(cfg, { numero, limit });
+    return {
+      ok: true,
+      pedidos: filas.map((o) => ({
+        id: String(o.id), numero: o.numero_presupuesto || null, cantidad: o.cantidad ?? null,
+        created_at: o.created_at || null, impreso: o.impreso === true,
+      })),
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 // Una cola apagada (o, con `pausa`, el servicio en pausa) no deja errores
@@ -377,6 +556,7 @@ function limpiarColasApagadas(cfg, { pausa = true } = {}) {
     const ids = new Set(ultimosPendientes.get(cola) || []);
     ultimosPendientes.delete(cola);
     for (const [k, a] of attempts) if (a.cola === cola) { attempts.delete(k); ids.add(a.id); }
+    for (const k of [...avisosFallo.keys()]) if (k.startsWith(`${cola}:`)) avisosFallo.delete(k);
     if (cola === 'rotulos') {
       for (const id of cantidadInvalida.keys()) ids.add(id);
       cantidadInvalida.clear();
@@ -407,6 +587,13 @@ function olvidarLosQueYaNoVienen(cola, orders) {
   }
   for (const [k, a] of attempts) {
     if (a.cola === cola && !vienen.has(a.id) && !marcando.has(k)) { attempts.delete(k); idos.add(a.id); }
+  }
+  for (const k of [...avisosFallo.keys()]) {
+    if (k.startsWith(`${cola}:`) && !vienen.has(k.slice(cola.length + 1)) && !marcando.has(k)) avisosFallo.delete(k);
+  }
+  if (cola === 'tarjetas') {
+    for (const id of [...impresoVisto.keys()]) if (!vienen.has(id)) impresoVisto.delete(id);
+    for (const id of [...alarmaFase2]) if (!vienen.has(id)) alarmaFase2.delete(id);
   }
   for (const [k, s] of [...sinMarcar]) {
     if (s.cola !== cola || vienen.has(s.id) || marcando.has(k)) continue;
@@ -451,6 +638,8 @@ function cerrarMarcado(cola, id, info, remarcado) {
     retention.enqueue({ id, kind: cola, paths: info.paths || [], numero: info.numero, processedAt: Date.now() });
   }
   const teniaFallos = attempts.delete(k);
+  avisosFallo.delete(k);
+  if (cola === 'tarjetas') { rearmar.delete(String(id)); alarmaFase2.delete(String(id)); }
   if (teniaFallos || estabaSinMarcar) emitErrored();
   emit('intake:order-done', { cola, id, numero_presupuesto: info.numero || null, remarcado: !!remarcado });
 }
@@ -707,7 +896,14 @@ async function tickDobble(manual = false) {
   busyDobble = true;
   let found = 0;
   try {
-    const orders = await supabase.listPendingDobble(cfg);
+    let orders;
+    try {
+      orders = await supabase.listPendingDobble(cfg);
+    } catch (err) {
+      falloDeVuelta('dobble', 'la lista de pedidos busca2', err);
+      return { ok: false, error: err.message };
+    }
+    vueltaOk('dobble', 'la lista de pedidos busca2');
     olvidarLosQueYaNoVienen('dobble', orders);
     const now = Date.now();
     for (const order of orders) {
@@ -730,8 +926,7 @@ async function tickDobble(manual = false) {
       }
       // Mazo del cliente (origen 'propio' u otro): generar sobre la plantilla
       // combo (baja receta/caja → renderer posa/exporta → confirma).
-      const entry = inFlightDobble.get(id);
-      if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
+      if (sigueEnVuelo('dobble', id, inFlightDobble.get(id), now)) continue; // ya en vuelo
       found += 1;
       try {
         await processDobbleOrder(cfg, order);
@@ -813,7 +1008,14 @@ async function tickRotulos(manual = false) {
   busyRotulos = true;
   let found = 0;
   try {
-    const orders = await supabase.listPendingRotulos(cfg);
+    let orders;
+    try {
+      orders = await supabase.listPendingRotulos(cfg);
+    } catch (err) {
+      falloDeVuelta('rotulos', 'la lista de pedidos de rótulos', err);
+      return { ok: false, error: err.message };
+    }
+    vueltaOk('rotulos', 'la lista de pedidos de rótulos');
     // Los que dejaron de venir (procesados a mano, borrados en la web) salen
     // del panel y de los avisos. Corre también en "Buscar ahora".
     olvidarLosQueYaNoVienen('rotulos', orders);
@@ -824,8 +1026,7 @@ async function tickRotulos(manual = false) {
       if (ocupado('rotulos', id)) continue; // su marca en la web está en vuelo
       // Ya armado pero sin marcar en la web: solo se reintenta marcar.
       if (await remarcarSiFalta('rotulos', id)) continue;
-      const entry = inFlightRotulos.get(id);
-      if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
+      if (sigueEnVuelo('rotulos', id, inFlightRotulos.get(id), now)) continue; // ya en vuelo
       try {
         if (await processRotuloOrder(cfg, order)) found += 1;
       } catch (err) {
@@ -944,33 +1145,63 @@ async function tickTarjetas(manual = false) {
   busyTarjetas = true;
   let found = 0;
   try {
-    const orders = await supabase.listPendingTarjetas(cfg);
+    let orders;
+    try {
+      orders = await supabase.listPendingTarjetas(cfg);
+    } catch (err) {
+      falloDeVuelta('tarjetas', 'la lista de pedidos de tarjetas', err);
+      return { ok: false, error: err.message };
+    }
+    vueltaOk('tarjetas', 'la lista de pedidos de tarjetas');
     olvidarLosQueYaNoVienen('tarjetas', orders);
     // El catálogo de papeles se baja una vez por vuelta (solo si hay pedidos).
+    // Si no se puede leer es un fallo de la VUELTA: no le suma un intento a
+    // cada pedido (antes, 5 vueltas sin catálogo dejaban todo "en error").
     let catalogo = null;
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
+      const numero = order.numero_presupuesto || null;
+      const impreso = order.impreso === true;
+      // Resguardo contra el DOBLE procesamiento. La Fase 2 de TarjetasApp ya no
+      // toma lo que marcó PrintLayout (filtra procesado_printlayout = false),
+      // pero si sigue prendida compite por los pendientes. La prueba de que hay
+      // OTRO sistema marcando: un pedido que vimos SIN imprimir aparece impreso.
+      if (impreso && impresoVisto.get(id) === false && !rearmar.has(id) && !alarmaFase2.has(id)) {
+        alarmaFase2.add(id);
+        avisarTarjetaInvalida(id, numero,
+          Object.assign(new Error('lo imprimió TarjetasApp mientras estaba pendiente acá; no se arma de nuevo'), { code: 'FASE2_ACTIVA' }),
+          `TarjetasApp sigue procesando pedidos: apagá su Fase 2. PR-${numero || id} lo acaba de imprimir TarjetasApp.`);
+      }
+      if (!impreso) impresoVisto.set(id, false);
       if (shouldSkip('tarjetas', id, now)) continue;
       if (ocupado('tarjetas', id)) continue;
       if (await remarcarSiFalta('tarjetas', id)) continue;
-      const entry = inFlightTarjetas.get(id);
-      if (entry && now - entry.sentAt < STALE_MS) continue;
-      // Resguardo contra el DOBLE procesamiento: si TarjetasApp (Fase 2) ya lo
-      // imprimió, no se arma de nuevo. Se avisa (una vez por pedido) que la
-      // Fase 2 sigue prendida; se saca del panel con "Ya lo resolví a mano".
-      if (order.impreso === true) {
-        avisarTarjetaInvalida(id, order.numero_presupuesto,
-          Object.assign(new Error('ya lo imprimió TarjetasApp (Fase 2); no se arma de nuevo'), { code: 'FASE2_IMPRESO' }),
-          `TarjetasApp sigue procesando pedidos: apagá su Fase 2. PR-${order.numero_presupuesto || id} ya lo imprimió TarjetasApp; PrintLayout no lo arma de nuevo.`);
+      if (sigueEnVuelo('tarjetas', id, inFlightTarjetas.get(id), now)) continue;
+      // Ya impreso por TarjetasApp (de antes del cambio): no se arma, salvo que
+      // se haya pedido "Volver a armar" desde el panel.
+      if (impreso && !rearmar.has(id)) {
+        if (!alarmaFase2.has(id)) {
+          avisarTarjetaInvalida(id, numero,
+            Object.assign(new Error('ya lo imprimió TarjetasApp; PrintLayout no lo arma. Si hay que hacerlo de nuevo: "Volver a armar"'), { code: 'FASE2_IMPRESO' }),
+            `PR-${numero || id} ya lo imprimió TarjetasApp: PrintLayout no lo arma. Si hay que hacerlo de nuevo, "Volver a armar" en Pedidos.`);
+        }
         continue;
       }
+      if (!catalogo) {
+        try {
+          catalogo = await supabase.listCatalogoTarjetas(cfg);
+        } catch (err) {
+          falloDeVuelta('tarjetas', 'el catálogo de papeles (tarjetas_web)', err);
+          return { ok: false, found, pending: orders.length, error: err.message };
+        }
+        vueltaOk('tarjetas', 'el catálogo de papeles (tarjetas_web)');
+      }
       try {
-        if (!catalogo) catalogo = await supabase.listCatalogoTarjetas(cfg);
         if (await processTarjetaOrder(cfg, order, catalogo)) found += 1;
       } catch (err) {
-        recordFailure('tarjetas', id, order.numero_presupuesto, err.code ? `[${err.code}] ${err.message}` : err.message);
-        log(`Error preparando el pedido de tarjetas ${order.numero_presupuesto || id}: ${err.code ? `[${err.code}] ` : ''}${err.message}`, 'error');
+        recordFailure('tarjetas', id, numero, err.code ? `[${err.code}] ${err.message}` : err.message);
+        log(`Error preparando el pedido de tarjetas ${numero || id}: ${err.code ? `[${err.code}] ` : ''}${err.message}`, 'error');
       }
     }
     if (found > 0) log(`${found} pedido(s) de tarjetas a procesar.`);
@@ -1127,7 +1358,14 @@ async function tick(manual = false) {
   status({ activo: cfg.activo, pollSeconds: cfg.pollSeconds });
   let found = 0;
   try {
-    const orders = await supabase.listPendingOrders(cfg);
+    let orders;
+    try {
+      orders = await supabase.listPendingOrders(cfg);
+    } catch (err) {
+      falloDeVuelta('fotos', 'la lista de pedidos de fotos', err);
+      return { ok: false, error: err.message };
+    }
+    vueltaOk('fotos', 'la lista de pedidos de fotos');
     olvidarLosQueYaNoVienen('fotos', orders);
     const now = Date.now();
     for (const order of orders) {
@@ -1137,8 +1375,7 @@ async function tick(manual = false) {
       // Ya armado pero sin marcar en la web: solo se reintenta marcar (no se
       // vuelven a bajar las fotos ni a armar las hojas).
       if (await remarcarSiFalta('fotos', id)) continue;
-      const entry = inFlight.get(id);
-      if (entry && now - entry.sentAt < STALE_MS) continue; // ya en vuelo
+      if (sigueEnVuelo('fotos', id, inFlight.get(id), now)) continue; // ya en vuelo
       found += 1;
       try {
         await processOrder(cfg, order);
@@ -1181,6 +1418,14 @@ function reschedule(cfg) {
 
 function start(browserWin) {
   win = browserWin;
+  // Recarga (o caída) de la pantalla: lo que estaba armando se perdió.
+  try {
+    const wc = browserWin && browserWin.webContents;
+    if (wc && typeof wc.on === 'function') {
+      wc.on('did-navigate', () => pantallaRecargada());
+      wc.on('render-process-gone', () => pantallaRecargada());
+    }
+  } catch (_) { /* sin ventana real (tests) */ }
   // Pedidos armados que quedaron sin marcar antes de cerrar la app: la primera
   // vuelta intenta marcarlos (no los rearma).
   cargarSinMarcar();
@@ -1317,7 +1562,7 @@ async function rotuloOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightRotulos.delete(id);
-    recordFailure('rotulos', id, entry?.numero, payload.error || 'sin detalle');
+    recordFailure('rotulos', id, entry?.numero, payload.error || 'sin detalle', { avisar: false });
     log(`El armado del pedido de rótulos ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
     return { ok: true };
   }
@@ -1344,7 +1589,7 @@ async function tarjetaOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightTarjetas.delete(id);
-    recordFailure('tarjetas', id, entry?.numero, payload.error || 'sin detalle');
+    recordFailure('tarjetas', id, entry?.numero, payload.error || 'sin detalle', { avisar: false });
     log(`El armado del pedido de tarjetas ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
     return { ok: true };
   }
@@ -1405,8 +1650,15 @@ module.exports = {
   resolverAMano,
   tarjetasYaImpresas,
   marcarTarjetasYaImpresas,
-  // Solo para los tests: achicar el tope de las marcas.
+  volverAArmar,
+  tarjetasArmadas,
+  pantallaRecargada,
+  // Solo para los tests: achicar el tope de las marcas y las esperas.
   __setMarcaTiempoMs: (ms) => { MARCA_TIEMPO_MS = ms; },
+  __setEsperas: ({ enError, lento } = {}) => {
+    if (enError != null) REINTENTO_EN_ERROR_MS = enError;
+    if (lento != null) LENTO_MS = lento;
+  },
   retentionSweep,
   publishCatalog,
   publishConfig,

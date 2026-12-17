@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { CONFIG_VACIA, firmaCfg, tarjetasPrendidaEn } from '../intake/panelConfig.js';
 
 // Panel "Pedidos de fotos": configura la conexión a Supabase y controla el
 // servicio de entrada automática. Muestra estado en vivo + log, y permite
 // "Probar conexión" y "Buscar ahora". El servicio sólo ARMA y deja la hoja
 // abierta para revisar (nunca imprime/corta solo).
 
-const EMPTY = {
-  supabaseUrl: '', serviceKey: '', pollSeconds: 60, outputDir: '', activo: false, modoEntrega: 'carpeta',
-  dobbleActive: false, dobbleComboTemplateId: '', dobbleOutputDir: '', dobbleMazoPdfMap: {},
-  dobbleBackMirror: 'x', dobbleBackRotate180: false,
-  rotulosActive: false, rotulosOutputDir: '',
-  tarjetasActive: false, tarjetasOutputDir: '',
-  retentionDays: 7,
-};
+const EMPTY = CONFIG_VACIA;
 
 const NOMBRE_COLA = { fotos: 'Fotos', dobble: 'Busca2', rotulos: 'Rótulos', tarjetas: 'Tarjetas' };
 
@@ -21,8 +15,8 @@ const NOMBRE_COLA = { fotos: 'Fotos', dobble: 'Busca2', rotulos: 'Rótulos', tar
 const PASOS_CAMBIO_TARJETAS = [
   'Apagá la Fase 2 en TarjetasApp y esperá a que diga que está apagada.',
   'Corré en Supabase el update del final de la-recta-web-v2/supabase/pedidos-printlayout.sql (marca como procesados los que ya imprimió TarjetasApp).',
-  'Acá: elegí la carpeta de salida, prendé "Procesar pedidos de tarjetas" y Guardar.',
-  "Para rehacer un pedido (ej. PR-1954): update public.pedidos set procesado_printlayout = false where numero_presupuesto::text = '1954';",
+  'Acá: elegí la carpeta de salida, prendé "Procesar pedidos de tarjetas" y Guardar (al guardar revisa si quedan pedidos que ya imprimió TarjetasApp).',
+  'Para rehacer un pedido (ej. PR-1954): "Volver a armar un pedido" acá abajo. Lo arma aunque TarjetasApp lo haya impreso; no hace falta tocar la base.',
 ];
 
 export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
@@ -36,6 +30,10 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
   const [status, setStatus] = useState(null); // { activo, busy, pollSeconds, lastRun }
   const [logs, setLogs] = useState([]);
   const [revisandoTarjetas, setRevisandoTarjetas] = useState(false);
+  const [guardada, setGuardada] = useState(null); // firma de la config guardada
+  const [rearmarNumero, setRearmarNumero] = useState('');
+  const [armadas, setArmadas] = useState(null); // { pedidos } | { error }
+  const [buscandoArmadas, setBuscandoArmadas] = useState(false);
   const [comboTemplates, setComboTemplates] = useState([]); // combos (pages=[A,A,B])
   const [mazoRows, setMazoRows] = useState([]); // catálogo: [{ mazoId, pdfPath }]
   const logBoxRef = useRef(null);
@@ -47,9 +45,12 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     if (!open || !api) return;
     setLoaded(false);
     setFeedback(null);
+    setArmadas(null);
     api.getConfig().then((c) => {
       setCfg({ ...EMPTY, ...(c || {}) });
-      setMazoRows(Object.entries((c && c.dobbleMazoPdfMap) || {}).map(([mazoId, pdfPath]) => ({ mazoId, pdfPath })));
+      const filas = Object.entries((c && c.dobbleMazoPdfMap) || {}).map(([mazoId, pdfPath]) => ({ mazoId, pdfPath }));
+      setMazoRows(filas);
+      setGuardada(firmaCfg({ ...EMPTY, ...(c || {}) }, filas));
       setStatus({ activo: !!c?.activo, pollSeconds: c?.pollSeconds ?? 60, busy: false });
       setLoaded(true);
       // Los pedidos con error de antes de abrir el panel.
@@ -109,11 +110,26 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     setSaving(true);
     setFeedback(null);
     try {
-      const r = await api.setConfig(buildCfg());
+      let aGuardar = buildCfg();
+      let nota = '';
+      // Se PRENDE la cola de tarjetas: antes de guardar, la revisión de los
+      // pedidos que TarjetasApp ya imprimió (antes corría al tildar la casilla).
+      const estabaPrendida = !!(await api.getConfig().catch(() => null))?.tarjetasActive;
+      if (aGuardar.tarjetasActive && !estabaPrendida) {
+        const rev = await revisarTarjetasYaImpresas();
+        if (!rev.ok) {
+          setFeedback({ kind: 'err', text: rev.text });
+          return;
+        }
+        nota = rev.text ? ` ${rev.text}` : '';
+      }
+      const r = await api.setConfig(aGuardar);
       if (r?.ok) {
         setCfg({ ...EMPTY, ...r.config });
-        setMazoRows(Object.entries(r.config?.dobbleMazoPdfMap || {}).map(([mazoId, pdfPath]) => ({ mazoId, pdfPath })));
-        setFeedback({ kind: 'ok', text: 'Configuración guardada.' });
+        const filas = Object.entries(r.config?.dobbleMazoPdfMap || {}).map(([mazoId, pdfPath]) => ({ mazoId, pdfPath }));
+        setMazoRows(filas);
+        setGuardada(firmaCfg({ ...EMPTY, ...r.config }, filas));
+        setFeedback({ kind: 'ok', text: `Configuración guardada.${nota}` });
       } else {
         setFeedback({ kind: 'err', text: r?.error || 'No se pudo guardar.' });
       }
@@ -142,38 +158,68 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     if (r?.ok && r.path) patch({ tarjetasOutputDir: r.path });
   };
 
-  // Prender la cola de tarjetas: solo con carpeta, y antes se fija si hay
-  // pedidos que TarjetasApp (Fase 2) ya imprimió, para no imprimirlos de nuevo.
-  const toggleTarjetas = async (on) => {
-    if (!on) { patch({ tarjetasActive: false }); return; }
-    if (!String(cfg.tarjetasOutputDir || '').trim()) {
+  // Prender la cola de tarjetas: solo con carpeta. La revisión de los pedidos
+  // que TarjetasApp ya imprimió corre al GUARDAR (no al tildar).
+  const toggleTarjetas = (on) => {
+    if (on && !String(cfg.tarjetasOutputDir || '').trim()) {
       setFeedback({ kind: 'err', text: 'Elegí primero la carpeta de salida de tarjetas.' });
       return;
     }
+    patch({ tarjetasActive: !!on });
+  };
+
+  // Antes de guardar la cola prendida: ¿quedan pendientes que TarjetasApp ya
+  // imprimió? Se ofrece marcarlos (EXACTAMENTE los que se muestran).
+  // → { ok, text }   ok=false: no se guarda (no se pudo revisar).
+  const revisarTarjetasYaImpresas = async () => {
     setRevisandoTarjetas(true);
     try {
       const r = await api.tarjetasYaImpresas?.();
       if (r && r.ok === false) {
-        setFeedback({ kind: 'err', text: `No se pudo revisar si TarjetasApp ya imprimió pedidos (${r.error}). La cola no se prendió: probá de nuevo.` });
-        return;
+        return { ok: false, text: `No se pudo revisar si TarjetasApp ya imprimió pedidos (${r.error}). No se guardó: probá de nuevo.` };
       }
-      if (r?.count > 0) {
-        const lista = r.pedidos.slice(0, 20).map((p) => `PR-${p.numero || p.id}`).join(', ') + (r.count > 20 ? '…' : '');
-        const si = window.confirm(
-          `Hay ${r.count} pedidos que ya imprimió TarjetasApp. ¿Los marco como procesados?\n\n${lista}\n\n`
-          + 'Si decís que no, PrintLayout igual NO los arma: quedan en la lista de pedidos con error hasta que los resuelvas.',
-        );
-        if (si) {
-          const m = await api.marcarTarjetasYaImpresas();
-          setFeedback(m?.ok
-            ? { kind: 'ok', text: `${m.marcados} pedido(s) ya impresos por TarjetasApp marcados como procesados. Ahora Guardá.` }
-            : { kind: 'err', text: `Marcados ${m?.marcados ?? 0}; ${m?.fallidos?.length ?? '?'} no se pudieron marcar (mirá el log).` });
-        }
-      }
-      patch({ tarjetasActive: true });
+      if (!(r?.count > 0)) return { ok: true, text: '' };
+      const lista = r.pedidos.slice(0, 20).map((p) => `PR-${p.numero || p.id}`).join(', ') + (r.count > 20 ? '…' : '');
+      const si = window.confirm(
+        `Hay ${r.count} pedidos que ya imprimió TarjetasApp. ¿Los marco como procesados?\n\n${lista}\n\n`
+        + 'Si decís que no, PrintLayout igual NO los arma: quedan en la lista de pedidos con error (con "Volver a armar" si hay que hacerlos).',
+      );
+      if (!si) return { ok: true, text: '' };
+      const m = await api.marcarTarjetasYaImpresas(r.pedidos);
+      return m?.ok
+        ? { ok: true, text: `${m.marcados} pedido(s) ya impresos por TarjetasApp marcados como procesados.` }
+        : { ok: true, text: `Marcados ${m?.marcados ?? 0}; ${m?.fallidos?.length ?? '?'} no se pudieron marcar (mirá el log).` };
     } finally {
       setRevisandoTarjetas(false);
     }
+  };
+
+  // "Volver a armar" (tarjetas): lista de los ya armados (o el número pedido).
+  const buscarArmadas = async () => {
+    setBuscandoArmadas(true);
+    try {
+      const r = await api.tarjetasArmadas?.(rearmarNumero.trim() || null);
+      setArmadas(r?.ok ? { pedidos: r.pedidos } : { error: r?.error || 'sin respuesta' });
+    } finally {
+      setBuscandoArmadas(false);
+    }
+  };
+
+  const volverAArmar = async (p) => {
+    const quien = `PR-${p.numero || p.id}`;
+    const ok = window.confirm(
+      `¿Volver a armar ${quien} (tarjetas)?\n\n`
+      + 'PrintLayout lo desmarca en la web y lo arma de nuevo en la próxima vuelta: deja OTRO PDF en la carpeta. '
+      + 'Lo arma aunque figure impreso por TarjetasApp.',
+    );
+    if (!ok) return;
+    const r = await api.volverAArmar?.('tarjetas', p.id, p.numero || null);
+    setFeedback(r?.ok
+      ? { kind: 'ok', text: `${quien}: se vuelve a armar.${r.nota ? ` ${r.nota}` : ''}` }
+      : { kind: 'err', text: `${quien}: no se pudo (${r?.error || 'sin respuesta'}).` });
+    if (r?.ok) setArmadas(null);
+    const g = await api.getErrored?.();
+    if (g) setStatus((prev) => ({ ...prev, errored: g.errored, avisos: g.avisos }));
   };
 
   const resolverAMano = async (e) => {
@@ -191,17 +237,23 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     if (g) setStatus((prev) => ({ ...prev, errored: g.errored, avisos: g.avisos }));
   };
 
+  // "Probar conexión" y "Buscar ahora" usan la config GUARDADA (antes la
+  // guardaban: tildar una cola y apretar "Buscar ahora" la dejaba prendida sin
+  // pasar por Guardar). Si hay cambios sin guardar, se avisa.
+  const sinGuardar = () => loaded && guardada != null && firmaCfg(cfg, mazoRows) !== guardada;
+  const AVISO_SIN_GUARDAR = 'Ojo: hay cambios sin guardar; se usó la configuración guardada. Apretá Guardar para usar los cambios.';
+
   const testConnection = async () => {
     setTesting(true);
     setFeedback(null);
     try {
-      // Guardamos primero para probar con lo que está en pantalla.
-      await api.setConfig(buildCfg());
+      const pendiente = sinGuardar();
       const r = await api.testConnection();
+      const extra = pendiente ? ` ${AVISO_SIN_GUARDAR}` : '';
       setFeedback(
         r?.ok
-          ? { kind: 'ok', text: `Conexión OK. ${r.pending ?? 0} pedido(s) pendiente(s).` }
-          : { kind: 'err', text: `Falló: ${r?.error || 'sin detalle'}` },
+          ? { kind: pendiente ? 'warn' : 'ok', text: `Conexión OK. ${r.pending ?? 0} pedido(s) pendiente(s).${extra}` }
+          : { kind: 'err', text: `Falló: ${r?.error || 'sin detalle'}${extra}` },
       );
     } finally {
       setTesting(false);
@@ -212,12 +264,13 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     setPolling(true);
     setFeedback(null);
     try {
-      await api.setConfig(buildCfg());
+      const pendiente = sinGuardar();
       const r = await api.pollNow();
+      const extra = pendiente ? ` ${AVISO_SIN_GUARDAR}` : '';
       setFeedback(
         r?.ok
-          ? { kind: 'ok', text: `Búsqueda OK. ${r.found ?? 0} pedido(s) nuevo(s) en proceso.` }
-          : { kind: 'err', text: `Falló: ${r?.error || 'sin detalle'}` },
+          ? { kind: pendiente ? 'warn' : 'ok', text: `Búsqueda OK. ${r.found ?? 0} pedido(s) nuevo(s) en proceso.${extra}` }
+          : { kind: 'err', text: `Falló: ${r?.error || 'sin detalle'}${extra}` },
       );
     } finally {
       setPolling(false);
@@ -244,7 +297,9 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
     ? 'text-green-300'
     : feedback?.kind === 'err'
       ? 'text-red-300'
-      : 'text-ink-300';
+      : feedback?.kind === 'warn'
+        ? 'text-amber-300'
+        : 'text-ink-300';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -537,6 +592,9 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                       <span className="ml-2 text-[11px] text-amber-300">(elegí primero la carpeta de salida)</span>
                     )}
                     {revisandoTarjetas && <span className="ml-2 text-[11px] text-accent-400">revisando pedidos de TarjetasApp…</span>}
+                    {!revisandoTarjetas && cfg.tarjetasActive && guardada != null && !tarjetasPrendidaEn(guardada) && (
+                      <span className="ml-2 text-[11px] text-amber-300">(se prende al Guardar)</span>
+                    )}
                     <span className="block text-[11px] text-ink-400">
                       Dibuja la tarjeta del pedido de la web (plantilla, colores, logo, o el diseño propio del cliente) con las mismas fuentes y fondos que vio el cliente, la pone en la plancha "Tarjetas web" (25 por hoja) y deja el PDF en la carpeta. Marca el pedido como procesado, sin intervención.
                     </span>
@@ -564,6 +622,50 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                     El PDF se guarda como <b>PR-&lt;presupuesto&gt; - Tarjetas &lt;cantidad&gt;u &lt;papel&gt;.pdf</b> (con <b>- LAMINAR</b> al final si el papel va laminado). La última hoja sale completa (25 tarjetas).
                   </span>
                 </label>
+
+                <details className="mt-2 text-[11px] text-ink-400">
+                  <summary className="cursor-pointer text-ink-300">Volver a armar un pedido</summary>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      value={rearmarNumero}
+                      onChange={(e) => setRearmarNumero(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') buscarArmadas(); }}
+                      placeholder="N° de presupuesto (vacío = los últimos)"
+                      className="w-56 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-xs text-ink-100 outline-none focus:border-accent-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={buscarArmadas}
+                      disabled={buscandoArmadas}
+                      className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[11px] text-ink-100 hover:bg-ink-700 disabled:opacity-40"
+                    >
+                      {buscandoArmadas ? 'Buscando…' : 'Buscar armados'}
+                    </button>
+                  </div>
+                  {armadas?.error && <div className="mt-1 text-red-300">No se pudo buscar: {armadas.error}</div>}
+                  {armadas?.pedidos && armadas.pedidos.length === 0 && <div className="mt-1">No hay pedidos armados con ese número.</div>}
+                  {armadas?.pedidos && armadas.pedidos.length > 0 && (
+                    <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+                      {armadas.pedidos.map((p) => (
+                        <li key={p.id} className="flex items-center gap-2 rounded bg-black/20 px-2 py-1">
+                          <span className="min-w-0 flex-1">
+                            <b className="text-ink-100">PR-{p.numero || p.id}</b>
+                            {p.cantidad != null && <span className="ml-1">· {p.cantidad} u.</span>}
+                            {p.created_at && <span className="ml-1">· {new Date(p.created_at).toLocaleDateString()}</span>}
+                            {p.impreso && <span className="ml-1 text-ink-500">· impreso por TarjetasApp</span>}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => volverAArmar(p)}
+                            className="shrink-0 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-[10px] text-ink-100 hover:bg-ink-700"
+                          >
+                            Volver a armar
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
 
                 <details className="mt-2 text-[11px] text-ink-400">
                   <summary className="cursor-pointer text-ink-300">Pasos para el cambio desde TarjetasApp</summary>
@@ -625,7 +727,7 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                 ))}
                 {Array.isArray(status?.errored) && status.errored.length > 0 && (
                   <div className="mt-1 text-amber-300">
-                    ⚠ {status.errored.length} pedido(s) con error — pausados para no reintentar en loop.
+                    ⚠ {status.errored.length} pedido(s) con error. Los que fallaron se reintentan solos cada hora.
                     Corregí lo que falte y apretá “Buscar ahora”, o si ya lo armaste a mano, “Ya lo resolví a mano”.
                     <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
                       {status.errored.map((e) => (
@@ -638,6 +740,15 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
                               : (status?.activo === false && <span className="ml-1 text-ink-400">(de la última búsqueda a mano)</span>)}
                             <span className="block break-words text-amber-200/90">{e.error}</span>
                           </span>
+                          {e.cola === 'tarjetas' && /\[FASE2_(IMPRESO|ACTIVA)\]/.test(e.error || '') && (
+                            <button
+                              type="button"
+                              onClick={() => volverAArmar(e)}
+                              className="shrink-0 rounded border border-ink-700 bg-ink-800 px-2 py-0.5 text-[10px] text-ink-100 hover:bg-ink-700"
+                            >
+                              Volver a armar
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => resolverAMano(e)}

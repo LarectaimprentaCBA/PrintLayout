@@ -3497,10 +3497,21 @@ export default function App() {
     }
   }, [templates, openInTab, saveJobToDisk, bladeOffsetMm]);
 
+  // Pedidos de fotos / busca2 que se están armando ahora: si el main reenvía
+  // uno que todavía no terminó, se ignora (lo confirma el armado en curso).
+  const armandoFotosRef = useRef(new Set());
+  const armandoDobbleRef = useRef(new Set());
+  const unaVezPorPedido = (set, handler) => (order) => {
+    const k = String(order?.id);
+    if (set.has(k)) return;
+    set.add(k);
+    Promise.resolve().then(() => handler(order)).catch(() => {}).finally(() => set.delete(k));
+  };
+
   useEffect(() => {
     const api = window.printlayout?.intake;
     if (!api?.onOrderReady) return undefined;
-    return api.onOrderReady((order) => { handleIntakeOrder(order); });
+    return api.onOrderReady(unaVezPorPedido(armandoFotosRef.current, handleIntakeOrder));
   }, [handleIntakeOrder]);
 
   // Entrada automática Dobble (TOTALMENTE automático, sin clic): el main bajó
@@ -3641,7 +3652,7 @@ export default function App() {
   useEffect(() => {
     const api = window.printlayout?.intake;
     if (!api?.onDobbleOrderReady) return undefined;
-    return api.onDobbleOrderReady((order) => { handleDobbleIntakeOrder(order); });
+    return api.onDobbleOrderReady(unaVezPorPedido(armandoDobbleRef.current, handleDobbleIntakeOrder));
   }, [handleDobbleIntakeOrder]);
 
   // Entrada automática de RÓTULOS (sin clic): la lógica vive en
@@ -3729,6 +3740,30 @@ export default function App() {
     });
     return () => { offDone(); offGone(); };
   }, [handleRotuloIntakeOrder, handleTarjetasIntakeOrder]);
+
+  // Un pedido de la web no se pudo armar (o quedó en error). El aviso de
+  // Windows ya lo dio el main (sirve con la ventana en la bandeja); acá, el cartel.
+  useEffect(() => {
+    const api = window.printlayout?.intake;
+    if (!api?.onOrderFailed) return undefined;
+    return api.onOrderFailed((p) => {
+      if (p?.mensaje) setToast({ kind: 'error', text: p.mensaje });
+    });
+  }, []);
+
+  // Contador de pedidos con error en el menú Pedidos (siempre a la vista, no
+  // solo con el panel abierto).
+  const [intakeErrores, setIntakeErrores] = useState({ pedidos: 0, avisos: 0 });
+  useEffect(() => {
+    const api = window.printlayout?.intake;
+    if (!api?.onStatus) return undefined;
+    const tomar = (s) => {
+      if (!s || !Array.isArray(s.errored)) return;
+      setIntakeErrores({ pedidos: s.errored.length, avisos: Array.isArray(s.avisos) ? s.avisos.length : 0 });
+    };
+    api.getErrored?.().then(tomar).catch(() => {});
+    return api.onStatus(tomar);
+  }, []);
 
   // Pedido de rótulos con cantidad inválida: el main no lo arma ni lo marca
   // procesado; acá solo se avisa (una vez por pedido y valor, lo controla el main).
@@ -5359,6 +5394,7 @@ export default function App() {
           onCheckUpdates={handleCheckUpdates}
           updateChecking={updateChecking}
           onOpenIntake={isLaRecta ? () => setIntakePanelOpen(true) : undefined}
+          intakeErrores={isLaRecta ? intakeErrores : null}
           onOpenMazosPublicados={isLaRecta ? () => setMazosPublicadosOpen(true) : undefined}
           onOpenQrCut={() => setQrCutPanelOpen(true)}
           onOpenColorCal={() => setColorCalOpen(true)}

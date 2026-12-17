@@ -45,7 +45,7 @@ export function createTarjetasIntakeHandler(deps) {
   };
   const olvidar = (id) => { notificados.delete(String(id)); };
 
-  async function handleTarjetasOrder(order) {
+  async function armarTarjetas(order) {
     const id = order?.id;
     const label = `PR-${order?.numero_presupuesto || id}`;
     const resumen = `${order?.cantidad} u. · ${order?.hojas} hoja(s)`;
@@ -145,6 +145,20 @@ export function createTarjetasIntakeHandler(deps) {
       deps.toast({ kind: 'error', text: `Pedido de tarjetas ${label} sin armar: ${err.message}` });
       notifyOnce(id, code, 'Pedido de tarjetas sin armar', `${label}: ${err.message}`);
       return { ok: false, code, error: err.message };
+    }
+  }
+
+  // Un pedido que YA se está armando acá no se arma dos veces (si el main lo
+  // reenvía, se ignora: el armado en curso es el que confirma).
+  const armando = new Set();
+  async function handleTarjetasOrder(order) {
+    const k = String(order?.id);
+    if (armando.has(k)) return { ok: false, ignorado: true, code: 'YA_ARMANDO' };
+    armando.add(k);
+    try {
+      return await armarTarjetas(order);
+    } finally {
+      armando.delete(k);
     }
   }
 

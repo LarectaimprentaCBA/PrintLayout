@@ -479,6 +479,51 @@ async function markProcessedTarjetas(cfg, id) {
   return true;
 }
 
+// "Volver a armar" (panel): desmarca el pedido para que PrintLayout lo arme de
+// nuevo. Solo toca `procesado_printlayout` (nunca `impreso`). Lo dispara el
+// operador con un botón y una confirmación.
+async function unmarkTarjetas(cfg, id) {
+  assertCfg(cfg);
+  const url = `${cfg.supabaseUrl}/rest/v1/pedidos?id=eq.${encodeURIComponent(id)}`;
+  const res = await fetchConTiempo(url, {
+    method: 'PATCH',
+    headers: {
+      ...authHeaders(cfg),
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({ procesado_printlayout: false }),
+  });
+  if (!res.ok) throw await readErr(res, 'REST desmarcar tarjetas');
+  return true;
+}
+
+// Pedidos de tarjetas YA armados por PrintLayout, los más nuevos primero (para
+// elegir cuál volver a armar). Con `numero`, solo ese presupuesto. Solo lee.
+async function listProcessedTarjetas(cfg, { numero = null, limit = 15 } = {}) {
+  assertCfg(cfg);
+  const q = new URLSearchParams();
+  q.set('procesado_printlayout', 'is.true');
+  const n = numero == null ? '' : String(numero).trim().replace(/^PR-?/i, '');
+  if (n) {
+    if (!/^[A-Za-z0-9_-]{1,30}$/.test(n)) throw new Error(`Número de presupuesto inválido: ${numero}`);
+    q.set('numero_presupuesto', `eq.${n}`);
+  } else {
+    q.set('numero_presupuesto', 'not.is.null');
+  }
+  q.set('order', 'created_at.desc');
+  q.set('select', 'id,numero_presupuesto,cantidad,created_at,impreso');
+  q.set('limit', String(Math.max(1, Math.min(50, Number(limit) || 15))));
+  const url = `${cfg.supabaseUrl}/rest/v1/pedidos?${q.toString()}`;
+  const res = await fetchConTiempo(url, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (!res.ok) throw await readErr(res, 'REST armados tarjetas');
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
 // Catálogo de papeles de tarjetas (`tarjetas_web`): de acá sale el nombre del
 // papel y si es laminado (nunca del texto del pedido).
 async function listCatalogoTarjetas(cfg) {
@@ -537,6 +582,8 @@ module.exports = {
   // Tarjetas (tabla pedidos)
   listPendingTarjetas,
   markProcessedTarjetas,
+  unmarkTarjetas,
+  listProcessedTarjetas,
   listCatalogoTarjetas,
   downloadBucketObject,
 };

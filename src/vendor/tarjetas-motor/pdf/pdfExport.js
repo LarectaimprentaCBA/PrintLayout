@@ -21,7 +21,10 @@ import { getIcon, measureIconColumn, iconBoxMetrics } from '../render/icons.js';
 import { qrFromField } from '../qr/qr.js';
 import { gradientEndpoints, radialGeometry, resolveStop, lerpHex } from '../color/gradient.js';
 import { ErrorMotor, CODIGOS } from './errores.js';
-import { leerCmap, revisarCaracteres, describirCaracter, quitarIgnorables } from './glifos.js';
+import {
+  leerCmap, revisarCaracteres, describirCaracter, quitarIgnorables, quitarFaltantes,
+  caracteresFaltantes, textosAImprimir, esIgnorable,
+} from './glifos.js';
 
 // Ancho de texto incluyendo character spacing. pdf-lib aplica el spacing entre
 // caracteres pero no despues del ultimo, asi que es (n - 1) * letterSpacing.
@@ -177,6 +180,8 @@ function tplToPdfY(yMm, hMm, totalHeightMm, bleedMm) {
   return totalHeightMm - bleedMm - yMm - hMm;
 }
 
+// Devuelve { fonts, cmaps }: cmaps[id] = tabla de caracteres de cada fuente embebida
+// desde sus bytes (las Standard de respaldo no tienen: se usa canEncode).
 async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMap, fontCatalog, estricto = false) {
   // Recolecta todas las fontIds necesarias (defaultFont o override por campo)
   // de ambos lados: frente (template.fields) + dorso (template.back?.fields).
@@ -194,6 +199,7 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
   }
 
   const loaded = {};
+  const cmaps = {};
   for (const fontId of needed) {
     if (estricto) {
       // Modo estricto (impresión): la fuente TIENE que venir en bytes y poder
@@ -204,6 +210,9 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
         loaded[fontId] = await pdfDoc.embedFont(bytes, { subset: false });
       } catch (err) {
         throw new ErrorMotor(CODIGOS.FUENTE, `La fuente "${fontId}" no se pudo embeber: ${err?.message || err}`, { fuente: fontId });
+      }
+      try { cmaps[fontId] = leerCmap(bytes); } catch (err) {
+        throw new ErrorMotor(CODIGOS.FUENTE, `La fuente "${fontId}" no se pudo leer: ${err?.message || err}`, { fuente: fontId });
       }
       continue;
     }
@@ -222,6 +231,7 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
         // glifos. El costo es PDF mas grande (~300KB por fuente) pero compatible
         // con todos los lectores serios — clave para una imprenta.
         embedded = await pdfDoc.embedFont(bytes, { subset: false });
+        try { cmaps[fontId] = leerCmap(bytes); } catch { /* sin tabla: canEncode */ }
       } catch {
         embedded = null;
       }
@@ -232,7 +242,53 @@ async function loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMa
     }
     loaded[fontId] = embedded;
   }
-  return loaded;
+  return { fonts: loaded, cmaps };
+}
+
+// Texto listo para dibujar con esa fuente: sin invisibles y sin lo que la fuente no
+// tiene. Con cmap (fuente propia) se quita lo que falta (si no, pdf-lib dibuja el
+// glifo vacío .notdef); sin cmap (Standard de respaldo) se translitera/quita.
+// En estricto ya se verificó antes que no falte nada, así que no cambia el texto.
+function textoParaFuente(texto, font, cmap) {
+  if (!texto) return texto;
+  return cmap ? quitarFaltantes(texto, cmap) : sanitizeForFont(font, quitarIgnorables(texto));
+}
+
+// "…" del recorte: sólo si la fuente lo tiene; si no, "..." (nunca un cuadradito).
+export function elipsisPara(font, cmap) {
+  const tiene = cmap ? cmap.tiene(0x2026) : canEncode(font, '…');
+  return tiene ? '…' : '...';
+}
+
+function describirProblemas(problemas) {
+  return problemas.map((p) => {
+    const donde = p.linea ? `campo "${p.campo}", línea "${p.linea}"` : `campo "${p.campo}"`;
+    return `${donde}${p.lado === 'dorso' ? ' (dorso)' : ''} con "${p.fuente}": ${p.caracteres.map(describirCaracter).join(', ')}`;
+  }).join('; ');
+}
+
+// No estricto (exportación del desktop): qué caracteres NO van a salir (quitados, o
+// transliterados si la fuente es una Standard de respaldo). Mismo formato que CARACTER.
+function caracteresQuitados(template, values, fontOverrides, fonts, cmaps) {
+  const out = [];
+  for (const t of textosAImprimir(template, values, fontOverrides)) {
+    const cmap = cmaps[t.fuente];
+    const font = fonts[t.fuente];
+    let caracteres;
+    if (cmap) caracteres = caracteresFaltantes(t.texto, cmap);
+    else {
+      caracteres = [];
+      for (const ch of t.texto) {
+        const cp = ch.codePointAt(0);
+        if (cp === 0x0a || esIgnorable(cp) || canEncode(font, ch)) continue;
+        if (!caracteres.includes(ch)) caracteres.push(ch);
+      }
+    }
+    if (caracteres.length) {
+      out.push({ lado: t.lado, campo: t.campo, linea: t.linea, etiqueta: t.etiqueta, fuente: t.fuente, caracteres });
+    }
+  }
+  return out;
 }
 
 async function drawBackground(pdfDoc, page, template, effectiveBackground, palette, backgroundImageBytes, estricto = false) {
@@ -395,7 +451,7 @@ function drawDecorations(page, decorations, template, palette) {
   }
 }
 
-function drawTextField(page, field, value, font, fontSizePt, palette, template, colorOverrides) {
+function drawTextField(page, field, value, font, fontSizePt, palette, template, colorOverrides, cmap = null) {
   // Origen del texto: field.value literal gana sobre el value del DataPanel.
   const sourceValue = typeof field.value === 'string' ? field.value : value;
   if (!sourceValue) return;
@@ -415,7 +471,8 @@ function drawTextField(page, field, value, font, fontSizePt, palette, template, 
   const textBoxWidthPt = Math.max(0, boxWidthPt - iconOffsetPt);
   // Multi-linea: dividimos por \n y dibujamos cada linea con cursorY decreciente
   // (PDF origen bottom-up). Auto-shrink linea por linea.
-  const lines = String(sourceValue).split('\n').map((ln) => sanitizeForFont(font, quitarIgnorables(applyTextTransform(ln, field.transform))));
+  const lines = String(sourceValue).split('\n').map((ln) => textoParaFuente(applyTextTransform(ln, field.transform), font, cmap));
+  const elipsis = elipsisPara(font, cmap);
   const lineHeightPt = fontSizePt * 1.2;
   // Alineacion vertical dentro de la caja (top/middle/bottom). Mismo calculo que
   // CanvasPreview: alto del bloque = (n-1) interlineas + 1 fontSize. En PDF
@@ -435,6 +492,7 @@ function drawTextField(page, field, value, font, fontSizePt, palette, template, 
       fontSize: fontSizePt,
       minFontSize: field.minFontSize,
       measure: (t, sz) => textWidthWithSpacing(font, t, sz, letterSpacingPt),
+      elipsis,
     });
     const textWidthPt = textWidthWithSpacing(font, text, effFontSize, letterSpacingPt);
     let x = boxLeftPt + iconOffsetPt;
@@ -456,7 +514,7 @@ function drawTextField(page, field, value, font, fontSizePt, palette, template, 
   if (letterSpacingPt) page.pushOperators(setCharacterSpacing(0));
 }
 
-function drawTextBlockField(page, field, values, font, fontSizePt, palette, template, colorOverrides) {
+function drawTextBlockField(page, field, values, font, fontSizePt, palette, template, colorOverrides, cmap = null) {
   if (!field.lines || !values) return;
   const { bleed, height } = template.size;
   const totalH = height + 2 * bleed;
@@ -485,7 +543,7 @@ function drawTextBlockField(page, field, values, font, fontSizePt, palette, temp
   for (const line of field.lines) {
     const val = values[line.id];
     if (val) {
-      const raw = sanitizeForFont(font, quitarIgnorables(applyTextTransform(String(val), field.transform)));
+      const raw = textoParaFuente(applyTextTransform(String(val), field.transform), font, cmap);
       const ic = getIcon(line?.icon);
       // Shrink por linea sobre el ANCHO disponible para texto (después de
       // descontar la columna del icono). Cada line se mide independiente.
@@ -495,6 +553,7 @@ function drawTextBlockField(page, field, values, font, fontSizePt, palette, temp
         fontSize: fontSizePt,
         minFontSize: field.minFontSize,
         measure: (t, sz) => textWidthWithSpacing(font, t, sz, letterSpacingPt),
+        elipsis: elipsisPara(font, cmap),
       });
       if (ic) {
         // Icono vectorial en columna 1, al fontSize del field (no shrink). Asi
@@ -511,21 +570,6 @@ function drawTextBlockField(page, field, values, font, fontSizePt, palette, temp
   if (letterSpacingPt) page.pushOperators(setCharacterSpacing(0));
 }
 
-function drawLogoPlaceholder(page, field, palette, template) {
-  // Sin valor de logo: dibujamos un rect con borde indicando la zona.
-  const { bleed, height } = template.size;
-  const totalH = height + 2 * bleed;
-  const accent = rgbFromHex(resolveColor('accent', palette));
-  page.drawRectangle({
-    x: mmToPt(field.x + bleed),
-    y: mmToPt(tplToPdfY(field.y, field.h, totalH, bleed)),
-    width: mmToPt(field.w),
-    height: mmToPt(field.h),
-    borderColor: accent,
-    borderWidth: 0.5,
-  });
-}
-
 function detectImageFormat(bytes) {
   if (bytes.length < 4) return null;
   // PNG: 89 50 4E 47
@@ -538,11 +582,8 @@ function detectImageFormat(bytes) {
 async function drawLogoEmbedded(pdfDoc, page, field, logoBytes, template, logoOverrides, estricto = false) {
   const fmt = detectImageFormat(logoBytes);
   if (!fmt && estricto) throw new ErrorMotor(CODIGOS.IMAGEN, `La imagen del campo "${field.id}" no es PNG ni JPG.`, { campo: field.id });
-  if (!fmt) {
-    // Bytes no reconocidos: caemos al placeholder
-    drawLogoPlaceholder(page, field, template.palettes[0], template);
-    return;
-  }
+  // Bytes no reconocidos (no estricto): no se dibuja nada. Nunca un recuadro.
+  if (!fmt) return;
   const img = fmt === 'png'
     ? await pdfDoc.embedPng(logoBytes)
     : await pdfDoc.embedJpg(logoBytes);
@@ -631,7 +672,7 @@ async function drawLogoEmbedded(pdfDoc, page, field, logoBytes, template, logoOv
 async function renderSide({
   pdfDoc, page, section, template, palette,
   values, fontOverrides, colorOverrides, logoOverrides,
-  fonts, backgroundImageBytes, estricto = false,
+  fonts, cmaps = {}, backgroundImageBytes, estricto = false,
 }) {
   await drawBackground(pdfDoc, page, template, section.background, palette, backgroundImageBytes, estricto);
   drawDecorations(page, section.decorations, template, palette);
@@ -640,10 +681,10 @@ async function renderSide({
   for (const field of fields) {
     if (field.type === 'text') {
       const fontId = fontOverrides[field.id] || field.defaultFont;
-      drawTextField(page, field, values[field.id], fonts[fontId], field.fontSize, palette, template, colorOverrides);
+      drawTextField(page, field, values[field.id], fonts[fontId], field.fontSize, palette, template, colorOverrides, cmaps[fontId]);
     } else if (field.type === 'textBlock') {
       const fontId = fontOverrides[field.id] || field.defaultFont;
-      drawTextBlockField(page, field, values[field.id], fonts[fontId], field.fontSize, palette, template, colorOverrides);
+      drawTextBlockField(page, field, values[field.id], fonts[fontId], field.fontSize, palette, template, colorOverrides, cmaps[fontId]);
     } else if (field.type === 'logo') {
       // field.src embedded (data URL) gana sobre values[field.id] global.
       let logoBytes = null;
@@ -653,10 +694,11 @@ async function renderSide({
       } else if (values[field.id] && values[field.id].length > 0) {
         logoBytes = values[field.id];
       }
+      // Campo logo SIN imagen: no se imprime nada (antes salía un recuadro del
+      // color de acento en cada tarjeta). La pista "Poné tu logo aquí" es sólo del
+      // editor, mientras se edita.
       if (logoBytes && logoBytes.length > 0) {
         await drawLogoEmbedded(pdfDoc, page, field, logoBytes, template, logoOverrides, estricto);
-      } else {
-        drawLogoPlaceholder(page, field, palette, template);
       }
     } else if (field.type === 'qr') {
       drawQrField(page, field, template, palette, colorOverrides);
@@ -712,22 +754,12 @@ function drawQrField(page, field, template, palette, colorOverrides) {
 // Estricto: todos los caracteres de todos los textos (frente y dorso) tienen que estar
 // en su fuente. Si no, error CARACTER con la lista completa. Nunca se borran en
 // silencio: lo impreso tiene que ser lo que el cliente aprobó.
-function revisarCaracteresEstricto(template, values, fontOverrides, fontBytesMap) {
-  const cmaps = {};
-  for (const [id, bytes] of Object.entries(fontBytesMap || {})) {
-    try { cmaps[id] = leerCmap(bytes); } catch (err) {
-      throw new ErrorMotor(CODIGOS.FUENTE, `La fuente "${id}" no se pudo leer: ${err?.message || err}`, { fuente: id });
-    }
-  }
+function revisarCaracteresEstricto(template, values, fontOverrides, cmaps) {
   const problemas = revisarCaracteres(template, values, cmaps, fontOverrides);
   if (problemas.length === 0) return;
-  const partes = problemas.map((p) => {
-    const donde = p.linea ? `campo "${p.campo}", línea "${p.linea}"` : `campo "${p.campo}"`;
-    return `${donde}${p.lado === 'dorso' ? ' (dorso)' : ''} con "${p.fuente}": ${p.caracteres.map(describirCaracter).join(', ')}`;
-  });
   throw new ErrorMotor(
     CODIGOS.CARACTER,
-    `Hay caracteres que la fuente no tiene y no se pueden imprimir — ${partes.join('; ')}.`,
+    `Hay caracteres que la fuente no tiene y no se pueden imprimir — ${describirProblemas(problemas)}.`,
     { problemas },
   );
 }
@@ -757,6 +789,10 @@ export async function generatePdf({
   // (errores.js) en vez de caer a Helvetica / borrar el carácter / usar otra
   // paleta en silencio. Default false: la web y el desktop siguen igual.
   estricto = false,
+  // No estricto: si algún carácter no va a salir (la fuente no lo tiene), se avisa
+  // con onAviso({ tipo: 'caracteres-quitados', quitados, mensaje }) — nunca en
+  // silencio. quitados = [{ lado, campo, linea, etiqueta, fuente, caracteres }].
+  onAviso = null,
 }) {
   if (!fontCatalog && !estricto) throw new Error('generatePdf: fontCatalog requerido');
   // Paleta: sin palette_id se usa la primera (lo mismo que arranca el editor). En
@@ -782,8 +818,18 @@ export async function generatePdf({
   const pageWPt = mmToPt(width + 2 * bleed);
   const pageHPt = mmToPt(height + 2 * bleed);
 
-  const fonts = await loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMap, fontCatalog, estricto);
-  if (estricto) revisarCaracteresEstricto(template, values, fontOverrides, fontBytesMap);
+  const { fonts, cmaps } = await loadFontsForTemplate(pdfDoc, template, fontOverrides, fontBytesMap, fontCatalog, estricto);
+  if (estricto) revisarCaracteresEstricto(template, values, fontOverrides, cmaps);
+  else if (typeof onAviso === 'function') {
+    const quitados = caracteresQuitados(template, values, fontOverrides, fonts, cmaps);
+    if (quitados.length) {
+      onAviso({
+        tipo: 'caracteres-quitados',
+        quitados,
+        mensaje: `Estos caracteres no están en la fuente y NO salen en el PDF — ${describirProblemas(quitados)}.`,
+      });
+    }
+  }
 
   // Página 1: frente. La section "frente" vive al nivel root del template
   // (background, fields, decorations) por backward-compat.
@@ -796,7 +842,7 @@ export async function generatePdf({
     section: { ...template, background: frontBackground },
     template, palette,
     values, fontOverrides, colorOverrides, logoOverrides,
-    fonts, backgroundImageBytes, estricto,
+    fonts, cmaps, backgroundImageBytes, estricto,
   });
 
   // Página 2: dorso (si la plantilla lo declara).
@@ -807,7 +853,7 @@ export async function generatePdf({
       section: template.back,
       template, palette,
       values, fontOverrides, colorOverrides, logoOverrides,
-      fonts, backgroundImageBytes: backBackgroundImageBytes, estricto,
+      fonts, cmaps, backgroundImageBytes: backBackgroundImageBytes, estricto,
     });
   }
 

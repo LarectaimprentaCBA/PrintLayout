@@ -36,7 +36,8 @@
 // codificación daba 70-136 en casi todos los colores):
 //   - promedio <= 2,5
 //   - el 99 % de los colores <= 12 (o sea, a lo sumo 3 colores de 343 pasan de 12)
-//   - ningún color > 25
+//   - ningún color por encima del tope de su calibración (13,5 la .106, 20 la
+//     .189 y las nuevas; ver TOPE_PEOR_POR_CAL)
 //
 // Necesita csc.exe (.NET Framework) para compilar helper/CmsCheck.cs. Si no
 // está, el test lo dice y se saltea en vez de fallar.
@@ -63,7 +64,15 @@ const INTENT_RELATIVO = 1;
 const BEST_MODE = 3;
 const TOPE_PROM = 2.5;
 const TOPE_P99 = 12;
-const TOPE_PEOR = 25;
+// Peor color: tope POR CALIBRACIÓN, apenas arriba de lo que da hoy (17/12, B2A a
+// 33 nodos): así un empeoramiento se nota en la que corresponde. Un 25 general
+// dejaba pasar casi el doble en la .106 (12,4). Una calibración nueva, sin tope
+// propio, usa TOPE_PEOR (el de la más difícil de hoy, la .189: 18,6).
+const TOPE_PEOR_POR_CAL = {
+  'cal-41521-mvr6oe7e': 13.5, // .106 → hoy 12,4
+  'cal-57570-mvvdsh3u': 20,   // .189 → hoy 18,6
+};
+const TOPE_PEOR = 20;
 
 function salir(msg, code = 0) { console.log(msg); process.exit(code); }
 
@@ -154,14 +163,15 @@ for (const cal of cals) {
     lut.apply(c[0], c[1], c[2], o);
     return [o[0], o[1], o[2]].map((v) => Math.max(0, Math.min(255, v)));
   });
-  const ok = real.prom <= TOPE_PROM && real.p99 <= TOPE_P99 && real.peor <= TOPE_PEOR;
+  const topePeor = TOPE_PEOR_POR_CAL[cal.id] ?? TOPE_PEOR;
+  const ok = real.prom <= TOPE_PROM && real.p99 <= TOPE_P99 && real.peor <= topePeor;
   todoOk = todoOk && ok;
   console.log('');
   console.log(`Calibración ${cal.id} · corrige ${cal.correctPrinter?.ip} para parecerse a ${cal.referencePrinter?.ip}`);
   console.log(`  Perfil: ${fileName}  (${Math.round(bytes.length / 1024)} KB)`);
   console.log(`  PERFIL vs aplicar la tabla: promedio ${real.prom.toFixed(2)} · 99 % ${real.p99.toFixed(1)} · peor ${real.peor.toFixed(1)}  (${real.fuera} de 343 pasan de 2)`);
   if (real.caso) console.log(`  peor caso: rgb(${real.caso.in.join(',')}) -> tabla [${real.caso.esp}] · Windows [${real.caso.obt}]`);
-  console.log(`  ${ok ? 'OK' : 'FALLA'} (topes: promedio ${TOPE_PROM} · 99 % ${TOPE_P99} · peor ${TOPE_PEOR})`);
+  console.log(`  ${ok ? 'OK' : 'FALLA'} (topes: promedio ${TOPE_PROM} · 99 % ${TOPE_P99} · peor ${topePeor})`);
 }
 
 try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* nada */ }

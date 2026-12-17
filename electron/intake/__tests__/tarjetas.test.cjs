@@ -491,10 +491,20 @@ async function main() {
   ok(st3 && !st3.payload.errored.some((x) => x.cola === 'tarjetas'), 'el panel queda sin errores de tarjetas');
   ok(events.filter((e) => e.ch === 'intake:tarjeta-order-ready').length === nListos, 'no se arma nada con la cola apagada');
 
-  // 5e) Nunca se toca `impreso`: el único PATCH es markProcessedTarjetas.
+  // 5e) Nunca se toca `impreso`: los únicos PATCH a `pedidos` son marcar y
+  // desmarcar (Volver a armar), y los dos escriben solo procesado_printlayout.
   const src = fs.readFileSync(path.join(__dirname, '..', 'supabase.cjs'), 'utf8');
-  const fn = src.slice(src.indexOf('async function markProcessedTarjetas'), src.indexOf('async function', src.indexOf('async function markProcessedTarjetas') + 10));
-  ok(/procesado_printlayout/.test(fn) && !/impreso/.test(fn), 'markProcessedTarjetas solo escribe procesado_printlayout (nunca impreso)');
+  const cuerpo = (nombre) => {
+    const i = src.indexOf(`async function ${nombre}`);
+    const fin = /\r?\n\}\r?\n/.exec(src.slice(i));
+    return src.slice(i, i + (fin ? fin.index : 0)).replace(/\/\/.*$/gm, '');
+  };
+  for (const f of ['markProcessedTarjetas', 'unmarkTarjetas']) {
+    const fn = cuerpo(f);
+    ok(/procesado_printlayout/.test(fn) && !/impreso/.test(fn), `${f} solo escribe procesado_printlayout (nunca impreso)`);
+  }
+  const patchsPedidos = (src.match(/rest\/v1\/pedidos\?id=eq\./g) || []).length;
+  ok(patchsPedidos === 2, `solo dos escrituras a pedidos (marcar y desmarcar): ${patchsPedidos}`);
   const cfgSrc = fs.readFileSync(path.join(__dirname, '..', 'config-store.cjs'), 'utf8');
   ok(/tarjetasActive:\s*false/.test(cfgSrc), 'la cola de tarjetas arranca APAGADA por defecto');
 

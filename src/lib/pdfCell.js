@@ -22,6 +22,37 @@
 // fotos en las plantillas de medidas mezcladas: así llena la celda.
 //
 // Todo este archivo son cuentas PURAS (sin pdf-lib ni pantalla) → se testea en node.
+//
+// PDF importado A MANO (importar archivos / arrastrar un PDF a la plantilla): la
+// página se guarda en la imagen como `pdfPage` con la `huella` de su vista
+// previa. Sale en vectores SOLO mientras la imagen sigue siendo esa página tal
+// cual: si se editó (recorte, giro, sangrado del editor…), su vista previa
+// cambia, la huella ya no coincide y sale de los píxeles, como siempre. Lo
+// mismo si en "Rellenar" la foto está corrida (punto focal o caras: el vector
+// se recorta al centro) o si la celda lleva sangrado de color (necesita los
+// píxeles). La cola de tarjetas no pone huella: siempre en vectores.
+
+import { huella } from './pdfRegion.js';
+
+/** ¿La celda dibuja la página PDF en vectores? */
+export function usarPaginaPdf(image, { fitMode = 'contain', conSangradoColor = false } = {}) {
+  const pp = image?.pdfPage;
+  if (!pp || !(pp.bytes || pp.base64)) return false;
+  if (!pp.huella) return true; // cola de tarjetas
+  if (pp.huella !== huella(image.dataUrl)) return false; // se editó
+  if (conSangradoColor) return false;
+  if (fitMode === 'cover') {
+    const fp = image.focalPoint;
+    if (fp && Number.isFinite(fp.x) && Number.isFinite(fp.y) && (Math.abs(fp.x - 0.5) > 1e-3 || Math.abs(fp.y - 0.5) > 1e-3)) return false;
+    if (Array.isArray(image.faces) && image.faces.length > 0) return false;
+  }
+  return true;
+}
+
+/** ¿Es una página importada a mano (con huella)? Gira con la regla de las fotos. */
+export function esPaginaImportada(image) {
+  return !!image?.pdfPage?.huella;
+}
 
 /** ¿La página va girada 90° en esta celda? (orientaciones opuestas). */
 export function pdfCellNeedsRotation(cellW, cellH, pageW, pageH) {

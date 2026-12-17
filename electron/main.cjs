@@ -21,6 +21,7 @@ const rotulosConfig = require('./rotulos-config-store.cjs');
 const intakeService = require('./intake/service.cjs');
 const supabase = require('./intake/supabase.cjs');
 const qrCutServer = require('./qrcut/server.cjs');
+const { crearEnsureBaseCut } = require('./qrcut/baseCut.cjs');
 const qrCutRelay = require('./qrcut/relay.cjs');
 const { writePdfSilent, dobblePdfFileName, saveRotuloPdf } = require('./intake/save-pdf.cjs');
 const { saveTarjetasPdf } = require('./intake/tarjetas.cjs');
@@ -1567,70 +1568,15 @@ ipcMain.handle('plotter:export-cut', async (_evt, payload) => {
   }
 });
 
-// Corte BASE por plancha (pedidos de fotos): asegura que exista
-// <cortesDir>/<planchaId>.plt en la carpeta del server QR. Si ya está, NO lo
-// regenera (evita pisarlo si el plotter lo está sirviendo en ese momento). Si
-// falta, lo genera una vez desde los `cortes` de la plancha (mismo camino que
-// el .plt manual). Todas las hojas de la plancha comparten este corte.
-ipcMain.handle('qrcut:ensure-base-cut', async (_evt, payload) => {
-  try {
-    const planchaId = String(payload?.planchaId || '').replace(/[^A-Za-z0-9_-]/g, '');
-    if (!planchaId) return { ok: false, error: 'planchaId inválido.' };
-    if (!Array.isArray(payload?.cortes) || payload.cortes.length === 0) {
-      return { ok: false, error: 'La plancha no tiene cortes.' };
-    }
-    const cfg = qrCutServer.getConfig();
-    const dir = (cfg && cfg.cortesDir ? String(cfg.cortesDir) : '').trim();
-    if (!dir) return { ok: false, error: 'No hay carpeta de cortes configurada.' };
-    const outPath = path.join(dir, `${planchaId}.plt`);
-    // Firma de los parámetros que definen el corte. Si el .plt ya existe pero se
-    // generó con OTROS parámetros (típico: cambió el margen de marcas de 10 a 25),
-    // hay que REGENERARLO, sino el corte servido por QR no coincide con las marcas
-    // impresas. El nombre del .plt es fijo (= texto del QR) y no se puede versionar,
-    // así que guardamos la firma en un sidecar <planchaId>.plt.json (el server QR
-    // resuelve por nombre exacto, nunca pide el .json → es inofensivo).
-    const sigPath = `${outPath}.json`;
-    const sig = crypto.createHash('md5').update(JSON.stringify({
-      m: payload.markMarginMm,
-      w: payload.pageWidthMm,
-      h: payload.pageHeightMm,
-      b: payload.bladeOffsetMm,
-      // Tipo de marca (L/círculo): si cambia, hay que REGENERAR el .plt para que
-      // coincida con lo impreso (sino el cabezal busca el tipo equivocado).
-      mt: payload.markType,
-      c: payload.cortes,
-    })).digest('hex');
-    if (fs.existsSync(outPath)) {
-      let prevSig = null;
-      try { prevSig = JSON.parse(fs.readFileSync(sigPath, 'utf8')).sig; } catch { /* sin sidecar → regenerar */ }
-      if (prevSig === sig) {
-        return { ok: true, existed: true, path: outPath };
-      }
-    }
-    const stdin = JSON.stringify({
-      cortes: payload.cortes,
-      pageWidthMm: payload.pageWidthMm,
-      pageHeightMm: payload.pageHeightMm,
-      markMarginMm: payload.markMarginMm,
-      bladeOffsetMm: payload.bladeOffsetMm,
-      markType: payload.markType,
-      outPath,
-    });
-    const { stdout } = await runPython('send_to_plotter.py', { stdin });
-    let result;
-    try {
-      result = JSON.parse(stdout.trim());
-    } catch (e) {
-      return { ok: false, error: `Salida inválida del sender: ${e.message}` };
-    }
-    if (result && result.ok) {
-      try { fs.writeFileSync(sigPath, JSON.stringify({ sig, markMarginMm: payload.markMarginMm })); } catch { /* best-effort */ }
-    }
-    return { ...result, existed: false };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
+// Corte BASE por plancha (pedidos de la web): asegura que exista
+// <cortesDir>/<planchaId>.plt en la carpeta del server QR, con UN armado en
+// curso por plancha (dos pedidos de la misma vuelta no lo regeneran a la vez).
+// Ver qrcut/baseCut.cjs.
+const ensureBaseCut = crearEnsureBaseCut({
+  getConfig: () => qrCutServer.getConfig(),
+  runPython: (script, opts) => runPython(script, opts),
 });
+ipcMain.handle('qrcut:ensure-base-cut', (_evt, payload) => ensureBaseCut(payload));
 
 // Contorno (modo Stickers): trazar con potrace (Node) — recibe ArrayBuffer del
 // PNG B/N y opts, devuelve SVG. Mejores curvas que ImageTracer (que corre en el
@@ -2498,7 +2444,9 @@ ipcMain.handle('intake:tarjeta-order-built', (_evt, payload) => intakeService.ta
 ipcMain.handle('intake:get-errored', () => intakeService.getErrored());
 ipcMain.handle('intake:resolver-a-mano', (_evt, payload) => intakeService.resolverAMano(payload));
 ipcMain.handle('intake:tarjetas-ya-impresas', () => intakeService.tarjetasYaImpresas());
-ipcMain.handle('intake:marcar-tarjetas-ya-impresas', () => intakeService.marcarTarjetasYaImpresas());
+ipcMain.handle('intake:marcar-tarjetas-ya-impresas', (_evt, pedidos) => intakeService.marcarTarjetasYaImpresas(pedidos));
+ipcMain.handle('intake:volver-a-armar', (_evt, payload) => intakeService.volverAArmar(payload));
+ipcMain.handle('intake:tarjetas-armadas', (_evt, payload) => intakeService.tarjetasArmadas(payload || {}));
 ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }) => (
   saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes)
 ));

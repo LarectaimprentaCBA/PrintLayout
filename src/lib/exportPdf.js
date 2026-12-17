@@ -18,7 +18,7 @@ import { coverCropRect, coverObjectPosition } from './faceDetection.js';
 import { cropImageDataUrl } from './imageCrop.js';
 import { rotateImageDataUrl90CW } from './imageRotate.js';
 import { renderPdfBytesToImages } from './pdfPreview.js';
-import { pdfCellNeedsRotation, placePdfPage } from './pdfCell.js';
+import { pdfCellNeedsRotation, placePdfPage, usarPaginaPdf, esPaginaImportada } from './pdfCell.js';
 import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from './contour/colorBleed.js';
@@ -713,9 +713,20 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       const baseX = cellXpt + bPt;
       const baseYBottom = cellBottomYpt + bPt;
       const cellFitMode = image.fitOverride ?? layoutFitMode;
+      // OJO: `face` vale 'back' también en una hoja de UNA cara exportada sin
+      // fondo (ver buildPdf), así que el dorso de verdad es doble faz + 'back'.
+      const esDorso = template.doubleSided && face === 'back';
+      // ¿Página PDF en vectores? (cola de tarjetas, o PDF importado a mano que
+      // sigue tal cual: ver usarPaginaPdf). Un PDF importado con sangrado de
+      // color en la celda sale de los píxeles (el sangrado los necesita).
+      const conSangradoColor = !!(bleedAllow && !esDorso && !rotate180 && esPaginaImportada(image)
+        && colorBleedFor(template, imgId, {
+          fitMode: cellFitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, image, mixedOrientations),
+        }));
+      const enVectores = usarPaginaPdf(image, { fitMode: cellFitMode, conSangradoColor });
       // Casillero de orientación opuesta a la imagen (medidas mezcladas): usamos
       // la imagen ya rotada 90° para que llene bien; el recorte/dibujo sigue igual.
-      const drawImageObj = !image.pdfPage && cellNeedsRotation(cell, image, mixedOrientations)
+      const drawImageObj = !enVectores && cellNeedsRotation(cell, image, mixedOrientations)
         ? await rotatedVariant(image)
         : image;
 
@@ -736,10 +747,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       // pierde nada; con fondo de PDF sí se dibuja también el original, para que
       // siga tapando el fondo como siempre. Si algo falla, sale como siempre.
       let bleedDraw = null;
-      // OJO: `face` vale 'back' también en una hoja de UNA cara exportada sin
-      // fondo (ver buildPdf), así que el dorso de verdad es doble faz + 'back'.
-      const esDorso = template.doubleSided && face === 'back';
-      if (bleedAllow && !esDorso && !rotate180 && !image.pdfPage) {
+      if (bleedAllow && !esDorso && !rotate180 && !enVectores) {
         const bp = colorBleedFor(template, imgId, {
           fitMode: cellFitMode, borderMm: bMm, rotated: drawImageObj !== image,
         });
@@ -756,16 +764,20 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
         }
       }
 
-      if (image.pdfPage) {
+      if (enVectores) {
         // Página PDF en vectores: entera (o llenando, en "Rellenar") dentro del
-        // recuadro interior, girada 90° si la celda es de la otra orientación.
+        // recuadro interior. Cola de tarjetas: girada 90° si la celda es de la
+        // otra orientación. Importada a mano: gira con la MISMA regla que las
+        // fotos (solo en medidas mezcladas), así sale igual que en pantalla.
         const emb = await embedPdfCell(image);
         const pl = placePdfPage({
           box: { x: baseX, y: baseYBottom, w: innerWpt, h: innerHpt },
           pageW: emb.width,
           pageH: emb.height,
           fit: cellFitMode === 'cover' ? 'cover' : 'contain',
-          quarter: pdfCellNeedsRotation(innerWmm, innerHmm, emb.width, emb.height),
+          quarter: esPaginaImportada(image)
+            ? cellNeedsRotation(cell, image, mixedOrientations)
+            : pdfCellNeedsRotation(innerWmm, innerHmm, emb.width, emb.height),
           half: rotate180,
         });
         if (pl.clip) {
@@ -840,7 +852,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       // donde cae la cuchilla. El corte y la pieza no cambian. Con borde blanco
       // no hace falta (el borde ya es blanco); con línea de marco, la franja es
       // del color de la línea. Si algo falla, la hoja sale como siempre.
-      if (linSides && bMm === 0 && !bleedDraw && !image.pdfPage) {
+      if (linSides && bMm === 0 && !bleedDraw && !enVectores) {
         try {
           const drawn = cellFitMode === 'cover'
             ? { x: cell.x, y: cell.y, w: cell.w, h: cell.h }
