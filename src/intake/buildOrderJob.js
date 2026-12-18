@@ -196,7 +196,7 @@ export async function buildOrderJobs(order, { templates, readFileBytes }) {
       // la orientación que vio el cliente). Sin encuadre (pedidos viejos o foto no
       // tocada) → cover, sin rotación, foco automático = comportamiento de hoy.
       // Acá la foto NUNCA se gira por su cuenta: solo si el encuadre trae una
-      // rotación (contrato §14.1: en planchas con marco entra siempre derecha; en
+      // rotación (contrato §14.1: con franja ancha abajo entra siempre derecha; en
       // las demás la web ya manda el giro cuando conviene).
       const enc = foto.encuadre || {};
       // a) Rotación deliberada (múltiplos de 90). Remapea las caras en cada giro

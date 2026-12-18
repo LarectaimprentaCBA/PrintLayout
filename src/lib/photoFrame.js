@@ -1,12 +1,14 @@
 // Plantillas CON MARCO (Polaroid): el corte envuelve a la foto y deja un borde.
 //
-// Regla (contrato web §14.1): en una plantilla con marco hay un "arriba" fijo (la
-// franja ancha va abajo), así que la foto entra DERECHA y en "Rellenar"; nunca se
-// gira sola para aprovechar el espacio. Girar sola cuando la foto y el casillero
-// tienen orientaciones opuestas queda solo para las plantillas sin marco (10×15).
+// Regla (contrato web §14.1): si el marco tiene FRANJA ANCHA ABAJO (Polaroid) hay
+// un "arriba" fijo, así que la foto entra DERECHA; nunca se gira sola para
+// aprovechar el espacio. Girar sola cuando la foto y el casillero tienen
+// orientaciones opuestas queda para las plantillas sin marco (10×15) y para las de
+// borde PAREJO (square 10×14: girada queda igual de bien y no se recorta; decisión
+// de Mariano, 2026-12-18). Con cualquier marco la foto entra en "Rellenar".
 //
-// Es lo MISMO que la web llama `marco` (planchas_catalogo.marco_*): el catálogo
-// se publica con frameForTemplate, así las dos puntas deciden igual.
+// Sale de los mismos datos que la web recibe (planchas_catalogo.marco_*): el
+// catálogo se publica con frameForTemplate, así las dos puntas deciden igual.
 
 const TOL = 0.5; // mm
 
@@ -78,16 +80,28 @@ export function templateHasFrame(t) {
   return frameForTemplate(t).wmm !== null;
 }
 
-// ¿La foto que se está cargando entra girada 90°? Solo en plantillas SIN marco,
-// con todos los casilleros iguales, cuando la orientación es la opuesta.
+// ¿El marco tiene un "arriba" fijo? = la franja de abajo es más ancha que la de
+// arriba (más de 1 mm). MISMA cuenta que hace la web con las columnas del catálogo:
+//   abajo = marco_hmm − foto_top_mm − hmm;  abajo − foto_top_mm > 1
+export function templateHasFixedUp(t) {
+  if (!templateHasFrame(t)) return false;
+  const f = frameForTemplate(t);
+  const abajo = f.hmm - f.top - round1(t.celdas[0].h);
+  return abajo - f.top > 1;
+}
+
+// ¿La foto que se está cargando entra girada 90°? Solo si la plantilla no tiene un
+// "arriba" fijo, con todos los casilleros iguales y la orientación opuesta.
 export function shouldAutoRotate(template, image) {
   const cells = template?.celdas;
   const cell = cells?.[0];
-  if (!cell || !image || templateHasFrame(template)) return false;
+  if (!cell || !image || templateHasFixedUp(template)) return false;
   const iguales = cells.every((c) => Math.abs(c.w - cell.w) < 0.1 && Math.abs(c.h - cell.h) < 0.1);
   if (!iguales) return false;
   const orient = (w, h) => (w > h ? 'h' : h > w ? 'v' : 'c');
-  const oc = orient(cell.w, cell.h);
+  // Un casillero "cuadrado" que viene de un PDF mide 85,00 × 84,99: con menos de
+  // 0,1 mm de diferencia es cuadrado y girar la foto no sirve de nada.
+  const oc = Math.abs(cell.w - cell.h) < 0.1 ? 'c' : orient(cell.w, cell.h);
   const oi = orient(Number(image.width) || 0, Number(image.height) || 0);
   return oc !== 'c' && oi !== 'c' && oc !== oi;
 }

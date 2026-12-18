@@ -4208,7 +4208,7 @@ export default function App() {
   // Rota UNA imagen 90° CW si la plantilla tiene una orientación clara
   // (vertical/horizontal) y la imagen viene en la opuesta, para que entre
   // directo. Devuelve { img, rotated }. Si no corresponde rotar, la deja igual.
-  // En una plantilla CON MARCO (Polaroid) NUNCA gira: hay un "arriba" fijo (ver
+  // Con FRANJA ANCHA ABAJO (Polaroid) NUNCA gira: hay un "arriba" fijo (ver
   // lib/photoFrame.js); la foto entra derecha y el operario la gira si quiere.
   // En "medidas múltiples" (celdas verticales Y horizontales mezcladas) NO hay
   // una orientación única → no rota (la imagen entra tal cual). Se usa tanto al
@@ -4239,8 +4239,8 @@ export default function App() {
 
   // Al cargar imagenes, si la plantilla tiene una orientacion clara
   // (vertical/horizontal) y la imagen viene en la opuesta, la rotamos 90 CW
-  // para que entre directo (ej. fotos verticales en 10×15). En las plantillas con
-  // marco (Polaroid) no se gira: entra derecha y en "Rellenar".
+  // para que entre directo (ej. fotos verticales en 10×15 o en la square 10×14, de
+  // borde parejo). En la Polaroid no se gira. Con marco, entra en "Rellenar".
   // ---- Plancha de tags: logo + agujero -------------------------------------
   // El logo es UNA imagen que va en TODOS los recuadros del dorso, entera y
   // centrada (nunca recortada ni girada). Cargar otra la reemplaza.

@@ -1,4 +1,4 @@
-import { templateHasFrame } from './photoFrame.js';
+import { templateHasFixedUp } from './photoFrame.js';
 
 // Modelo de plantilla:
 // {
@@ -377,10 +377,10 @@ export function cellsHomogeneous(template) {
 // ¿La plantilla tiene celdas de orientaciones MEZCLADAS (al menos una vertical
 // y una horizontal)? Es el caso "medidas múltiples" donde la MISMA imagen tiene
 // que poder llenar bien tanto un casillero vertical como uno horizontal.
-// En una plantilla con marco (Polaroid) devuelve false: ahí la foto nunca se gira
+// Si el marco tiene franja ancha abajo (Polaroid) devuelve false: ahí la foto nunca se gira
 // sola (ver photoFrame.js).
 export function hasMixedOrientations(template) {
-  if (!template || templateHasFrame(template)) return false;
+  if (!template || templateHasFixedUp(template)) return false;
   const cells = [];
   if (isMultiPage(template)) {
     for (const p of (template.pages || [])) for (const c of (p.celdas || [])) cells.push(c);
