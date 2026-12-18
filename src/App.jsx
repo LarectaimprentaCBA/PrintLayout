@@ -80,15 +80,12 @@ import {
 } from './lib/exportPdf.js';
 import {
   hasCuts,
-  templateOrientation,
-  imageOrientation,
   fixedPageCount,
   totalCells,
   cellsCountOnPage,
   pageStartOffset,
   findCellPageInfo,
   cellForFlatIndex,
-  cellsHomogeneous,
   hasMixedOrientations,
   cellNeedsRotation,
   backMirrorAxis,
@@ -118,6 +115,7 @@ import { rasterizePdfPages, renderPdfBytesToImages } from './lib/pdfPreview.js';
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW } from './lib/imageRotate.js';
+import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
 
 // Slug estable para el cutId (QR + nombre del .plt) derivado del NOMBRE de una
@@ -1601,8 +1599,12 @@ export default function App() {
   };
 
   // Cambia el fit de toda la hoja guardándolo en la plantilla de la pestaña.
-  const setLayoutFitMode = (v) =>
+  // Las fotos que entraron en "Rellenar" solas (plantillas con marco) vuelven a
+  // seguir a la hoja: si no, el botón no les haría nada.
+  const setLayoutFitMode = (v) => {
     handlePatchActiveTemplate({ fitMode: v === 'cover' ? 'cover' : 'contain' });
+    layout.updateImages(releaseAutoFit(layout.images));
+  };
 
   // Agregar / quitar doble faz a la plantilla en curso (la de la tab). Al
   // activarlo, el dorso se deriva espejando el frente (backMirror). Deja el
@@ -4206,18 +4208,14 @@ export default function App() {
   // Rota UNA imagen 90° CW si la plantilla tiene una orientación clara
   // (vertical/horizontal) y la imagen viene en la opuesta, para que entre
   // directo. Devuelve { img, rotated }. Si no corresponde rotar, la deja igual.
+  // En una plantilla CON MARCO (Polaroid) NUNCA gira: hay un "arriba" fijo (ver
+  // lib/photoFrame.js); la foto entra derecha y el operario la gira si quiere.
   // En "medidas múltiples" (celdas verticales Y horizontales mezcladas) NO hay
   // una orientación única → no rota (la imagen entra tal cual). Se usa tanto al
   // agregar imágenes sueltas como al POSAR frente/dorso desde PDF (antes el
   // posado NO rotaba → la tarjeta entraba "al revés" respecto al import normal).
   const autoRotateForTemplate = async (img) => {
-    if (!selected || !img) return { img, rotated: false };
-    const target = templateOrientation(selected);
-    if (target === 'square' || target === null || !cellsHomogeneous(selected)) {
-      return { img, rotated: false };
-    }
-    const imgOr = imageOrientation(img);
-    if (imgOr === 'square' || imgOr === target) return { img, rotated: false };
+    if (!selected || !img || !shouldAutoRotate(selected, img)) return { img, rotated: false };
     try {
       const r = await rotateImageDataUrl90CW(img.dataUrl);
       return {
@@ -4241,8 +4239,8 @@ export default function App() {
 
   // Al cargar imagenes, si la plantilla tiene una orientacion clara
   // (vertical/horizontal) y la imagen viene en la opuesta, la rotamos 90 CW
-  // para que entre directo. Casos comunes: photos horizontales en plantilla
-  // Polaroid (vertical), o photos verticales en tarjetas horizontales.
+  // para que entre directo (ej. fotos verticales en 10×15). En las plantillas con
+  // marco (Polaroid) no se gira: entra derecha y en "Rellenar".
   // ---- Plancha de tags: logo + agujero -------------------------------------
   // El logo es UNA imagen que va en TODOS los recuadros del dorso, entera y
   // centrada (nunca recortada ni girada). Cargar otra la reemplaza.
@@ -4381,7 +4379,7 @@ export default function App() {
     let rotatedCount = 0;
     for (const img of loadedImages) {
       const { img: out, rotated } = await autoRotateForTemplate(img);
-      processed.push(out);
+      processed.push(withFrameFit(selected, out));
       if (rotated) rotatedCount++;
     }
     layout.addImages(processed);
@@ -5326,7 +5324,7 @@ export default function App() {
           onCut={() => handleCut(1)}
           onCutTwice={() => handleCut(2)}
           onExportCutToQr={handleExportCutToQr}
-          layoutFitMode={layoutFitMode}
+          layoutFitMode={shownFitMode(layoutFitMode, layout.images)}
           onLayoutFitChange={selected && !selected.freeSheet ? setLayoutFitMode : undefined}
           showCuts={showCuts}
           onShowCutsChange={hasCuts(selected) ? setShowCuts : undefined}
@@ -5574,7 +5572,7 @@ export default function App() {
             onCropImage={(imageId) => setCroppingImageId(imageId)}
             onDownloadImage={handleDownloadImage}
             onCycleFit={(imageId, value) =>
-              layout.updateImage(imageId, { fitOverride: value })
+              layout.updateImage(imageId, { fitOverride: value, fitAuto: undefined })
             }
             onSelectImage={(imageId) => {
               const idx = layout.assignments.findIndex((id) => id === imageId);

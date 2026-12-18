@@ -1,0 +1,116 @@
+// Plantillas CON MARCO (Polaroid): el corte envuelve a la foto y deja un borde.
+//
+// Regla (contrato web §14.1): en una plantilla con marco hay un "arriba" fijo (la
+// franja ancha va abajo), así que la foto entra DERECHA y en "Rellenar"; nunca se
+// gira sola para aprovechar el espacio. Girar sola cuando la foto y el casillero
+// tienen orientaciones opuestas queda solo para las plantillas sin marco (10×15).
+//
+// Es lo MISMO que la web llama `marco` (planchas_catalogo.marco_*): el catálogo
+// se publica con frameForTemplate, así las dos puntas deciden igual.
+
+const TOL = 0.5; // mm
+
+const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
+
+// bbox de una polilínea [[x,y],…].
+function bbox(poly) {
+  let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+  for (const [x, y] of poly) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+// Geometría del MARCO (el corte exterior) que envuelve la primera foto. Busca,
+// entre los cortes, el rectángulo que CONTIENE el centro de la celda y la ENVUELVE
+// con borde; si hay varios, el más ajustado. Un corte que encierra MÁS de una foto
+// (recorte de hoja, borde externo de un bloque) no es el marco de ninguna.
+//
+// Si el corte va hacia adentro de la foto (a sangre, sin borde) o no hay corte,
+// devuelve los 4 campos en null. NO inventa marco.
+export function frameForTemplate(t) {
+  const empty = { wmm: null, hmm: null, left: null, top: null };
+  const celdas = Array.isArray(t?.celdas) ? t.celdas : [];
+  const cell = celdas[0] || {};
+  const cortes = Array.isArray(t?.cortes) ? t.cortes : [];
+  if (!(cell.w > 0 && cell.h > 0)) return empty;
+
+  const contiene = (b, c) => {
+    const cx = c.x + c.w / 2;
+    const cy = c.y + c.h / 2;
+    return b.minX <= cx && cx <= b.maxX && b.minY <= cy && cy <= b.maxY;
+  };
+
+  let best = null;
+  for (const poly of cortes) {
+    if (!Array.isArray(poly) || poly.length < 2) continue;
+    const b = bbox(poly);
+    const bw = b.maxX - b.minX;
+    const bh = b.maxY - b.minY;
+    const envuelve = bw >= cell.w - TOL && bh >= cell.h - TOL;
+    // Tiene que sobrar al menos un borde real; si el corte == la foto (a sangre,
+    // margen 0) o va para adentro, no es un marco.
+    const hayBorde = bw > cell.w + TOL || bh > cell.h + TOL;
+    if (!envuelve || !hayBorde || !contiene(b, cell)) continue;
+    if (celdas.some((c, i) => i > 0 && contiene(b, c))) continue;
+    const area = bw * bh;
+    if (!best || area < best.area) {
+      best = {
+        area,
+        wmm: round1(bw),
+        hmm: round1(bh),
+        left: round1(cell.x - b.minX),
+        top: round1(cell.y - b.minY),
+      };
+    }
+  }
+  if (!best) return empty;
+  return { wmm: best.wmm, hmm: best.hmm, left: best.left, top: best.top };
+}
+
+// ¿La plantilla es de fotos con marco? El corte por CONTORNO no cuenta: sigue a
+// cada imagen y puede quedar por afuera de la celda sin que haya ningún marco.
+export function templateHasFrame(t) {
+  if (!t || t.cutShape === 'contour' || t.tags) return false;
+  return frameForTemplate(t).wmm !== null;
+}
+
+// ¿La foto que se está cargando entra girada 90°? Solo en plantillas SIN marco,
+// con todos los casilleros iguales, cuando la orientación es la opuesta.
+export function shouldAutoRotate(template, image) {
+  const cells = template?.celdas;
+  const cell = cells?.[0];
+  if (!cell || !image || templateHasFrame(template)) return false;
+  const iguales = cells.every((c) => Math.abs(c.w - cell.w) < 0.1 && Math.abs(c.h - cell.h) < 0.1);
+  if (!iguales) return false;
+  const orient = (w, h) => (w > h ? 'h' : h > w ? 'v' : 'c');
+  const oc = orient(cell.w, cell.h);
+  const oi = orient(Number(image.width) || 0, Number(image.height) || 0);
+  return oc !== 'c' && oi !== 'c' && oc !== oi;
+}
+
+// Cómo entra una foto recién cargada a una plantilla con marco: en "Rellenar".
+// `fitAuto` anota que lo puso la app (no la persona): así el botón Enteras /
+// Rellenar de la hoja la sigue gobernando. Si la persona ya eligió el modo de la
+// hoja, o la foto ya trae el suyo, no se toca.
+export function withFrameFit(template, image) {
+  if (!image || image.fitOverride !== undefined || template?.fitMode) return image;
+  return templateHasFrame(template) ? { ...image, fitOverride: 'cover', fitAuto: true } : image;
+}
+
+// Al tocar Enteras / Rellenar de la hoja: las fotos que entraron en "Rellenar"
+// solas vuelven a seguir a la hoja. Devuelve los cambios para updateImages.
+export function releaseAutoFit(images) {
+  return (images || [])
+    .filter((im) => im?.fitAuto)
+    .map((im) => ({ id: im.id, updates: { fitOverride: undefined, fitAuto: undefined } }));
+}
+
+// Qué botón (Enteras / Rellenar) se muestra prendido: si todas las fotos entraron
+// en "Rellenar" solas, es "Rellenar" aunque la hoja no lo tenga elegido.
+export function shownFitMode(layoutFitMode, images) {
+  return images?.length > 0 && images.every((im) => im?.fitAuto) ? 'cover' : layoutFitMode;
+}

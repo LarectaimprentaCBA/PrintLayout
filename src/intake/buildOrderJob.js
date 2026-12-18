@@ -195,6 +195,9 @@ export async function buildOrderJobs(order, { templates, readFileBytes }) {
       // primero rotar, después fit y foco (el focalPoint 0..1 se interpreta sobre
       // la orientación que vio el cliente). Sin encuadre (pedidos viejos o foto no
       // tocada) → cover, sin rotación, foco automático = comportamiento de hoy.
+      // Acá la foto NUNCA se gira por su cuenta: solo si el encuadre trae una
+      // rotación (contrato §14.1: en planchas con marco entra siempre derecha; en
+      // las demás la web ya manda el giro cuando conviene).
       const enc = foto.encuadre || {};
       // a) Rotación deliberada (múltiplos de 90). Remapea las caras en cada giro
       //    ANTES de pisar width/height (rotateFaces90CW necesita las dims viejas).
