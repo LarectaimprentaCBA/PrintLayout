@@ -31,6 +31,7 @@ import {
   hasLabelText, sheetOf, layoutLabel, placeLines, hexToRgb01, layoutBox, normRot, rotatePoint,
 } from './labelText.js';
 import { loadLabelFont, makeMeasure } from './labelTextFonts.js';
+import { trazosDeHoja, COLOR_TEXTO_FOTO } from './fotoTexto.js';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -942,6 +943,17 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
             rotate: degrees((rotate180 ? 180 : 0) - labelDraw.rot),
           });
         }
+      }
+    }
+
+    // Texto debajo de cada foto (Polaroid de un pedido web), en trazos. Si alguno
+    // no se puede dibujar, esto LANZA: el PDF no sale sin el texto.
+    if (!(template.doubleSided && face === 'back')) {
+      const trazos = await trazosDeHoja({
+        template, cells, cortes: cutsForPage(template, p), assignments, offset, imageMap,
+      });
+      for (const t of trazos) {
+        page.drawSvgPath(t.d, { x: offsetXpt, y: pageH - offsetYpt, scale: MM_TO_PT, color: hexToRgb(COLOR_TEXTO_FOTO) });
       }
     }
 

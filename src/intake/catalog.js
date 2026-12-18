@@ -13,14 +13,18 @@
 //                           (ej. el borde blanco de una Polaroid). null si no hay marco.
 //   foto_left_mm, foto_top_mm -> posición de la foto dentro del marco (offset desde
 //                           el borde sup-izq del marco). null si no hay marco.
-//   Con esos 4 campos la web puede dibujar la plancha real; si son null dibuja la
+//   texto_left_mm, texto_top_mm, texto_wmm, texto_hmm -> zona del texto debajo de la
+//                           foto, desde la esquina sup-izq del marco (contrato §14.3).
+//                           null = la web no ofrece texto en esa plancha.
+//   Con los 4 campos del marco la web puede dibujar la plancha real; si son null dibuja la
 //   foto sola (sticker / foto a sangre).
 //
 // El criterioHoja del "A medida" NO va acá: va a `config_fotos`
 // (clave 'criterio_hoja_custom'). Los PRECIOS los maneja el CRM (no van acá).
 
 import { CUSTOM_SHEET } from './sheetCriteria.js';
-import { frameForTemplate } from '../lib/photoFrame.js';
+import { frameForTemplate, publishedFrame } from '../lib/photoFrame.js';
+import { zonaTextoPlancha } from '../lib/fotoTexto.js';
 
 export const CRITERIO_CUSTOM_KEY = 'criterio_hoja_custom';
 
@@ -49,7 +53,8 @@ export function slugifyCatalogId(name) {
 export function catalogRowForTemplate(t, activo) {
   const celdas = Array.isArray(t.celdas) ? t.celdas : [];
   const c0 = celdas[0] || {};
-  const marco = frameForTemplate(t);
+  const marco = publishedFrame(t);
+  const zona = zonaTextoPlancha(t);
   return {
     id: t.catalogoId,
     label: t.name || t.catalogoId,
@@ -63,6 +68,11 @@ export function catalogRowForTemplate(t, activo) {
     marco_hmm: marco.hmm,
     foto_left_mm: marco.left,
     foto_top_mm: marco.top,
+    // Zona del texto debajo de la foto (solo las de franja ancha abajo).
+    texto_left_mm: zona?.x ?? null,
+    texto_top_mm: zona?.y ?? null,
+    texto_wmm: zona?.w ?? null,
+    texto_hmm: zona?.h ?? null,
   };
 }
 

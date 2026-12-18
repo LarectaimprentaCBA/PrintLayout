@@ -285,7 +285,7 @@ export default function IntakePanelModal({ open, onClose, onPublishCatalog }) {
       const r = await onPublishCatalog();
       setFeedback(
         r?.ok
-          ? { kind: 'ok', text: `Catálogo publicado (${r.count ?? 0} fila/s).` }
+          ? { kind: r.aviso ? 'warn' : 'ok', text: `Catálogo publicado (${r.count ?? 0} fila/s).${r.aviso ? ` ${r.aviso}` : ''}` }
           : { kind: 'err', text: `Falló: ${r?.error || 'sin detalle'}` },
       );
     } finally {

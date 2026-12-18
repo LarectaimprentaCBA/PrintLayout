@@ -26,6 +26,7 @@ import {
 } from '../lib/contour/colorBleed.js';
 
 import LabelTextLayer, { LabelBoxEditor } from './LabelTextLayer.jsx';
+import FotoTextoLayer from './FotoTextoLayer.jsx';
 import { hasLabelText } from '../lib/labelText.js';
 import {
   linearBleedMm, perimeterSides, sidesToExtend, bleedStripRects, containRect, getEdgeStrips,
@@ -698,6 +699,18 @@ export default function LayoutCanvas({
                 </Fragment>
               );
             })}
+            {/* Texto debajo de la foto (Polaroid de un pedido web). */}
+            {template.fotoTexto && (
+              <FotoTextoLayer
+                template={template}
+                cells={cells}
+                assignments={assignments}
+                imageMap={imageMap}
+                pageOffset={pageOffset}
+                pageIdx={currentPage ?? 0}
+                face={face}
+              />
+            )}
             {/* Texto en la etiqueta: lo escrito para ESTA hoja, en cada etiqueta. */}
             {hasLabelText(template) && (
               <LabelTextLayer

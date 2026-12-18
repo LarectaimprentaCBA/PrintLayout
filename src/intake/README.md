@@ -120,3 +120,23 @@ create table if not exists config_fotos (
 ## Seguridad
 La service key vive **sólo** en `userData/intake-config.json`. No poner claves
 en el repo ni en el bundle.
+
+## Texto debajo de la foto (Polaroid)
+
+Contrato WEB-CRM §14.2 y §14.3. `fotos[].texto = { contenido, fuente }`; se dibuja en trazos en la
+franja de abajo del marco (`src/lib/fotoTexto.js`), con el mismo ajuste que la vista previa de la web.
+La zona se publica con el catálogo (`planchas_catalogo.texto_*`). Las letras salen de `fuentes_fotos`
+y quedan guardadas en `userData/fuentes-fotos/` (`electron/intake/fuentes-fotos.cjs`).
+
+Si un texto no se puede dibujar, la plancha no se arma y el pedido queda en el panel con su código:
+
+| Código | Qué pasó |
+| --- | --- |
+| `FUENTE_FALTA` | La letra no está en la web ni guardada en la PC (o el texto llegó sin letra). |
+| `FUENTE_DESCARGA` | No se pudo leer la lista de letras o bajar el archivo. |
+| `FUENTE_ILEGIBLE` | El archivo de la letra no se puede abrir. |
+| `CARACTER_FALTA` | La letra no tiene algún carácter del texto. |
+| `SIN_ZONA_TEXTO` | La plantilla no tiene franja ancha abajo (o alguna celda no tiene marco). |
+| `TEXTO_INVALIDO` | El texto no cumple el contrato (más de una línea, más de 30 caracteres). |
+| `TEXTO_FUERA` | Con esa letra el dibujo llega a la línea de corte. |
+| `PDF` | Falló el PDF de una plancha con textos. |

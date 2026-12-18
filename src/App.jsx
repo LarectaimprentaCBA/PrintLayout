@@ -115,6 +115,7 @@ import { rasterizePdfPages, renderPdfBytesToImages } from './lib/pdfPreview.js';
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW } from './lib/imageRotate.js';
+import { puedeLlevarTexto } from './lib/fotoTexto.js';
 import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
 
@@ -1849,20 +1850,26 @@ export default function App() {
       return true;
     }
     try {
-      const img = await bakedImage(clip);
-      if (!img) return false;
+      const copia = await bakedImage(clip);
+      if (!copia) return false;
+      // Con marco entra en "Rellenar", como cualquier foto cargada a mano. El texto
+      // de un pedido web viaja solo si esta hoja puede dibujarlo.
+      const img = withFrameFit(selected, copia);
+      const sinTexto = !!img.textoFoto && !puedeLlevarTexto(selected, img);
+      if (sinTexto) delete img.textoFoto;
+      const nota = sinTexto ? ' El texto de abajo no se copia a esta hoja.' : '';
       if (isTagSheet(selected)) {
         await handleAddImages([img]); // en los tags la imagen es el logo del dorso
       } else if (layout.selectedCell !== null) {
         layout.addImageToCell(layout.selectedCell, img);
-        setToast({ kind: 'success', text: 'Imagen pegada en el casillero elegido.' });
+        setToast({ kind: 'success', text: `Imagen pegada en el casillero elegido.${nota}` });
       } else {
         // Tal cual se copió: acá NO se gira sola para acomodarse a la plantilla
         // (si la giraste en la hoja en blanco, es porque la querías así).
         const libre = (layout.assignments || []).some((id) => id === null) || fixedPageCount(selected) === null;
         layout.addImages([img]);
         setToast(libre
-          ? { kind: 'success', text: 'Imagen pegada en el primer casillero libre.' }
+          ? { kind: 'success', text: `Imagen pegada en el primer casillero libre.${nota}` }
           : { kind: 'info', text: 'No quedan casilleros libres: la imagen quedó en la lista de la derecha.' });
       }
     } catch (err) {
@@ -2466,7 +2473,8 @@ export default function App() {
         // Auto-rotar a la orientación de la plantilla, IGUAL que el import normal
         // (submitPdfExtract → handleAddImages). Sin esto el posado dejaba la
         // tarjeta "al revés" (apaisada en celda vertical o viceversa).
-        const { img } = loaded ? await autoRotateForTemplate(loaded) : { img: null };
+        const { img: girada } = loaded ? await autoRotateForTemplate(loaded) : { img: null };
+        const img = withFrameFit(selected, girada); // con marco: "Rellenar"
         if (img) { img.pdfGroup = pdfGroup; img.pdfRole = role; imgByXref.set(piece.xref, img); }
         return img;
       };
@@ -3321,6 +3329,7 @@ export default function App() {
       const { specs, skipped } = await buildOrderJobs(order, {
         templates,
         readFileBytes: (p) => window.printlayout.intake.readFile(p),
+        leerLetra: (id) => window.printlayout.intake.fuenteFoto(id),
       });
 
       // Config del server QR (carpeta de cortes + posición del QR). La usamos
@@ -3334,6 +3343,7 @@ export default function App() {
       // para NO pisar el archivo y marcamos colisión (el pedido no queda ok).
       const usedNames = new Set();
       let collisions = 0;
+      const sinPdf = []; // planchas con texto cuyo PDF no se pudo hacer
       for (const spec of specs) {
         let specName = spec.name;
         if (usedNames.has(specName)) {
@@ -3403,8 +3413,13 @@ export default function App() {
               // (a la vista, como los PDF de Dobble); el .pljob queda en /Pedidos
               // como fallback para retocar.
               const pdfPath = `${outputDir}/${safeFileName(specName)}.pdf`;
-              await window.printlayout.intake.savePhotoPdf(pdfPath, bytes);
-            } catch (_) { /* el .pljob ya quedó entregado; el PDF es un extra */ }
+              const guardado = await window.printlayout.intake.savePhotoPdf(pdfPath, bytes);
+              if (guardado?.ok === false) throw new Error(guardado.error || 'no se pudo guardar el PDF');
+            } catch (err) {
+              // El .pljob ya quedó entregado y el PDF es un extra… salvo que la
+              // plancha lleve texto debajo de las fotos: ahí no se da por hecha.
+              if (spec.images.some((im) => im.textoFoto)) sinPdf.push(`${specName}: ${err.message}`);
+            }
           }
         } else {
           let jobId = null;
@@ -3435,7 +3450,7 @@ export default function App() {
       // fotos NO se borran del bucket. Así jamás se pierde el original de una foto
       // que nunca se llegó a armar (era el caso PR-1256). Nunca incompleto en silencio.
       const built = specs.length;
-      const ok = built > 0 && delivered === built && collisions === 0 && skipped.length === 0;
+      const ok = built > 0 && delivered === built && collisions === 0 && skipped.length === 0 && sinPdf.length === 0;
 
       const problems = [];
       if (built > 0 && delivered < built) {
@@ -3444,6 +3459,9 @@ export default function App() {
       if (collisions > 0) {
         problems.push(`${collisions} hoja(s) con nombre repetido (se guardaron aparte para no pisarse)`);
       }
+      if (sinPdf.length) problems.push(`no se pudo hacer el PDF de ${sinPdf.join('; ')}`);
+      // Código de motivo (para el panel y el aviso de Windows), si alguno lo trae.
+      const codigo = skipped.find((s) => s.code)?.code || (sinPdf.length ? 'PDF' : null);
       const skippedMsg = skipped.map((s) => `${s.label}: ${s.reason}`).join('; ');
 
       // `marca`: lo que contestó el main al marcar procesado en la web. Si las
@@ -3456,7 +3474,7 @@ export default function App() {
         built,
         delivered,
         skippedCount: skipped.length,
-        error: ok ? undefined : ([...problems, skippedMsg].filter(Boolean).join('; ') || 'nada para armar'),
+        error: ok ? undefined : `${codigo ? `[${codigo}] ` : ''}${[...problems, skippedMsg].filter(Boolean).join('; ') || 'nada para armar'}`,
       });
 
       if (ok && marca?.ok === false) {
@@ -3930,7 +3948,7 @@ export default function App() {
     try {
       const updated = await update({ ...stored, oficial: true, catalogoId });
       const r = await window.printlayout.intake.publishCatalog([catalogRowForTemplate(updated, true)]);
-      const msg = r?.ok ? ' Publicada al catálogo.' : ` (catálogo: ${r?.error || 'no publicada'})`;
+      const msg = r?.ok ? ` Publicada al catálogo.${r.aviso ? ` ${r.aviso}` : ''}` : ` (catálogo: ${r?.error || 'no publicada'})`;
       setToast({ kind: 'success', text: `"${updated.name}" es oficial — id catálogo: ${catalogoId}.${msg}` });
     } catch (err) {
       setToast({ kind: 'error', text: `No se pudo marcar oficial: ${err.message}` });
@@ -4173,7 +4191,7 @@ export default function App() {
     if (files && files.length > 0 && pendingCellRef.current !== null) {
       const loaded = await readImageFiles(files);
       if (loaded.length > 0) {
-        layout.addImageToCell(pendingCellRef.current, loaded[0]);
+        layout.addImageToCell(pendingCellRef.current, withFrameFit(selected, loaded[0]));
         layout.setSelectedCell(pendingCellRef.current);
       }
     }

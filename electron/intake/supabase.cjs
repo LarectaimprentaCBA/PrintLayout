@@ -261,10 +261,28 @@ async function markProcessedRotulos(cfg, id) {
 // tamaño de la foto (wmm/hmm) incluye la geometría del marco —`marco_wmm`,
 // `marco_hmm`, `foto_left_mm`, `foto_top_mm` (null si la foto va a sangre)— para
 // que la web dibuje la plancha real. Esas columnas deben existir en la tabla.
+//
+// Las 4 de la ZONA DEL TEXTO (`texto_*`, contrato §14.3) las crea un SQL aparte de
+// la web (supabase/fuentes-fotos.sql). Si todavía no se corrió, la base rechaza la
+// publicación entera: se publica todo lo demás sin ellas y se devuelve
+// `sinZonaTexto: true` para avisarlo.
+const COLUMNAS_TEXTO = ['texto_left_mm', 'texto_top_mm', 'texto_wmm', 'texto_hmm'];
 async function upsertCatalog(cfg, rows) {
   assertCfg(cfg);
   const list = Array.isArray(rows) ? rows : [];
-  if (list.length === 0) return true;
+  if (list.length === 0) return { ok: true };
+  try {
+    await enviarCatalogo(cfg, list);
+    return { ok: true };
+  } catch (err) {
+    const falta = COLUMNAS_TEXTO.some((c) => err.message.includes(c)) && /PGRST204|42703/.test(err.message);
+    if (!falta) throw err;
+    await enviarCatalogo(cfg, list.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !COLUMNAS_TEXTO.includes(k)))));
+    return { ok: true, sinZonaTexto: true };
+  }
+}
+
+async function enviarCatalogo(cfg, list) {
   const url = `${cfg.supabaseUrl}/rest/v1/planchas_catalogo`;
   const res = await fetchConTiempo(url, {
     method: 'POST',
@@ -276,7 +294,18 @@ async function upsertCatalog(cfg, rows) {
     body: JSON.stringify(list),
   });
   if (!res.ok) throw await readErr(res, 'Catálogo upsert');
-  return true;
+}
+
+// Letras del texto debajo de la foto (tabla `fuentes_fotos`, contrato §14.3).
+async function listFuentesFotos(cfg) {
+  assertCfg(cfg);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/fuentes_fotos?select=id,familia,archivo_url,ext`, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (!res.ok) throw await readErr(res, 'REST fuentes_fotos');
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 // ---- Rótulos: catálogo de modelos (tabla `modelos_rotulos` + bucket público
@@ -560,6 +589,7 @@ module.exports = {
   markProcessed,
   removeObjects,
   upsertCatalog,
+  listFuentesFotos,
   upsertConfig,
   // Rótulos
   uploadPublicObject,

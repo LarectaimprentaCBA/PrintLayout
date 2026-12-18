@@ -2451,6 +2451,7 @@ ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cant
   saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes)
 ));
 ipcMain.handle('intake:tarjetas-asset', (_evt, rel) => intakeService.tarjetasAsset(rel));
+ipcMain.handle('intake:fuente-foto', (_evt, id) => intakeService.fuenteFoto(id));
 // Guardado SILENCIOSO del PDF de un pedido de rótulos (sin diálogo): lo deja
 // directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre>.pdf".
 // Si falla devuelve también `code` (motivo fijo: PDF_INCOMPLETO, PDF_INVALIDO…),

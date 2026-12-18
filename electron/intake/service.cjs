@@ -20,6 +20,7 @@ const savePdf = require('./save-pdf.cjs');
 const retention = require('./retention-store.cjs');
 const tarjetas = require('./tarjetas.cjs');
 const { crearAssets } = require('./tarjetas-assets.cjs');
+const { crearFuentesFotos } = require('./fuentes-fotos.cjs');
 
 let win = null;
 let timer = null;
@@ -789,6 +790,8 @@ async function processOrder(cfg, order) {
         // Encuadre elegido por el cliente en el editor web (fit/focalPoint/
         // rotación). null si el pedido no lo trae; buildOrderJob lo aplica.
         encuadre: foto?.encuadre ?? null,
+        // Texto debajo de la foto (Polaroid): { contenido, fuente }, o nada.
+        texto: foto?.texto ?? null,
       });
     }
     outItems.push({ tamano: item?.tamano || null, fotos: outFotos });
@@ -1234,6 +1237,39 @@ async function tarjetasAsset(rel) {
   return r.ok ? { ok: true, bytes: r.bytes, origen: r.origen } : r;
 }
 
+// Letras del texto debajo de la foto, con copia local. Ver fuentes-fotos.cjs.
+let letrasFotos = null;
+function letras() {
+  if (!letrasFotos) {
+    letrasFotos = crearFuentesFotos({
+      dir: path.join(app.getPath('userData'), 'fuentes-fotos'),
+      listar: () => supabase.listFuentesFotos(getConfig()),
+      fetch: (url, opts) => supabase.fetchConTiempo(url, opts, 60 * 1000),
+      userAgent: supabase.SERVER_UA || 'PrintLayout',
+      log,
+    });
+  }
+  return letrasFotos;
+}
+const fuenteFoto = (id) => letras().get(id);
+
+// Una vez por hora: guarda las letras nuevas que haya en la web, para tenerlas
+// aunque después las apaguen. Si falla no frena nada (se vuelve a probar, y cada
+// pedido busca la suya igual).
+const LETRAS_CADA_MS = 60 * 60 * 1000;
+let letrasVistas = 0;
+async function sincronizarLetras() {
+  if (typeof supabase.listFuentesFotos !== 'function' || Date.now() - letrasVistas < LETRAS_CADA_MS) return;
+  letrasVistas = Date.now();
+  try {
+    const r = await letras().sincronizar();
+    if (r.nuevas.length) log(`Letras para el texto de las fotos guardadas en esta PC: ${r.nuevas.join(', ')}.`);
+    for (const e of r.fallidas) log(`Letras de las fotos: ${e}.`, 'warn');
+  } catch (err) {
+    log(`No se pudo leer la lista de letras para las fotos (${err.message}).`, 'warn');
+  }
+}
+
 // Barrido de RETENCIÓN (ORDEN 2). Dos partes:
 //  1) Bucket: borra los objetos de los pedidos procesados hace más de
 //     `retentionDays` (según el ledger). Si el borrado falla, la entrada queda
@@ -1367,6 +1403,7 @@ async function tick(manual = false) {
     }
     vueltaOk('fotos', 'la lista de pedidos de fotos');
     olvidarLosQueYaNoVienen('fotos', orders);
+    sincronizarLetras().catch(() => {}); // aparte: no frena la vuelta
     const now = Date.now();
     for (const order of orders) {
       const id = String(order.id);
@@ -1610,9 +1647,14 @@ async function publishCatalog(rows) {
   const cfg = getConfig();
   if (!configStore.isLaRecta(cfg)) return { ok: false, error: 'Esta PC no está en modo La Recta.' };
   try {
-    await supabase.upsertCatalog(cfg, rows);
+    const r = await supabase.upsertCatalog(cfg, rows);
     log(`Catálogo publicado (${Array.isArray(rows) ? rows.length : 0} fila/s).`);
-    return { ok: true, count: Array.isArray(rows) ? rows.length : 0 };
+    // Sin las columnas, la web no puede ofrecer el texto debajo de la foto.
+    const aviso = r?.sinZonaTexto
+      ? 'Falta correr en Supabase el SQL fuentes-fotos.sql de la web: se publicó todo menos la zona del texto debajo de la foto.'
+      : null;
+    if (aviso) log(aviso, 'warn');
+    return { ok: true, count: Array.isArray(rows) ? rows.length : 0, aviso };
   } catch (err) {
     log(`Error publicando catálogo: ${err.message}`, 'error');
     return { ok: false, error: err.message };
@@ -1646,6 +1688,7 @@ module.exports = {
   rotuloOrderBuilt,
   tarjetaOrderBuilt,
   tarjetasAsset,
+  fuenteFoto,
   getErrored,
   resolverAMano,
   tarjetasYaImpresas,

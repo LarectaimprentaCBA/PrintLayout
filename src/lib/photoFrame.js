@@ -26,18 +26,19 @@ function bbox(poly) {
   return { minX, minY, maxX, maxY };
 }
 
-// Geometría del MARCO (el corte exterior) que envuelve la primera foto. Busca,
-// entre los cortes, el rectángulo que CONTIENE el centro de la celda y la ENVUELVE
+// Geometría del MARCO (el corte exterior) que envuelve la foto `i`. Busca, entre
+// los cortes, el rectángulo que CONTIENE el centro de la celda y la ENVUELVE
 // con borde; si hay varios, el más ajustado. Un corte que encierra MÁS de una foto
 // (recorte de hoja, borde externo de un bloque) no es el marco de ninguna.
 //
 // Si el corte va hacia adentro de la foto (a sangre, sin borde) o no hay corte,
-// devuelve los 4 campos en null. NO inventa marco.
-export function frameForTemplate(t) {
+// devuelve los 4 campos en null. NO inventa marco. `minX`/`minY` = esquina del
+// marco en la hoja (sin redondear).
+export function frameForCell(celdasIn, cortesIn, i = 0) {
   const empty = { wmm: null, hmm: null, left: null, top: null };
-  const celdas = Array.isArray(t?.celdas) ? t.celdas : [];
-  const cell = celdas[0] || {};
-  const cortes = Array.isArray(t?.cortes) ? t.cortes : [];
+  const celdas = Array.isArray(celdasIn) ? celdasIn : [];
+  const cell = celdas[i] || {};
+  const cortes = Array.isArray(cortesIn) ? cortesIn : [];
   if (!(cell.w > 0 && cell.h > 0)) return empty;
 
   const contiene = (b, c) => {
@@ -57,7 +58,7 @@ export function frameForTemplate(t) {
     // margen 0) o va para adentro, no es un marco.
     const hayBorde = bw > cell.w + TOL || bh > cell.h + TOL;
     if (!envuelve || !hayBorde || !contiene(b, cell)) continue;
-    if (celdas.some((c, i) => i > 0 && contiene(b, c))) continue;
+    if (celdas.some((c, j) => j !== i && contiene(b, c))) continue;
     const area = bw * bh;
     if (!best || area < best.area) {
       best = {
@@ -66,11 +67,26 @@ export function frameForTemplate(t) {
         hmm: round1(bh),
         left: round1(cell.x - b.minX),
         top: round1(cell.y - b.minY),
+        minX: b.minX,
+        minY: b.minY,
       };
     }
   }
   if (!best) return empty;
-  return { wmm: best.wmm, hmm: best.hmm, left: best.left, top: best.top };
+  const { area: _a, ...marco } = best;
+  return marco;
+}
+
+// El marco de la plantilla = el de la primera foto, solo las 4 medidas.
+export function frameForTemplate(t) {
+  const { wmm, hmm, left, top } = frameForCell(t?.celdas, t?.cortes, 0);
+  return { wmm, hmm, left, top };
+}
+
+// El marco que se PUBLICA en el catálogo: con la misma regla que usa la app (el
+// corte por contorno y los tags no tienen marco).
+export function publishedFrame(t) {
+  return templateHasFrame(t) ? frameForTemplate(t) : { wmm: null, hmm: null, left: null, top: null };
 }
 
 // ¿La plantilla es de fotos con marco? El corte por CONTORNO no cuenta: sigue a
@@ -99,9 +115,10 @@ export function shouldAutoRotate(template, image) {
   const iguales = cells.every((c) => Math.abs(c.w - cell.w) < 0.1 && Math.abs(c.h - cell.h) < 0.1);
   if (!iguales) return false;
   const orient = (w, h) => (w > h ? 'h' : h > w ? 'v' : 'c');
-  // Un casillero "cuadrado" que viene de un PDF mide 85,00 × 84,99: con menos de
-  // 0,1 mm de diferencia es cuadrado y girar la foto no sirve de nada.
-  const oc = Math.abs(cell.w - cell.h) < 0.1 ? 'c' : orient(cell.w, cell.h);
+  // Un casillero "cuadrado" que viene de un PDF mide 85,00 × 84,99. Se compara con
+  // las medidas redondeadas a 0,1 mm, que son las que tiene la web en el catálogo:
+  // así las dos puntas deciden siempre lo mismo.
+  const oc = orient(round1(cell.w), round1(cell.h));
   const oi = orient(Number(image.width) || 0, Number(image.height) || 0);
   return oc !== 'c' && oi !== 'c' && oc !== oi;
 }
@@ -110,7 +127,10 @@ export function shouldAutoRotate(template, image) {
 // `fitAuto` anota que lo puso la app (no la persona): así el botón Enteras /
 // Rellenar de la hoja la sigue gobernando. Si la persona ya eligió el modo de la
 // hoja, o la foto ya trae el suyo, no se toca.
-export function withFrameFit(template, image) {
+// Una foto copiada de otra hoja puede traer el "Rellenar" que le puso la app allá:
+// no vale acá, se decide de nuevo.
+export function withFrameFit(template, imageIn) {
+  const image = imageIn?.fitAuto ? { ...imageIn, fitOverride: undefined, fitAuto: undefined } : imageIn;
   if (!image || image.fitOverride !== undefined || template?.fitMode) return image;
   return templateHasFrame(template) ? { ...image, fitOverride: 'cover', fitAuto: true } : image;
 }

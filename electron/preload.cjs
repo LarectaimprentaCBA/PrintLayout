@@ -177,6 +177,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     saveTarjetasPdf: (dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes) =>
       ipcRenderer.invoke('intake:save-tarjetas-pdf', { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }),
     tarjetasAsset: (rel) => ipcRenderer.invoke('intake:tarjetas-asset', rel),
+    // Letra del texto debajo de la foto: { ok, bytes, familia } | { ok: false, code, error }.
+    fuenteFoto: (id) => ipcRenderer.invoke('intake:fuente-foto', id),
     // Panel: pedidos con error, "Ya lo resolví a mano", resguardo de la Fase 2.
     getErrored: () => ipcRenderer.invoke('intake:get-errored'),
     resolverAMano: (cola, id) => ipcRenderer.invoke('intake:resolver-a-mano', { cola, id }),

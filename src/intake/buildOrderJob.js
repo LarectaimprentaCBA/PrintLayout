@@ -14,6 +14,7 @@ import { rotateImageDataUrl90CW, rotateFaces90CW } from '../lib/imageRotate.js';
 import { resolvePresetTemplate } from './presets.js';
 import { CUSTOM_SHEET } from './sheetCriteria.js';
 import { esCorteReservado } from '../lib/cortesReservados.js';
+import { prepararTextos } from '../lib/fotoTexto.js';
 
 function guessMime(name) {
   const ext = String(name || '').toLowerCase().split('.').pop();
@@ -66,11 +67,12 @@ function buildCustomGridTemplate(wmm, hmm, label) {
   };
 }
 
-// order: { id, numero_presupuesto, items: [{ tamano, fotos: [{path, localPath, nombre, copias, encuadre?}] }] }
+// order: { id, numero_presupuesto, items: [{ tamano, fotos: [{path, localPath, nombre, copias, encuadre?, texto?}] }] }
 //   encuadre?: { fit: 'cover'|'contain', focalPoint?: {x,y} en 0..1, rotation?: 0|90|180|270 }
-// deps: { templates, readFileBytes(localPath) -> Promise<Uint8Array|null> }
-// → { specs: [{ name, sizeLabel, template, images, assignmentsFront, assignmentsBack, minPages }], skipped: [{label, reason}] }
-export async function buildOrderJobs(order, { templates, readFileBytes }) {
+//   texto?: { contenido, fuente } → va debajo de la foto (solo Polaroid; ver lib/fotoTexto.js)
+// deps: { templates, readFileBytes(localPath) -> Promise<Uint8Array|null>, leerLetra(id) }
+// → { specs: [{ name, sizeLabel, template, images, assignmentsFront, assignmentsBack, minPages }], skipped: [{label, reason, code?}] }
+export async function buildOrderJobs(order, { templates, readFileBytes, leerLetra }) {
   const num = order?.numero_presupuesto || order?.id;
   const items = Array.isArray(order?.items) ? order.items : [];
   const specs = [];
@@ -174,9 +176,20 @@ export async function buildOrderJobs(order, { templates, readFileBytes }) {
       continue;
     }
 
+    // Textos debajo de las fotos: se revisan TODOS antes de armar. Si uno no se
+    // puede dibujar (letra que falta, carácter que no tiene, plantilla sin lugar),
+    // esta plancha no se arma: nunca sale con otra letra ni sin el texto.
+    let textos;
+    try {
+      textos = await prepararTextos(template, fotos, leerLetra);
+    } catch (err) {
+      skipped.push({ label: sizeLabel, code: err.code || 'TEXTO', reason: `plancha sin armar: ${err.message}` });
+      continue;
+    }
+
     // 2) Cargar cada foto (1:1 con su entrada para respetar "copias").
     const loaded = []; // { image, copias }
-    for (const foto of fotos) {
+    for (const [iFoto, foto] of fotos.entries()) {
       const bytes = await readFileBytes(foto.localPath);
       if (!bytes) {
         skipped.push({ label: sizeLabel, reason: `no se pudo leer ${foto.nombre || foto.path}` });
@@ -218,6 +231,7 @@ export async function buildOrderJobs(order, { templates, readFileBytes }) {
       image.focalPoint = (fp && Number.isFinite(fp.x) && Number.isFinite(fp.y))
         ? { x: Math.min(1, Math.max(0, fp.x)), y: Math.min(1, Math.max(0, fp.y)) }
         : null;
+      if (textos[iFoto]) image.textoFoto = textos[iFoto];
       loaded.push({ image, copias: Math.max(1, Math.floor(Number(foto.copias) || 1)) });
     }
     if (loaded.length === 0) {

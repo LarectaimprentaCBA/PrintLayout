@@ -602,6 +602,27 @@ async function main() {
   }
   ok(true, 'la tabla de códigos del documento está completa');
 
+  // ===================================================================
+  console.log('\n17) Texto debajo de la foto: llega a la pantalla, y si no se puede dibujar se ve el motivo');
+  let letrasWeb = [{ id: 'cookie', familia: 'Cookie', archivo_url: 'https://web/cookie.ttf', ext: 'ttf' }];
+  const ttf = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'lib', '__tests__', 'fixtures', 'letras', 'cookie.ttf'));
+  supaStub.listFuentesFotos = async () => letrasWeb;
+  supaStub.fetchConTiempo = async () => new Response(ttf, { status: 200 });
+  pendientesFotos = [{ id: 'f50', numero_presupuesto: '8050', items: [{ tamano: { tipo: 'preset', id: 'polaroid-8x5' }, fotos: [{ path: 'pedidos/f50/a.jpg', copias: 2, texto: { contenido: 'Ñandú', fuente: 'cookie' } }, { path: 'pedidos/f50/b.jpg', copias: 1 }] }] }];
+  await service.pollCycle();
+  await espera(100);
+  const listo = events.filter((e) => e.ch === 'intake:order-ready' && e.payload.id === 'f50').pop();
+  ok(listo?.payload.items[0].fotos[0].texto?.contenido === 'Ñandú' && listo.payload.items[0].fotos[1].texto === null, 'el texto de cada foto viaja con el pedido');
+  letrasWeb = [];
+  const letra = await service.fuenteFoto('cookie');
+  ok(letra.ok && letra.bytes.length === ttf.length, 'la vuelta guardó la letra: sigue disponible después de apagarla en la web');
+  const avisosAntes = notificaciones.length;
+  await service.orderBuilt({ id: 'f50', ok: false, error: '[FUENTE_FALTA] polaroid-8x5: plancha sin armar: la letra "x" no está' });
+  const av = events.filter((e) => e.ch === 'intake:order-failed' && e.payload.id === 'f50').pop();
+  ok(av?.payload.code === 'FUENTE_FALTA' && notificaciones.length === avisosAntes + 1 && /FUENTE_FALTA/.test(notificaciones[notificaciones.length - 1].body), 'sin armar: código de motivo y aviso de Windows; no se marca procesado');
+  ok(!marcados.includes('fotos:f50'), 'el pedido sigue pendiente en la web');
+  pendientesFotos = [];
+
   service.stop?.();
   console.log(`\nRESGUARDOS: ${pass} OK, ${fail} fallas`);
   fs.rmSync(TMP, { recursive: true, force: true });
