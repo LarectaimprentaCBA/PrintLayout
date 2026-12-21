@@ -1,5 +1,5 @@
 const {
-  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage,
+  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, clipboard,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -398,6 +398,7 @@ function appendDebugLog(msg) {
 }
 ipcMain.on('debug:log', (_evt, msg) => appendDebugLog(msg));
 
+require('./clipboard.cjs').registerClipboard({ ipcMain, clipboard, nativeImage });
 ipcMain.handle('templates:list', () => templatesStore.list());
 ipcMain.handle('templates:save', (_evt, template) => templatesStore.save(template));
 ipcMain.handle('templates:delete', (_evt, id) => templatesStore.remove(id));

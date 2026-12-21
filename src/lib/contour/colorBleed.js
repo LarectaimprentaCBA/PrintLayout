@@ -11,7 +11,7 @@
 // Este archivo tiene (a) el cálculo PURO, testeable en Node, y (b) el armado de
 // la imagen con canvas (solo navegador), con caché por imagen + parámetros.
 
-import { solidBgRemoval } from './solidBgRemoval.js'
+import { solidBgRemoval, detectBorderColor } from './solidBgRemoval.js'
 import { nearestOpaqueSeeds } from '../imageBleed.js'
 import { isFixedShape } from './fixedShape.js'
 import { fillColorUnderAlpha, encodePngRgba } from '../pngEncode.js'
@@ -48,15 +48,70 @@ export function erodeAlpha(data, W, H) {
 }
 
 /**
- * PURO. Borra la línea del borde: saca de la silueta (alfa 0), in place, todo
- * lo que está a `erasePx` o menos del afuera. Después `paintHalo` vuelve a
- * llenar ese lugar con el color de lo que quedó adentro, y la línea que traía
- * el dibujo (la que se usó para copiar el contorno) deja de salir impresa.
+ * PURO. De qué color es la LÍNEA dibujada en el borde. Para cada punto del borde
+ * toma el píxel más distinto del fondo entre los primeros de la silueta (los de
+ * al lado están lavados) y se queda con el color que más se repite. Si el borde
+ * no tiene un color parejo (menos del 60 %), no hay una línea: devuelve null.
+ */
+function lineColor(data, W, H, prof, bg) {
+  const cuenta = new Map()
+  const vistos = []
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x
+      if (!(prof[p] > 0 && prof[p] < 1.5)) continue
+      let mejor = -1, max = -1
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx, yy = y + dy
+          if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue
+          const q = yy * W + xx
+          if (!(prof[q] > 0 && prof[q] <= 2.5)) continue
+          const d = dist2(data, q, bg)
+          if (d > max) { max = d; mejor = q }
+        }
+      }
+      if (mejor < 0) continue
+      vistos.push(mejor)
+      const i = mejor * 4
+      const k = ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5)
+      const e = cuenta.get(k)
+      if (e) { e.n++; e.r += data[i]; e.g += data[i + 1]; e.b += data[i + 2] }
+      else cuenta.set(k, { n: 1, r: data[i], g: data[i + 1], b: data[i + 2] })
+    }
+  }
+  let top = null
+  for (const e of cuenta.values()) if (!top || e.n > top.n) top = e
+  if (!top) return null
+  const L = { r: top.r / top.n, g: top.g / top.n, b: top.b / top.n }
+  let iguales = 0
+  for (const q of vistos) if (dist2(data, q, L) <= CERCA * CERCA) iguales++
+  return iguales >= vistos.length * 0.6 ? L : null
+}
+
+// Hasta qué distancia (RGB) un color cuenta como "el de la línea".
+const CERCA = 90
+
+function dist2(data, p, c) {
+  const i = p * 4
+  const r = data[i] - c.r, g = data[i + 1] - c.g, b = data[i + 2] - c.b
+  return r * r + g * g + b * b
+}
+
+/**
+ * PURO. Borra la línea del borde: saca de la silueta (alfa 0), in place, la
+ * línea que trae dibujada el diseño, buscándola hasta `erasePx` hacia adentro.
+ * Después `paintHalo` llena ese lugar con el color que estaba PEGADO a la línea.
+ *
+ * Se borra solo la línea y su borde lavado, no toda la franja: si entre la línea
+ * y el dibujo hay blanco, ese blanco es del sticker y tiene que quedar (antes se
+ * iba con la línea y el color del dibujo avanzaba sobre él). Si el borde no tiene
+ * un color parejo, no se puede saber cuál es la línea y se borra la franja entera.
  *
  * Lo de afuera de la imagen cuenta como "afuera". Si borrar se comería TODO el
  * dibujo (sticker muy finito para ese valor) no toca nada y devuelve false.
  */
-export function eraseBorder(data, W, H, erasePx, threshold = OPACO) {
+export function eraseBorder(data, W, H, erasePx, threshold = OPACO, bg = { r: 255, g: 255, b: 255 }) {
   const E = Math.max(0, Number(erasePx) || 0)
   if (!(E > 0)) return false
   const N = W * H
@@ -70,7 +125,7 @@ export function eraseBorder(data, W, H, erasePx, threshold = OPACO) {
   }
   if (!opacos) return false
   const { seedX, seedY } = nearestOpaqueSeeds(inv, W, H, 128)
-  const borrar = new Uint8Array(N)
+  const prof = new Float32Array(N) // 0 = afuera
   let quedan = 0
   for (let i = 0; i < N; i++) {
     if (data[i * 4 + 3] < threshold) continue
@@ -81,12 +136,68 @@ export function eraseBorder(data, W, H, erasePx, threshold = OPACO) {
       const dx = sx - x, dy = seedY[i] - y
       d = Math.min(d, Math.sqrt(dx * dx + dy * dy))
     }
-    if (d <= E) borrar[i] = 1
-    else quedan++
+    prof[i] = d
+    if (d > E) quedan++
   }
   if (!quedan) return false
-  for (let i = 0; i < N; i++) if (borrar[i]) data[i * 4 + 3] = 0
+
+  const L = lineColor(data, W, H, prof, bg)
+  const borrar = L ? marcarLinea(data, W, H, prof, E, L) : null
+  for (let i = 0; i < N; i++) {
+    if (prof[i] > 0 && prof[i] <= E && (!borrar || borrar[i])) data[i * 4 + 3] = 0
+  }
   return true
+}
+
+// Qué píxeles de la franja (profundidad ≤ E) son la línea de color L.
+function marcarLinea(data, W, H, prof, E, L) {
+  const N = W * H
+  const marca = new Uint8Array(N)
+  const cola = new Int32Array(N)
+  let n = 0
+  const enFranja = (p) => prof[p] > 0 && prof[p] <= E
+  const vecinos = (p, f) => {
+    const x = p % W, y = (p / W) | 0
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy
+        if ((dx || dy) && xx >= 0 && yy >= 0 && xx < W && yy < H) f(yy * W + xx)
+      }
+    }
+  }
+  const poner = (p) => { marca[p] = 1; cola[n++] = p }
+
+  // (1) El filo de la silueta, y desde ahí todo lo del color de la línea que
+  // esté pegado (un detalle del mismo color más adentro, suelto, no se toca).
+  for (let p = 0; p < N; p++) if (enFranja(p) && prof[p] <= 2) poner(p)
+  for (let h = 0; h < n; h++) {
+    vecinos(cola[h], (q) => {
+      if (!marca[q] && enFranja(q) && dist2(data, q, L) <= CERCA * CERCA) poner(q)
+    })
+  }
+  // (2) El borde lavado de la línea: mientras el color se siga alejando del de
+  // la línea. Al llegar a un color parejo (blanco o el del dibujo) se frena.
+  for (let h = 0; h < n; h++) {
+    const p = cola[h]
+    const dp = Math.sqrt(dist2(data, p, L))
+    vecinos(p, (q) => {
+      if (!marca[q] && enFranja(q) && prof[q] > prof[p] && Math.sqrt(dist2(data, q, L)) > dp + 8) poner(q)
+    })
+  }
+  // (3) Un píxel más, para que al agrandar no se cuele nada de la línea.
+  const hasta = n
+  for (let h = 0; h < hasta; h++) vecinos(cola[h], (q) => { if (!marca[q] && enFranja(q)) poner(q) })
+
+  // (4) Lo que quedó suelto entre el borde y la línea también se va: solo se
+  // conserva lo que sigue unido al interior del sticker.
+  const unido = new Uint8Array(N)
+  n = 0
+  for (let p = 0; p < N; p++) if (prof[p] > E) { unido[p] = 1; cola[n++] = p }
+  for (let h = 0; h < n; h++) {
+    vecinos(cola[h], (q) => { if (!unido[q] && !marca[q] && enFranja(q)) { unido[q] = 1; cola[n++] = q } })
+  }
+  for (let p = 0; p < N; p++) if (enFranja(p) && !unido[p]) marca[p] = 1
+  return marca
 }
 
 /**
@@ -97,8 +208,13 @@ export function eraseBorder(data, W, H, erasePx, threshold = OPACO) {
  *     cercano (muestreado `insetPx` hacia adentro, para no agarrar el filo);
  *   - lo que está más lejos queda transparente.
  * El borde de afuera de la franja se suaviza en 1 px.
+ *
+ * `desde` (opcional, de nearestOpaqueSeeds): la silueta desde la que se mide el
+ * ancho, cuando no es la de `data` (se le borró la línea: el relleno tapa ese
+ * lugar pero hacia afuera se cuenta desde el borde original). `fondo`: un color
+ * casi igual a este se pinta exactamente así (suciedad de JPG en lo blanco).
  */
-export function paintHalo(data, W, H, { radiusPx, insetPx = 2, threshold = OPACO } = {}) {
+export function paintHalo(data, W, H, { radiusPx, insetPx = 2, threshold = OPACO, desde = null, fondo = null } = {}) {
   const R = Math.max(0, Number(radiusPx) || 0)
   const { seedX, seedY } = nearestOpaqueSeeds(data, W, H, threshold)
   const N = W * H
@@ -113,7 +229,10 @@ export function paintHalo(data, W, H, { radiusPx, insetPx = 2, threshold = OPACO
     const x = i % W, y = (i / W) | 0
     const vx = sx - x, vy = sy - y
     const dist = Math.sqrt(vx * vx + vy * vy)
-    if (dist > R + 0.5) { data[i * 4 + 3] = 0; continue }
+    const ancho = desde
+      ? (desde.seedX[i] < 0 ? Infinity : Math.hypot(desde.seedX[i] - x, desde.seedY[i] - y))
+      : dist
+    if (ancho > R + 0.5) { data[i * 4 + 3] = 0; continue }
     // Muestra un poco adentro del borde, en la dirección píxel → borde.
     let si = sy * W + sx
     if (insetPx > 0 && dist >= 0.5) {
@@ -124,10 +243,11 @@ export function paintHalo(data, W, H, { radiusPx, insetPx = 2, threshold = OPACO
         if (src[ci * 4 + 3] >= threshold) si = ci
       }
     }
-    data[i * 4] = src[si * 4]
-    data[i * 4 + 1] = src[si * 4 + 1]
-    data[i * 4 + 2] = src[si * 4 + 2]
-    const fuera = dist - (R - 0.5) // 0..1 en el último píxel de la franja
+    const limpio = fondo && dist2(src, si, fondo) <= 16 * 16
+    data[i * 4] = limpio ? fondo.r : src[si * 4]
+    data[i * 4 + 1] = limpio ? fondo.g : src[si * 4 + 1]
+    data[i * 4 + 2] = limpio ? fondo.b : src[si * 4 + 2]
+    const fuera = ancho - (R - 0.5) // 0..1 en el último píxel de la franja
     data[i * 4 + 3] = fuera <= 0 ? 255 : Math.round(255 * (1 - Math.min(1, fuera)))
   }
   return data
@@ -171,8 +291,8 @@ export function bleedAllowances(cells, maxMm) {
  */
 export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm = 0, rotated = false } = {}) {
   if (!template || template.cutShape !== 'contour') return null
-  const mm = Math.max(0, Number(template.contourColorBleedMm) || 0)
-  const eraseMm = eraseBorderMm(template)
+  const mm = colorBleedMm(template, imgId)
+  const eraseMm = eraseBorderMm(template, imgId)
   if (!(mm > 0) && !(eraseMm > 0)) return null
   if (fitMode === 'cover' || borderMm > 0 || rotated) return null
   const ov = (template.contourByImage && template.contourByImage[imgId]) || null
@@ -195,13 +315,28 @@ export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm =
   }
 }
 
-/**
- * PURO. "Borrar línea del borde" de la hoja, en mm (0 = apagado, tope 10).
- */
-export function eraseBorderMm(template) {
+// Valor en mm (0..10) propio de una imagen si lo tiene, o el de la hoja.
+function mmDe(template, imgId, propio, deLaHoja) {
   if (!template || template.cutShape !== 'contour') return 0
-  const v = Number(template.contourEraseBorderMm) || 0
+  const ov = imgId != null ? template.contourByImage?.[imgId] : null
+  const v = Number(ov?.[propio] ?? template[deLaHoja]) || 0
   return v > 0 ? Math.min(10, v) : 0
+}
+
+/**
+ * PURO. "Extender color", en mm (0 = apagado): el de la imagen si tiene ajuste
+ * propio, o el de la hoja. Sin `imgId`, el de la hoja.
+ */
+export function colorBleedMm(template, imgId = null) {
+  return mmDe(template, imgId, 'colorBleedMm', 'contourColorBleedMm')
+}
+
+/**
+ * PURO. "Borrar línea del borde", en mm (0 = apagado, tope 10): el de la imagen
+ * si tiene ajuste propio, o el de la hoja. Sin `imgId`, el de la hoja.
+ */
+export function eraseBorderMm(template, imgId = null) {
+  return mmDe(template, imgId, 'eraseBorderMm', 'contourEraseBorderMm')
 }
 
 /**
@@ -210,6 +345,7 @@ export function eraseBorderMm(template) {
  */
 export function colorBleedActive(template) {
   return maxHaloMm(template) > 0 || eraseBorderMm(template) > 0
+    || Object.keys(template?.contourByImage || {}).some((id) => eraseBorderMm(template, id) > 0)
 }
 
 /**
@@ -218,13 +354,15 @@ export function colorBleedActive(template) {
  */
 export function maxHaloMm(template) {
   if (!template || template.cutShape !== 'contour') return 0
-  const mm = Number(template.contourColorBleedMm) || 0
-  if (!(mm > 0)) return 0
-  let off = Math.max(0, Number(template.contourBleedMm) || 0)
-  for (const o of Object.values(template.contourByImage || {})) {
-    off = Math.max(off, Number(o?.bleedMm) || 0)
+  const de = (id, corte) => {
+    const mm = colorBleedMm(template, id)
+    return mm > 0 ? mm + Math.max(0, Number(corte) || 0) : 0
   }
-  return Math.min(20, mm + off)
+  let max = de(null, template.contourBleedMm)
+  for (const [id, o] of Object.entries(template.contourByImage || {})) {
+    max = Math.max(max, de(id, o?.bleedMm ?? template.contourBleedMm))
+  }
+  return Math.min(20, max)
 }
 
 /**
@@ -298,6 +436,17 @@ function siluetaDe(image, tolerance, detectHoles) {
   return pr
 }
 
+// Color del fondo que rodea al dibujo (el mismo que se usa para sacarlo).
+function colorDeFondo(original, w, h) {
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  const x = c.getContext('2d', { willReadFrequently: true })
+  x.fillStyle = '#ffffff'
+  x.fillRect(0, 0, w, h)
+  x.drawImage(original, 0, 0, w, h)
+  return detectBorderColor(x.getImageData(0, 0, w, h).data, w, h)
+}
+
 async function construir(image, { tolerance, detectHoles, haloMm, eraseMm = 0 }, cellW, cellH) {
   const { mask, original } = await siluetaDe(image, tolerance, detectHoles)
   const w = mask.width, h = mask.height
@@ -325,15 +474,21 @@ async function construir(image, { tolerance, detectHoles, haloMm, eraseMm = 0 },
   xH.drawImage(mask, p, p)
   const id = xH.getImageData(0, 0, W, H)
   erodeAlpha(id.data, W, H)
-  const borro = erasePx > 0 && eraseBorder(id.data, W, H, erasePx)
+  const fondo = erasePx > 0 ? colorDeFondo(original, w, h) : null
+  const silueta = erasePx > 0 ? nearestOpaqueSeeds(id.data, W, H, OPACO) : null
+  const borro = erasePx > 0 && eraseBorder(id.data, W, H, erasePx, OPACO, fondo)
   // Silueta achicada, para recortar el original después (antes de pintar la franja).
   const cM = document.createElement('canvas')
   cM.width = W; cM.height = H
   cM.getContext('2d').putImageData(id, 0, 0)
   paintHalo(id.data, W, H, {
     // +1 por el píxel que sacó erodeAlpha.
-    radiusPx: borro ? haloPx + erasePx + SOBRA + 1 : p,
-    insetPx: Math.max(2, Math.round(0.25 * pxPorMm)),
+    radiusPx: borro ? haloPx + SOBRA + 1 : p,
+    desde: borro ? silueta : null,
+    fondo: borro ? fondo : null,
+    // Sin la línea, lo que quedó ya está limpio: el color se toma de pegado al
+    // borde. Más adentro podría saltear un blanco angosto y agarrar el dibujo.
+    insetPx: borro ? 1 : Math.max(2, Math.round(0.25 * pxPorMm)),
   })
   xH.putImageData(id, 0, 0)
 

@@ -1394,6 +1394,34 @@ const CLIP_SHAPES = [
   ['rounded', 'Redond.', 'Recorta contra el rectángulo de puntas redondeadas'],
 ];
 
+// "Extender color" y "Borrar línea": los mismos dos controles para la hoja y para
+// el contorno propio de una imagen.
+function ContourColorFields({ extender, borrar, onExtender, onBorrar }) {
+  const mm = (v) => Math.min(10, Math.max(0, Number(v) || 0));
+  return (
+    <>
+      <div data-campo="extenderColor">
+        <CStepNum
+          label="Extender color"
+          title="Pinta alrededor de cada sticker una franja con el color de su propio borde, para que el corte no deje filo blanco. No achica ni mueve el diseño, y el corte no cambia. 0 = apagado. Queda mejor si el borde es de color liso."
+          hint="Franja de color alrededor, para que no quede filo blanco. Probá 2."
+          value={extender} step={0.5} min={0} max={10}
+          onChange={(v) => onExtender(mm(v))}
+        />
+      </div>
+      <div data-campo="borrarBorde">
+        <CStepNum
+          label="Borrar línea"
+          title="Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea no sale impresa (se tapa con el color que tiene justo adentro; si ahí hay blanco, queda blanco). Poné el grosor de la línea o un poquito más. 0 = apagado. No se aplica a imágenes en Rellenar, con borde blanco o giradas por el casillero."
+          hint="Si el diseño trae dibujada la línea de corte: no sale impresa."
+          value={borrar} step={0.1} min={0} max={10}
+          onChange={(v) => onBorrar(mm(v))}
+        />
+      </div>
+    </>
+  );
+}
+
 // Controles de la forma de corte "Contorno": motor + ajustes de hoja + avanzado,
 // y override por imagen (default de hoja + ajuste propio de la imagen seleccionada).
 function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
@@ -1439,22 +1467,12 @@ function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
         value={dSmooth} min={0} max={0.5} step={0.02} jump={0.02}
         onChange={(v) => onUpdate({ contourSmoothMm: v })}
       />
-      <CStepNum
-        label="Extender color"
-        title="Pinta alrededor de cada sticker una franja con el color de su propio borde, para que el corte no deje filo blanco. No achica ni mueve el diseño, y el corte no cambia. 0 = apagado. Queda mejor si el borde es de color liso."
-        hint="Franja de color alrededor, para que no quede filo blanco. Probá 2."
-        value={Number(template.contourColorBleedMm) || 0} step={0.5} min={0} max={10}
-        onChange={(v) => onUpdate({ contourColorBleedMm: Math.max(0, Number(v) || 0) })}
+      <ContourColorFields
+        extender={Number(template.contourColorBleedMm) || 0}
+        borrar={Number(template.contourEraseBorderMm) || 0}
+        onExtender={(v) => onUpdate({ contourColorBleedMm: v })}
+        onBorrar={(v) => onUpdate({ contourEraseBorderMm: v })}
       />
-      <div data-campo="borrarBorde">
-        <CStepNum
-          label="Borrar línea"
-          title="Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea no sale impresa (se tapa con el color que tiene justo adentro). Poné el grosor de la línea o un poquito más. 0 = apagado. No se aplica a imágenes en Rellenar, con borde blanco o giradas por el casillero."
-          hint="Si el diseño trae dibujada la línea de corte: no sale impresa."
-          value={Number(template.contourEraseBorderMm) || 0} step={0.1} min={0} max={10}
-          onChange={(v) => onUpdate({ contourEraseBorderMm: Math.min(10, Math.max(0, Number(v) || 0)) })}
-        />
-      </div>
 
       <ApplyContourButton onApply={onApply} dirty={dirty} computing={computing} />
       <p className="text-[10px] leading-snug text-ink-500">
@@ -1744,6 +1762,8 @@ function ContourImageOverride({ template, imgId, onUpdate, onApply, dirty, compu
   const dSmooth = normSimplifyMm(template.contourSmoothMm);
   const dOpt = template.contourOpttolerance ?? 0.2;
   const dOuter = template.contourOuterBorder ?? true;
+  const dExtender = Number(template.contourColorBleedMm) || 0;
+  const dBorrar = Number(template.contourEraseBorderMm) || 0;
 
   const byImg = template.contourByImage || {};
   const ov = byImg[imgId] || null;
@@ -1766,7 +1786,7 @@ function ContourImageOverride({ template, imgId, onUpdate, onApply, dirty, compu
   };
 
   const setOv = (patch) => onUpdate({ contourByImage: { ...byImg, [imgId]: { ...(ov || {}), ...patch } } });
-  const enableOv = () => onUpdate({ contourByImage: { ...byImg, [imgId]: { ...(ov || {}), tolerance: dTol, bleedMm: dBleed, includeHoles: dHoles, smoothMm: dSmooth, outerBorder: dOuter } } });
+  const enableOv = () => onUpdate({ contourByImage: { ...byImg, [imgId]: { ...(ov || {}), tolerance: dTol, bleedMm: dBleed, includeHoles: dHoles, smoothMm: dSmooth, outerBorder: dOuter, colorBleedMm: dExtender, eraseBorderMm: dBorrar } } });
   const disableOv = () => {
     const n = { ...byImg };
     delete n[imgId];
@@ -1841,6 +1861,12 @@ function ContourImageOverride({ template, imgId, onUpdate, onApply, dirty, compu
             title="Redondea los picos de la línea de corte. 0 = sigue el dibujo tal cual."
             value={smooth} min={0} max={0.5} step={0.02} jump={0.02}
             onChange={(v) => setOv({ smoothMm: v })}
+          />
+          <ContourColorFields
+            extender={Number(ov.colorBleedMm ?? dExtender) || 0}
+            borrar={Number(ov.eraseBorderMm ?? dBorrar) || 0}
+            onExtender={(v) => setOv({ colorBleedMm: v })}
+            onBorrar={(v) => setOv({ eraseBorderMm: v })}
           />
 
           <button

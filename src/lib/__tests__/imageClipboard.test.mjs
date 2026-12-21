@@ -1,8 +1,9 @@
 // Copiar y pegar imágenes entre pestañas: las cuentas.
 //   node src/lib/__tests__/imageClipboard.test.mjs
 import {
-  copyImage, clipboardImage, hasClipboardImage, subscribeClipboard, clearClipboard, bakePlan, physicalAfter, plainCopy,
+  copyImages, copyImage, clipboardImage, hasClipboardImage, subscribeClipboard, clearClipboard, bakePlan, physicalAfter, plainCopy,
 } from '../imageClipboard.js';
+import { compositePlan, pastedFiles, esImagenOPdf } from '../systemClipboard.js';
 
 let ok = 0; let mal = 0;
 const t = (nombre, cond, extra = '') => { if (cond) ok++; else { mal++; console.log('  FALLA:', nombre, extra); } };
@@ -55,6 +56,31 @@ t('diferencia mínima no cuenta como deformar', b.ratio === 1);
 t('queda del tamaño que tenía en la hoja', physicalAfter(foto, { w: 90, h: 40 }).w === 90 && physicalAfter(foto, { w: 90, h: 40 }).h === 40);
 t('sin caja: el suyo', physicalAfter(foto, null).w === 101.6);
 t('sin caja ni tamaño propio: nada', physicalAfter({ width: 10, height: 10 }, null) === null);
+
+// ---- Varias juntas ----
+const partes = [
+  { image: foto, box: { x: 10, y: 10, w: 60, h: 40, rot: 0 } },
+  { image: { ...foto, id: 'img_b' }, box: { x: 100, y: 10, w: 40, h: 60, rot: 90 } },
+];
+t('copia varias', copyImages(partes) && clipboardImage().items.length === 2 && clipboardImage().items[1].box.x === 100);
+t('lo que mira una sola ve la primera', clipboardImage().image.id === 'img_a' && clipboardImage().box.w === 60);
+t('sin nada para copiar no pisa lo anterior', copyImages([]) === false && clipboardImage().items.length === 2);
+copyImage(foto); t('copiar una sola borra las varias', !clipboardImage().items);
+
+// ---- Con otros programas ----
+let pl = compositePlan([{ image: foto, box: null }]);
+t('una sola sin caja: sus píxeles', pl.width === 1200 && pl.height === 800);
+pl = compositePlan([{ image: foto, box: { x: 33, y: 5, w: 40, h: 60, rot: 90 } }]);
+t('girada: se dan vuelta los píxeles, sin perder', pl.width === 800 && pl.height === 1200 && pl.partes[0].x === 0, JSON.stringify(pl));
+pl = compositePlan(partes);
+t('varias: el recuadro de todas, a la resolución más fina', pl.width === 2600 && pl.height === 1200 && pl.partes[1].x === 1800, JSON.stringify(pl));
+pl = compositePlan([{ image: { width: 20000, height: 10000 }, box: null }]);
+t('gigante: con tope', pl.width === 5000 && pl.height === 2500);
+t('qué archivos sirven', esImagenOPdf({ name: 'a.PDF', type: '' }) && esImagenOPdf({ name: 'x', type: 'image/png' }) && esImagenOPdf({ name: 'f.heic' })
+  && !esImagenOPdf({ name: 'a.docx', type: 'application/msword' }));
+const pf = pastedFiles({ clipboardData: { files: [new File(['x'], 'image.png', { type: 'image/png' }), new File(['x'], 'foto.jpg', { type: 'image/jpeg' }), new File(['x'], 'a.txt', { type: 'text/plain' })] } });
+t('pegado: solo imágenes, con nombre entendible', pf.length === 2 && pf[0].name === 'Imagen pegada.png' && pf[1].name === 'foto.jpg');
+t('pegado sin nada', pastedFiles({}).length === 0);
 
 console.log(`${ok} OK, ${mal} fallas`);
 process.exit(mal ? 1 : 0);

@@ -154,6 +154,12 @@ contextBridge.exposeInMainWorld('printlayout', {
     installNow: () => ipcRenderer.invoke('updater:install-now'),
     checkNow: () => ipcRenderer.invoke('updater:check-now'),
   },
+  // Copiar y pegar con otros programas (ver electron/clipboard.cjs).
+  clipboard: {
+    writeImage: (bytes) => ipcRenderer.invoke('clipboard:write-image', bytes),
+    isOwn: () => ipcRenderer.invoke('clipboard:is-own'),
+    paste: () => ipcRenderer.invoke('clipboard:paste'),
+  },
   app: {
     // Reporta cuántas tabs tienen cambios sin guardar (el main lo usa para el
     // aviso de cierre, sin depender de que el renderer responda).

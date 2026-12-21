@@ -4,6 +4,7 @@ import {
   erodeAlpha, paintHalo, bleedAllowances, colorBleedFor, bleedPlacement, maxHaloMm,
   eraseBorder, eraseBorderMm, colorBleedActive,
 } from '../contour/colorBleed.js';
+import { nearestOpaqueSeeds } from '../imageBleed.js';
 
 let pass = 0, fail = 0;
 const check = (n, c, e = '') => {
@@ -200,6 +201,66 @@ console.log('\n7) Borrar la línea del borde');
   check('tope 10 mm', eraseBorderMm({ cutShape: 'contour', contourEraseBorderMm: 50 }) === 10);
   check('imagen girada / rellenar / borde blanco: no va', colorBleedFor(hoja, 'a', { rotated: true }) === null
     && colorBleedFor(hoja, 'a', { fitMode: 'cover' }) === null && colorBleedFor(hoja, 'a', { borderMm: 2 }) === null);
+}
+
+console.log('\n8) Línea con blanco entre medio: el color del dibujo no avanza');
+{
+  // Disco rosa, un blanco angosto y una línea roja con su borde lavado.
+  const W = 200, H = 200, cx = 100, cy = 100;
+  const BLANCO = { r: 255, g: 255, b: 255 };
+  const conHueco = () => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, dist = Math.hypot(x - cx, y - cy);
+      if (dist > 72) continue;
+      let c = [255, 255, 255];
+      if (dist <= 60) c = [250, 212, 223];
+      else if (dist > 70) c = [235, 40, 40];
+      else if (dist > 69) c = [245, 150, 150];
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+    }
+    return d;
+  };
+  for (const E of [4, 8, 20]) {
+    const d = conHueco(); const antes = new Uint8ClampedArray(d);
+    const desde = nearestOpaqueSeeds(d, W, H, 250);
+    check(`borrar ${E}: borra`, eraseBorder(d, W, H, E, 250, BLANCO) === true);
+    paintHalo(d, W, H, { radiusPx: 3, insetPx: 1, desde, fondo: BLANCO });
+    let avanzo = 0, rojo = 0, tocado = 0, afuera = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, dist = Math.hypot(x - cx, y - cy);
+      if (d[i + 3] && dist > 61 && d[i + 1] < 250) avanzo++;
+      if (d[i + 3] && d[i + 1] < 160) rojo++;
+      if (dist <= 60 && (d[i] !== antes[i] || d[i + 1] !== antes[i + 1] || d[i + 2] !== antes[i + 2])) tocado++;
+      if (dist > 77 && d[i + 3]) afuera++;
+    }
+    check(`borrar ${E}: el rosa no avanza sobre el blanco`, avanzo === 0, String(avanzo));
+    check(`borrar ${E}: no queda línea`, rojo === 0, String(rojo));
+    check(`borrar ${E}: el dibujo queda igual`, tocado === 0, String(tocado));
+    check(`borrar ${E}: no se pasa hacia afuera`, afuera === 0, String(afuera));
+  }
+}
+
+console.log('\n9) Contorno propio de una imagen');
+{
+  const hoja = {
+    cutShape: 'contour', contourColorBleedMm: 0, contourEraseBorderMm: 0.5, contourBleedMm: 0,
+    contourByImage: {
+      vieja: { tolerance: 40, bleedMm: 0 },
+      apagada: { tolerance: 40, bleedMm: 0, colorBleedMm: 0, eraseBorderMm: 0 },
+      propia: { bleedMm: 1, colorBleedMm: 2, eraseBorderMm: 1.2 },
+    },
+  };
+  check('sin valor propio usa el de la hoja', colorBleedFor(hoja, 'vieja').eraseMm === 0.5 && colorBleedFor(hoja, 'otra').eraseMm === 0.5);
+  check('0 propio la apaga solo en esa imagen', colorBleedFor(hoja, 'apagada') === null);
+  const p = colorBleedFor(hoja, 'propia');
+  check('valores propios', p.eraseMm === 1.2 && p.haloMm === 3, JSON.stringify(p));
+  check('el lugar entre celdas cuenta la franja propia', maxHaloMm(hoja) === 3, String(maxHaloMm(hoja)));
+  check('hoja apagada y una imagen con borrar: se activa',
+    colorBleedActive({ cutShape: 'contour', contourByImage: { a: { eraseBorderMm: 0.5 } } }) === true);
+  check('hoja apagada y una imagen con color: se activa',
+    maxHaloMm({ cutShape: 'contour', contourByImage: { a: { colorBleedMm: 2 } } }) === 2);
+  check('fuera de contorno no cuenta', colorBleedActive({ cutShape: 'rect', contourByImage: { a: { eraseBorderMm: 1 } } }) === false);
 }
 
 console.log(`\nRESULTADO: ${pass} OK, ${fail} FALLAS`);

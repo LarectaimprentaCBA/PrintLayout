@@ -5,6 +5,7 @@ import {
   scalePercent, isStretched, snapLines, moveItem, resizeItem, setItemSize, setItemScale,
   restoreProportion, rotateItem, alignToPaper, outsidePaper, duplicateItem, reorder, itemAt,
   measure, snapPoint, rulerTicks, fitScale, fmtMm, parseMm,
+  groupBox, mapToBox, rotateGroup, itemsInRect, alignItems, distributeItems, reorderMany,
 } from '../freeSheet.js';
 import { drawSpec, buildFreeSheetPdfBytes } from '../freeSheetPdf.js';
 import { PDFDocument } from 'pdf-lib';
@@ -238,6 +239,74 @@ console.log('9) Al PDF');
   check('PDF: una hoja del tamaño del papel', doc.getPageCount() === 1 && cerca(pg.getWidth() / PT, 210, 0.01) && cerca(pg.getHeight() / PT, 297, 0.01), `${pg.getWidth() / PT} × ${pg.getHeight() / PT}`);
   const vacio = await PDFDocument.load(await buildFreeSheetPdfBytes({ w: 100, h: 150 }, [], mapa));
   check('PDF: hoja vacía también sale', vacio.getPageCount() === 1);
+}
+
+console.log('10) PDF a su medida');
+{
+  const pag = (w, h) => ({ width: 900, height: 900, physicalSizeMm: { w, h }, physicalSizeMmTrusted: true });
+  let p = placeNew(A4, pag(210, 297));
+  check('un A4 en una hoja A4 entra entero, justo en la hoja', J([p.x, p.y, p.w, p.h, p.achicada]) === J([0, 0, 210, 297, false]), J(p));
+  p = placeNew(A4, pag(200, 290), 3);
+  check('casi del tamaño de la hoja: no se achica ni se sale', p.w === 200 && p.h === 290 && p.x === 10 && p.y === 7, J(p));
+  p = placeNew(A4, pag(297, 420));
+  check('más grande que la hoja: igual a su medida, centrado', p.w === 297 && p.h === 420 && p.x === -43.5 && p.y === -61.5, J(p));
+  p = placeNew(A4, pag(90, 50), 0, { punto: { x: 60, y: 200 } });
+  check('soltado con el mouse: centrado ahí', p.x === 15 && p.y === 175 && p.w === 90, J(p));
+  p = placeNew(A4, pag(90, 50), 0, { punto: { x: 5, y: 5 } });
+  check('soltado en la punta: no se sale', p.x === 0 && p.y === 0, J(p));
+  p = placeNew(A4, { width: 4000, height: 3000, physicalSizeMm: { w: 1411, h: 1058 } });
+  check('foto con una medida disparatada: se sigue achicando', p.achicada && p.w <= 190.01, J(p));
+}
+
+console.log('11) Varias a la vez');
+{
+  const its = [
+    { id: 'a', x: 10, y: 10, w: 20, h: 10, rot: 0 },
+    { id: 'b', x: 50, y: 40, w: 40, h: 20, rot: 90 },
+    { id: 'c', x: 120, y: 100, w: 10, h: 30, rot: 0 },
+  ];
+  const T = ['a', 'b', 'c'];
+  const de = (l, id) => l.find((i) => i.id === id);
+  check('el recuadro que las encierra', J(groupBox(its)) === J({ x: 10, y: 10, w: 120, h: 120 }) && groupBox([]) === null);
+  const g = groupBox(its);
+  check('agrandar el doble: todo proporcional', J(mapToBox(its[1], g, { x: 10, y: 10, w: 240, h: 240 })) === J({ x: 90, y: 70, w: 80, h: 40 }));
+  check('mover: mismo tamaño', J(mapToBox(its[2], g, { ...g, x: 15 })) === J({ x: 125, y: 100, w: 10, h: 30 }));
+  let v = its;
+  for (let k = 0; k < 4; k++) v = rotateGroup(v);
+  check('cuatro giros juntos: como al principio', J(v) === J(its), J(v));
+  const una = rotateGroup(its);
+  check('girar juntas: mismo centro, cada una girada', J(groupBox(una)) === J(g) && de(una, 'b').rot === 180 && de(una, 'a').w === 10, J(una));
+  check('girar una sola: igual que siempre', J(rotateGroup([its[0]])[0]) === J({ ...its[0], ...rotateItem(its[0]) }));
+
+  check('recuadro: solo las que entran enteras', J(itemsInRect(its, { x: 95, y: 65 }, { x: 5, y: 5 }).map((i) => i.id)) === J(['a', 'b']));
+  check('con Alt: también las que toca', itemsInRect(its, { x: 25, y: 5 }, { x: 60, y: 45 }, { tocar: true }).length === 2
+    && itemsInRect(its, { x: 25, y: 5 }, { x: 60, y: 45 }).length === 0);
+
+  let r = alignItems(its, ['a', 'c', 'b'], 'izq', A4);
+  check('a la izquierda: manda la última elegida', de(r, 'a').x === 50 && de(r, 'c').x === 50 && de(r, 'b').x === 50 && de(r, 'a').y === 10, J(r));
+  r = alignItems(its, T, 'der', A4);
+  check('a la derecha', de(r, 'a').x === 110 && de(r, 'b').x === 90 && de(r, 'c').x === 120);
+  r = alignItems(its, T, 'centroH', A4);
+  check('al centro', T.every((id) => de(r, id).x + de(r, id).w / 2 === 125));
+  r = alignItems(its, T, 'arriba', A4);
+  check('arriba', T.every((id) => de(r, id).y === 100) && de(r, 'a').x === 10);
+  r = alignItems(its, T, 'abajo', A4);
+  check('abajo', T.every((id) => de(r, id).y + de(r, id).h === 130));
+  r = alignItems(its, T, 'centroV', A4);
+  check('al medio', T.every((id) => de(r, id).y + de(r, id).h / 2 === 115));
+  r = alignItems(its, T, 'der', A4, true);
+  check('con la hoja', T.every((id) => de(r, id).x + de(r, id).w === 210));
+  r = alignItems(its, ['a'], 'abajo', A4);
+  check('una sola: con la hoja, y las demás no se mueven', de(r, 'a').y === 287 && de(r, 'b') === its[1]);
+
+  r = distributeItems(its, T, 'h');
+  check('mismo espacio a lo ancho, puntas quietas', de(r, 'a').x === 10 && de(r, 'c').x === 120 && de(r, 'b').x === 55, J(r));
+  r = distributeItems(its, T, 'v');
+  check('mismo espacio a lo alto', de(r, 'b').y === 50 && de(r, 'c').y === 100);
+  check('con dos no hace nada', distributeItems(its, ['a', 'b'], 'h') === its);
+  check('varias al frente y al fondo, sin mezclarse', reorderMany(its, ['a', 'b'], 'frente').map((i) => i.id).join('') === 'cab'
+    && reorderMany(its, ['b', 'c'], 'fondo').map((i) => i.id).join('') === 'bca');
+  check('imán: no se pega a las que se mueven', !snapLines(A4, its, ['a', 'b']).xs.includes(50) && snapLines(A4, its, ['a', 'b']).xs.includes(120));
 }
 
 console.log(mal ? `\n${mal} FALLARON (${ok} OK)` : `\nTodo OK (${ok})`);

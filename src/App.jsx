@@ -64,7 +64,8 @@ import { useLayoutEditor } from './hooks/useLayoutEditor.js';
 import { readImageFiles, readImageFile, readFilesToImages } from './lib/images.js';
 import FreeSheet from './components/FreeSheet.jsx';
 import StickerPdfModal from './components/StickerPdfModal.jsx';
-import { copyImage, clipboardImage, bakedImage, hasClipboardImage, subscribeClipboard } from './lib/imageClipboard.js';
+import { copyImage, clipboardImage, bakedImage } from './lib/imageClipboard.js';
+import { copyToSystem, isOwnClipboard, pastedFiles, pasteFromButton } from './lib/systemClipboard.js';
 import { isStickerSheet } from './lib/stickerSheets.js';
 import { buildFreeSheetPdfBytes } from './lib/freeSheetPdf.js';
 import { packImagesByFixedDimension } from './lib/imagePacking.js';
@@ -1830,26 +1831,54 @@ export default function App() {
   // imagen del casillero elegido; Ctrl+V pega la copiada (venga de la hoja en
   // blanco o de otra plantilla) en el casillero elegido o, si no hay ninguno
   // elegido, en el primero libre. La hoja en blanco maneja sus propias teclas.
-  const [hayImagenCopiada, setHayImagenCopiada] = useState(hasClipboardImage());
-  useEffect(() => subscribeClipboard(() => setHayImagenCopiada(true)), []);
-
+  // Con otros programas: lo copiado acá también queda en Windows, y lo copiado
+  // afuera (una foto, o archivos) entra igual que si se arrastrara.
   const handleCopyCellImage = () => {
     if (!selected || selected.freeSheet || layout.selectedCell === null) return false;
     const img = layout.imageMap.get(layout.assignments?.[layout.selectedCell]);
     if (!img) return false;
     copyImage(img, null);
-    setToast({ kind: 'success', text: 'Imagen copiada. Pegala en otra pestaña con Ctrl+V.' });
+    copyToSystem([{ image: img, box: null }]);
+    setToast({ kind: 'success', text: 'Imagen copiada. Pegala con Ctrl+V en otra pestaña o en otro programa.' });
     return true;
   };
 
-  const handlePasteImage = async () => {
-    const clip = clipboardImage();
-    if (!clip || !selected || selected.freeSheet) return false;
+  const handlePasteImage = async (files = []) => {
+    if (!selected || selected.freeSheet) return false;
+    const deAfuera = files.length > 0 && !(clipboardImage() && await isOwnClipboard());
+    const clip = deAfuera ? null : clipboardImage();
+    if (!clip && !deAfuera) {
+      setToast({ kind: 'info', text: 'No hay ninguna imagen copiada para pegar.' });
+      return false;
+    }
     if (isStickerSheet(selected) || selected.rotulos) {
       setToast({ kind: 'error', text: 'En este tipo de trabajo no se pueden pegar imágenes.' });
       return true;
     }
     try {
+      if (deAfuera) {
+        const nuevas = await readFilesToImages(files);
+        if (!nuevas.length) return true;
+        if (nuevas.length === 1 && layout.selectedCell !== null && !isTagSheet(selected)) {
+          layout.addImageToCell(layout.selectedCell, withFrameFit(selected, nuevas[0]));
+          setToast({ kind: 'success', text: 'Imagen pegada en el casillero elegido.' });
+        } else {
+          await handleAddImages(nuevas);
+        }
+        return true;
+      }
+      if (clip.items?.length > 1 && !isTagSheet(selected)) {
+        // Varias copiadas juntas en la hoja en blanco: una por casillero.
+        const varias = [];
+        for (const p of clip.items) {
+          const una = withFrameFit(selected, await bakedImage(p));
+          if (una.textoFoto && !puedeLlevarTexto(selected, una)) delete una.textoFoto;
+          varias.push(una);
+        }
+        layout.addImages(varias);
+        setToast({ kind: 'success', text: `${varias.length} imágenes pegadas.` });
+        return true;
+      }
       const copia = await bakedImage(clip);
       if (!copia) return false;
       // Con marco entra en "Rellenar", como cualquier foto cargada a mano. El texto
@@ -1883,27 +1912,32 @@ export default function App() {
   pegarRef.current = { copiar: handleCopyCellImage, pegar: handlePasteImage, enHoja: !!selected?.freeSheet, hay: !!selected };
   useEffect(() => {
     const CAMPO = 'input, textarea, select, [contenteditable="true"]';
-    function onKey(e) {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-      const k = (e.key || '').toLowerCase();
-      if (k !== 'c' && k !== 'v') return;
+    const noVa = (e) => {
       const r = pegarRef.current;
-      if (!r.hay || r.enHoja) return; // la hoja en blanco tiene sus propias teclas
+      if (!r.hay || r.enHoja) return true; // la hoja en blanco tiene lo suyo
       const t = e.target;
-      if (t && typeof t.closest === 'function' && t.closest(CAMPO)) return;
+      if (t && typeof t.closest === 'function' && t.closest(CAMPO)) return true;
       const a = document.activeElement;
-      if (a && typeof a.matches === 'function' && a.matches(CAMPO)) return;
+      if (a && typeof a.matches === 'function' && a.matches(CAMPO)) return true;
       // Con una ventana abierta encima (imprimir, recortar…) las teclas son de esa ventana.
-      if (document.querySelector('.fixed.inset-0.z-50')) return;
+      return !!document.querySelector('.fixed.inset-0.z-50');
+    };
+    function onKey(e) {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key || '').toLowerCase() !== 'c' || noVa(e)) return;
       // Si hay texto seleccionado en la pantalla, Ctrl+C es para copiar ese texto.
-      if (k === 'c' && String(window.getSelection?.() || '').trim()) return;
-      if (k === 'c') { if (r.copiar()) e.preventDefault(); return; }
-      if (!clipboardImage()) return;
+      if (String(window.getSelection?.() || '').trim()) return;
+      if (pegarRef.current.copiar()) e.preventDefault();
+    }
+    // Ctrl+V (y el botón "Pegar") entran por el evento 'paste', que trae lo de Windows.
+    function onPaste(e) {
+      if (noVa(e)) return;
+      const files = pastedFiles(e); // enseguida: después del evento se vacía
       e.preventDefault();
-      r.pegar();
+      pegarRef.current.pegar(files);
     }
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('paste', onPaste);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('paste', onPaste); };
   }, []);
 
   // Deshacer / Rehacer de la hoja en blanco: la hoja lleva su propia historia y
@@ -5455,7 +5489,7 @@ export default function App() {
               onDocChange={handleFreeSheetChange}
               onAddFiles={handleFreeSheetAddFiles}
               onPasteImages={layout.addToPool}
-              onNotify={(text) => setToast({ kind: 'success', text })}
+              onNotify={(text, kind = 'success') => setToast({ kind, text })}
               onUpdateImage={layout.updateImage}
               historyRef={freeHistoryRef}
               onHistoryChange={setFreeHistory}
@@ -5552,7 +5586,7 @@ export default function App() {
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}
             onUpdateTemporal={handleUpdateTemporalTemplate}
             currentPage={currentPage}
-            onPasteImage={hayImagenCopiada ? handlePasteImage : undefined}
+            onPasteImage={pasteFromButton}
             onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : undefined}
             onApplyContour={computeContourNow}
             contourDirty={contourDirty}

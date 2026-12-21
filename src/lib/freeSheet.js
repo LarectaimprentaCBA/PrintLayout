@@ -99,21 +99,30 @@ export function naturalSizeOf(item, image) {
   return item?.rot === 90 || item?.rot === 270 ? { w: n.h, h: n.w, origen: n.origen } : n;
 }
 
+// Que quede adentro de la hoja; si es más grande que la hoja, centrado.
+const adentro = (v, hoja, medida) => (medida >= hoja ? (hoja - medida) / 2 : clamp(v, 0, hoja - medida));
+
 /**
  * Dónde cae una imagen recién tirada en la hoja: a su tamaño real si entra; si
- * no, achicada (pareja) para que entre con un margen. Centrada, y cada una un
- * poco corrida de la anterior para que no se tapen del todo.
+ * no, achicada (pareja) para que entre con un margen. Centrada (o en `punto`, mm)
+ * y cada una un poco corrida de la anterior para que no se tapen del todo.
+ *
+ * Una página de PDF trae su medida exacta y se respeta SIEMPRE, aunque ocupe toda
+ * la hoja o sea más grande que la hoja. En las fotos la medida que traen casi
+ * nunca es la buena, por eso esas sí se achican si no entran.
  */
-export function placeNew(paper, image, cuantasHay = 0, margenMm = 10) {
+export function placeNew(paper, image, cuantasHay = 0, { margenMm = 10, punto = null } = {}) {
   const n = naturalSizeMm(image);
   const maxW = Math.max(OBJETO_MIN_MM, paper.w - 2 * margenMm);
   const maxH = Math.max(OBJETO_MIN_MM, paper.h - 2 * margenMm);
-  const k = Math.min(1, maxW / n.w, maxH / n.h);
+  const exacta = n.origen === 'real' && image?.physicalSizeMmTrusted === true;
+  const entra = n.w <= paper.w + 0.05 && n.h <= paper.h + 0.05;
+  const k = exacta || entra ? 1 : Math.min(1, maxW / n.w, maxH / n.h);
   const w = n.w * k;
   const h = n.h * k;
-  const corr = (cuantasHay % 8) * 6;
-  const x = clamp((paper.w - w) / 2 + corr, 0, Math.max(0, paper.w - w));
-  const y = clamp((paper.h - h) / 2 + corr, 0, Math.max(0, paper.h - h));
+  const corr = punto ? 0 : (cuantasHay % 8) * 6;
+  const x = adentro((punto ? punto.x : paper.w / 2) - w / 2 + corr, paper.w, w);
+  const y = adentro((punto ? punto.y : paper.h / 2) - h / 2 + corr, paper.h, h);
   return { x: r2(x), y: r2(y), w: r2(w), h: r2(h), rot: 0, achicada: k < 0.999 };
 }
 
@@ -149,13 +158,14 @@ export function isStretched(item, image) {
 
 /**
  * Líneas a las que se pega un objeto al moverlo: bordes y centro de la hoja, y
- * bordes y centros de los demás objetos.
+ * bordes y centros de los demás objetos. `excepto` = id (o lista) que se mueve.
  */
-export function snapLines(paper, items = [], exceptoId = null) {
+export function snapLines(paper, items = [], excepto = null) {
+  const fuera = Array.isArray(excepto) ? excepto : [excepto];
   const xs = [0, paper.w / 2, paper.w];
   const ys = [0, paper.h / 2, paper.h];
   for (const it of items) {
-    if (!it || it.id === exceptoId) continue;
+    if (!it || fuera.includes(it.id)) continue;
     xs.push(it.x, it.x + it.w / 2, it.x + it.w);
     ys.push(it.y, it.y + it.h / 2, it.y + it.h);
   }
@@ -298,6 +308,95 @@ export function itemAt(items, p) {
     if (p.x >= it.x && p.x <= it.x + it.w && p.y >= it.y && p.y <= it.y + it.h) return it;
   }
   return null;
+}
+
+// ---- Varios a la vez (como en Corel) ---------------------------------------
+
+/** El recuadro que encierra a todos, o null si no hay ninguno. */
+export function groupBox(items) {
+  if (!items?.length) return null;
+  const x = Math.min(...items.map((i) => i.x));
+  const y = Math.min(...items.map((i) => i.y));
+  return {
+    x, y,
+    w: r2(Math.max(...items.map((i) => i.x + i.w)) - x),
+    h: r2(Math.max(...items.map((i) => i.y + i.h)) - y),
+  };
+}
+
+/** Un objeto del grupo cuando el recuadro del grupo pasa de `de` a `a`. */
+export function mapToBox(item, de, a) {
+  const kx = a.w / de.w;
+  const ky = a.h / de.h;
+  return {
+    x: r2(a.x + (item.x - de.x) * kx), y: r2(a.y + (item.y - de.y) * ky),
+    w: r2(Math.max(0.1, item.w * kx)), h: r2(Math.max(0.1, item.h * ky)),
+  };
+}
+
+/** Girar 90° todos juntos, alrededor del centro del grupo. */
+export function rotateGroup(items, horario = true) {
+  const g = groupBox(items);
+  if (!g) return items;
+  const cx = g.x + g.w / 2;
+  const cy = g.y + g.h / 2;
+  return items.map((it) => {
+    const dx = it.x + it.w / 2 - cx;
+    const dy = it.y + it.h / 2 - cy;
+    const nx = cx + (horario ? -dy : dy);
+    const ny = cy + (horario ? dx : -dx);
+    return { ...it, ...rotateItem(it, horario), x: r2(nx - it.h / 2), y: r2(ny - it.w / 2) };
+  });
+}
+
+/**
+ * Los que quedan ENTEROS adentro del recuadro dibujado con el mouse, en orden de
+ * capas. Con `tocar` (Alt en Corel) alcanza con que lo toque.
+ */
+export function itemsInRect(items, a, b, { tocar = false } = {}) {
+  const x1 = Math.min(a.x, b.x); const x2 = Math.max(a.x, b.x);
+  const y1 = Math.min(a.y, b.y); const y2 = Math.max(a.y, b.y);
+  return items.filter((i) => (tocar
+    ? i.x <= x2 && i.x + i.w >= x1 && i.y <= y2 && i.y + i.h >= y1
+    : i.x >= x1 && i.x + i.w <= x2 && i.y >= y1 && i.y + i.h <= y2));
+}
+
+/**
+ * Alinear: 'izq' 'der' 'centroH' 'arriba' 'abajo' 'centroV'. `ids` va en el orden
+ * en que se eligieron: el ÚLTIMO queda quieto y los demás se alinean con él (como
+ * Corel). Con uno solo, o con `aLaHoja`, cada uno se alinea con la hoja.
+ */
+export function alignItems(items, ids, donde, paper, aLaHoja = false) {
+  const ref = items.find((i) => i.id === ids[ids.length - 1]);
+  if (!ref) return items;
+  const hoja = aLaHoja || ids.length < 2;
+  const r = hoja ? { x: 0, y: 0, w: paper.w, h: paper.h } : ref;
+  return items.map((it) => {
+    if (!ids.includes(it.id) || (!hoja && it.id === ref.id)) return it;
+    const p = alignToPaper({ ...it, x: it.x - r.x, y: it.y - r.y }, r, donde);
+    return { ...it, x: r2(p.x + r.x), y: r2(p.y + r.y) };
+  });
+}
+
+/** Mismo espacio entre los elegidos: 'h' o 'v'. Los de las puntas quedan quietos. */
+export function distributeItems(items, ids, sentido) {
+  const [p, m] = sentido === 'v' ? ['y', 'h'] : ['x', 'w'];
+  const sel = items.filter((i) => ids.includes(i.id)).sort((a, b) => a[p] + a[m] / 2 - (b[p] + b[m] / 2));
+  if (sel.length < 3) return items;
+  const ultimo = sel[sel.length - 1];
+  const libre = ultimo[p] - sel[0][p] - sel.slice(0, -1).reduce((n, i) => n + i[m], 0);
+  const hueco = libre / (sel.length - 1);
+  const lugar = new Map();
+  let v = sel[0][p];
+  for (const it of sel) { lugar.set(it.id, it === ultimo ? it[p] : r2(v)); v += it[m] + hueco; }
+  return items.map((it) => (lugar.has(it.id) ? { ...it, [p]: lugar.get(it.id) } : it));
+}
+
+/** Traer al 'frente' o mandar al 'fondo' varios, sin cambiar su orden entre ellos. */
+export function reorderMany(items, ids, donde) {
+  const sel = items.filter((i) => ids.includes(i.id));
+  const resto = items.filter((i) => !ids.includes(i.id));
+  return donde === 'fondo' ? [...sel, ...resto] : [...resto, ...sel];
 }
 
 // ---- Medir -----------------------------------------------------------------

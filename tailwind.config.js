@@ -3,6 +3,11 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
+      // Los grises de LETRA van más claros que los de bordes y fondos: con los
+      // mismos valores los textos secundarios casi no se leían.
+      textColor: {
+        ink: { 500: '#939db0', 400: '#aab3c3', 300: '#c0c8d5', 200: '#d5dae4', 100: '#eef1f6' },
+      },
       colors: {
         ink: {
           950: '#0b0d10',

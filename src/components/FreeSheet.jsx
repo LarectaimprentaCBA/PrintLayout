@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   freeSheetPapers, paperSize, paperIdOf, naturalSizeOf, placeNew, printQuality, scalePercent, isStretched,
-  snapLines, moveItem, resizeItem, setItemSize, setItemScale, restoreProportion, rotateItem,
-  alignToPaper, outsidePaper, duplicateItem, reorder, measure, snapPoint, rulerTicks, fitScale,
-  fmtMm, parseMm,
+  snapLines, moveItem, resizeItem, setItemSize, setItemScale, restoreProportion,
+  alignToPaper, outsidePaper, duplicateItem, measure, snapPoint, rulerTicks, fitScale,
+  fmtMm, parseMm, groupBox, mapToBox, rotateGroup, itemsInRect, alignItems, distributeItems, reorderMany,
 } from '../lib/freeSheet.js';
-import { copyImage, clipboardImage, plainCopy, hasClipboardImage, subscribeClipboard } from '../lib/imageClipboard.js';
+import { copyImages, clipboardImage, plainCopy } from '../lib/imageClipboard.js';
+import { copyToSystem, isOwnClipboard, pastedFiles, pasteFromButton } from '../lib/systemClipboard.js';
 import { useEditHistory } from '../lib/useEditHistory.js';
 import ImageCropModal from './ImageCropModal.jsx';
 
@@ -21,6 +22,7 @@ import ImageCropModal from './ImageCropModal.jsx';
 //   onPrint, onExport  () => void              (opcionales)
 //   historyRef     ref donde se dejan { undo, redo } para los botones de arriba
 //   onHistoryChange ({ canUndo, canRedo }) => void
+//   onNotify       (texto, tipo = 'success' | 'info') => void
 //   mensaje        texto de estado (opcional; por ejemplo "Cargando…")
 
 const REGLA = 22;             // ancho de las reglas, px
@@ -39,6 +41,20 @@ const CALIDAD = {
   baja: { texto: 'baja', clase: 'border-red-500/70 bg-red-500/15 text-red-200', ayuda: 'Va a salir pixelada: la imagen es chica para este tamaño.' },
 };
 
+// Alinear, con las mismas teclas que Corel. El dibujo: la línea y dos barras.
+const ALINEAR = [
+  ['izq', 'L', 'a la izquierda', 'M2 1v14', [[4, 3, 10, 4], [4, 9, 6, 4]]],
+  ['centroH', 'C', 'al centro, uno encima del otro', 'M8 1v14', [[3, 3, 10, 4], [5, 9, 6, 4]]],
+  ['der', 'R', 'a la derecha', 'M14 1v14', [[2, 3, 10, 4], [6, 9, 6, 4]]],
+  ['arriba', 'T', 'arriba', 'M1 2h14', [[3, 4, 4, 10], [9, 4, 4, 6]]],
+  ['centroV', 'E', 'al medio, uno al lado del otro', 'M1 8h14', [[3, 3, 4, 10], [9, 5, 4, 6]]],
+  ['abajo', 'B', 'abajo', 'M1 14h14', [[3, 2, 4, 10], [9, 6, 4, 6]]],
+];
+const DISTRIBUIR = [
+  ['h', 'Mismo espacio entre las imágenes, a lo ancho (Shift+P). Hacen falta 3 o más.', 'M1.5 1v14M14.5 1v14', [[4, 4, 3, 8], [9, 4, 3, 8]]],
+  ['v', 'Mismo espacio entre las imágenes, a lo alto (Shift+A). Hacen falta 3 o más.', 'M1 1.5h14M1 14.5h14', [[4, 4, 8, 3], [4, 9, 8, 3]]],
+];
+
 let contador = 0;
 const nuevoId = () => `obj_${Date.now().toString(36)}_${(contador++).toString(36)}`;
 
@@ -55,24 +71,25 @@ export default function FreeSheet({
   const items = Array.isArray(doc?.items) ? doc.items : [];
   const imgDe = useMemo(() => new Map(images.map((i) => [i.id, i])), [images]);
 
-  const [sel, setSel] = useState(null);
+  // Los elegidos, en el orden en que se eligieron (al alinear manda el último).
+  const [selIds, setSelIds] = useState([]);
+  const setSel = (id) => setSelIds(id ? [id] : []);
+  const [aLaHoja, setALaHoja] = useState(false); // alinear varias contra la hoja
   const [tool, setTool] = useState('select'); // 'select' | 'measure'
   const [iman, setIman] = useState(true);
   const [candado, setCandado] = useState(true); // al escribir ancho/alto, el otro acompaña
   const [zoom, setZoom] = useState(1);          // 1 = la hoja entera entra en la vista
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [area, setArea] = useState({ w: 0, h: 0 });
-  // Mientras se arrastra, el objeto se dibuja con estos datos (se guarda al soltar).
-  const [vivo, setVivo] = useState(null);       // { id, x, y, w, h }
+  // Mientras se arrastra, los objetos se dibujan con estos datos (se guarda al soltar).
+  const [vivo, setVivo] = useState(null);       // { [id]: { x, y, w, h } }
+  const [marco, setMarco] = useState(null);     // recuadro de selección { a, b } en mm
   const [guias, setGuias] = useState({ x: null, y: null });
   const [medida, setMedida] = useState(null);   // resultado de measure()
   const [cursor, setCursor] = useState(null);   // mm de la hoja
   const [espacio, setEspacio] = useState(false);
   const [cropId, setCropId] = useState(null);
   const [cargando, setCargando] = useState(false);
-  // ¿Hay una imagen copiada (de esta hoja, de otra o de una plantilla)?
-  const [hayCopiado, setHayCopiado] = useState(hasClipboardImage());
-  useEffect(() => subscribeClipboard(() => setHayCopiado(true)), []);
   const [sobre, setSobre] = useState(false);    // arrastrando archivos encima
   const [medidaPapel, setMedidaPapel] = useState(null); // texto del papel "a medida"
 
@@ -93,15 +110,17 @@ export default function FreeSheet({
   const snapMm = iman && escala > 0 ? IMAN_PX / escala : 0;
 
   const cambiar = (nuevo) => onDocChange?.({ paper, items, ...nuevo });
-  const itemSel = items.find((x) => x.id === sel) ?? null;
-  const verItem = (it) => (vivo && vivo.id === it.id ? { ...it, ...vivo } : it);
+  const elegidos = selIds.map((id) => items.find((x) => x.id === id)).filter(Boolean);
+  const itemSel = elegidos.length === 1 ? elegidos[0] : null; // null si hay varios
+  const verItem = (it) => (vivo?.[it.id] ? { ...it, ...vivo[it.id] } : it);
+  const cajaSel = groupBox(elegidos.map(verItem));
   const selVisto = itemSel ? verItem(itemSel) : null;
   const imgSel = itemSel ? imgDe.get(itemSel.imageId) ?? null : null;
 
-  // Si el objeto elegido ya no existe (se deshizo, se borró), nada queda elegido.
+  // Lo que ya no existe (se deshizo, se borró) deja de estar elegido.
   useEffect(() => {
-    if (sel && !items.some((x) => x.id === sel)) setSel(null);
-  }, [sel, items]);
+    if (selIds.some((id) => !items.some((x) => x.id === id))) setSelIds((l) => l.filter((id) => items.some((x) => x.id === id)));
+  }, [selIds, items]);
 
   useLayoutEffect(() => {
     const el = areaRef.current;
@@ -162,6 +181,13 @@ export default function FreeSheet({
     zoomPor(e.deltaY > 0 ? 1 / 1.2 : 1.2, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
   };
 
+  // Cada objeto elegido, cuando el recuadro del grupo pasa de `de` a `a`.
+  const repartir = (partes, de, a) => Object.fromEntries(partes.map((it) => [it.id, mapToBox(it, de, a)]));
+  const ponerCajas = (cajas) => {
+    const hoja = alDia.current;
+    onDocChange?.({ paper: hoja.paper, items: hoja.items.map((x) => (cajas[x.id] ? { ...x, ...cajas[x.id] } : x)) });
+  };
+
   // ---- Arrastres (mover, agrandar, correr la vista, medir) ----
   const empezar = (datos, e) => {
     dragRef.current = { ...datos, x0: e.clientX, y0: e.clientY, p0: aMm(e) };
@@ -186,7 +212,7 @@ export default function FreeSheet({
       const eje = e.ctrlKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : null;
       const m = moveItem(d.inicio, dx, dy, { lines: sinIman ? null : d.lineas, snapDist: sinIman ? 0 : snapMm, eje });
       d.ultimo = { x: m.x, y: m.y, w: d.inicio.w, h: d.inicio.h };
-      setVivo({ id: d.id, ...d.ultimo });
+      setVivo(repartir(d.partes, d.inicio, d.ultimo));
       setGuias({ x: m.guiaX, y: m.guiaY });
     } else if (d.tipo === 'tamano') {
       const r = resizeItem(d.inicio, d.tirador, p, {
@@ -195,7 +221,11 @@ export default function FreeSheet({
         snapDist: iman ? snapMm : 0,
       });
       d.ultimo = r;
-      setVivo({ id: d.id, ...r });
+      setVivo(repartir(d.partes, d.inicio, r));
+    } else if (d.tipo === 'marco') {
+      d.b = p;
+      d.tocar = e.altKey;
+      setMarco({ a: d.p0, b: p });
     } else if (d.tipo === 'medir') {
       const b = sinIman ? p : snapPoint(p, d.lineas, snapMm);
       setMedida(measure(d.a, b, { recta: e.shiftKey }));
@@ -213,7 +243,15 @@ export default function FreeSheet({
       const u = d.ultimo;
       const cambio = Math.abs(u.x - d.inicio.x) > 0.005 || Math.abs(u.y - d.inicio.y) > 0.005
         || Math.abs(u.w - d.inicio.w) > 0.005 || Math.abs(u.h - d.inicio.h) > 0.005;
-      if (cambio) cambiar({ items: items.map((x) => (x.id === d.id ? { ...x, ...u } : x)) });
+      if (cambio) ponerCajas(repartir(d.partes, d.inicio, u));
+      // Un clic sin mover sobre una de varias elegidas: queda solo esa.
+      else if (d.soloSiNoMueve) setSel(d.soloSiNoMueve);
+    } else if (d.tipo === 'mover' && d.soloSiNoMueve) setSel(d.soloSiNoMueve);
+    if (d.tipo === 'marco') {
+      const mov = d.b ? Math.hypot(d.b.x - d.p0.x, d.b.y - d.p0.y) * escala : 0;
+      const adentro = mov > 3 ? itemsInRect(alDia.current.items, d.p0, d.b, { tocar: d.tocar }).map((x) => x.id) : [];
+      setSelIds([...d.previos, ...adentro.filter((id) => !d.previos.includes(id))]);
+      setMarco(null);
     }
     setVivo(null);
     setGuias({ x: null, y: null });
@@ -229,82 +267,129 @@ export default function FreeSheet({
       empezar({ tipo: 'medir', a, lineas }, e);
       return;
     }
-    if (e.button === 0 && !espacio) setSel(null);
+    // Arrastrar sobre lo vacío = recuadro para elegir varias (Shift = sumar a las
+    // que ya estaban). La vista se corre con Espacio o con la rueda apretada.
+    if (e.button === 0 && !espacio) {
+      const previos = e.shiftKey ? selIds : [];
+      setSelIds(previos);
+      empezar({ tipo: 'marco', previos, b: null, tocar: false }, e);
+      return;
+    }
     empezar({ tipo: 'vista', pan: { ...pan } }, e);
+  };
+
+  const arrastrar = (tipo, ids, e, mas = {}) => {
+    const partes = items.filter((x) => ids.includes(x.id));
+    empezar({ tipo, partes, inicio: groupBox(partes), lineas: snapLines(paper, items, ids), ultimo: null, ...mas }, e);
   };
 
   const alApretarObjeto = (it) => (e) => {
     if (e.button !== 0 || espacio || tool !== 'select') return; // sigue al fondo
     e.stopPropagation();
+    if (e.shiftKey) {
+      // Shift+clic suma o saca, como en Corel.
+      if (selIds.includes(it.id)) { setSelIds(selIds.filter((id) => id !== it.id)); return; }
+      const ids = [...selIds, it.id];
+      setSelIds(ids);
+      arrastrar('mover', ids, e);
+      return;
+    }
+    if (selIds.includes(it.id) && selIds.length > 1) { arrastrar('mover', selIds, e, { soloSiNoMueve: it.id }); return; }
     setSel(it.id);
-    empezar({
-      tipo: 'mover', id: it.id, inicio: { x: it.x, y: it.y, w: it.w, h: it.h },
-      lineas: snapLines(paper, items, it.id), ultimo: null,
-    }, e);
+    arrastrar('mover', [it.id], e);
   };
 
-  const alApretarTirador = (it, tirador) => (e) => {
+  const alApretarTirador = (tirador) => (e) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
-    empezar({
-      tipo: 'tamano', id: it.id, tirador, inicio: { x: it.x, y: it.y, w: it.w, h: it.h },
-      lineas: snapLines(paper, items, it.id), ultimo: null,
-    }, e);
+    arrastrar('tamano', selIds, e, { tirador });
   };
 
-  // ---- Acciones sobre el objeto elegido ----
+  // ---- Acciones sobre lo elegido ----
   const poner = (cambios) => {
     if (!itemSel) return;
     cambiar({ items: items.map((x) => (x.id === itemSel.id ? { ...x, ...cambios } : x)) });
   };
+  // Todo lo elegido junto: pasa a ocupar este recuadro (mover, agrandar).
+  const ponerGrupo = (caja) => { if (cajaSel) ponerCajas(repartir(elegidos, cajaSel, { ...cajaSel, ...caja })); };
   const borrar = () => {
-    if (!itemSel) return;
-    cambiar({ items: items.filter((x) => x.id !== itemSel.id) });
+    if (!elegidos.length) return;
+    cambiar({ items: items.filter((x) => !selIds.includes(x.id)) });
     setSel(null);
   };
   const duplicar = () => {
-    if (!itemSel) return;
-    const copia = duplicateItem(itemSel, nuevoId());
-    cambiar({ items: [...items, copia] });
-    setSel(copia.id);
+    if (!elegidos.length) return;
+    const copias = items.filter((x) => selIds.includes(x.id)).map((x) => duplicateItem(x, nuevoId()));
+    cambiar({ items: [...items, ...copias] });
+    setSelIds(copias.map((x) => x.id));
   };
-  const ordenar = (donde) => { if (itemSel) cambiar({ items: reorder(items, itemSel.id, donde) }); };
+  const girar = () => {
+    const nuevos = new Map(rotateGroup(elegidos).map((x) => [x.id, x]));
+    cambiar({ items: items.map((x) => nuevos.get(x.id) ?? x) });
+  };
+  const ordenar = (donde) => { if (elegidos.length) cambiar({ items: reorderMany(items, selIds, donde) }); };
+  const alinear = (donde) => { if (elegidos.length) cambiar({ items: alignItems(items, selIds, donde, paper, aLaHoja) }); };
+  const distribuir = (sentido) => { if (elegidos.length > 2) cambiar({ items: distributeItems(items, selIds, sentido) }); };
+  const centrar = () => { if (cajaSel) ponerGrupo(alignToPaper(cajaSel, paper, 'centro')); };
 
-  // ---- Copiar y pegar (sirve entre pestañas: otra hoja en blanco o una plantilla) ----
+  // ---- Copiar y pegar (acá, en otra pestaña o en otro programa) ----
   const copiar = () => {
-    if (!itemSel || !imgSel) return;
-    if (copyImage(imgSel, itemSel)) onNotify?.('Imagen copiada. Pegala acá o en otra pestaña con Ctrl+V.');
+    const partes = items.filter((x) => selIds.includes(x.id) && imgDe.get(x.imageId)).map((x) => ({
+      image: imgDe.get(x.imageId), box: { x: x.x, y: x.y, w: x.w, h: x.h, rot: x.rot || 0 },
+    }));
+    if (!copyImages(partes)) return;
+    onNotify?.(`${partes.length > 1 ? `${partes.length} imágenes copiadas` : 'Imagen copiada'}. Pegá con Ctrl+V acá, en otra pestaña o en otro programa.`);
+    copyToSystem(partes).then((pudo) => {
+      if (!pudo) onNotify?.('Copiada dentro de PrintLayout, pero Windows no la aceptó: en otro programa no se va a poder pegar.', 'info');
+    });
   };
-  const pegar = () => {
+  const pegarPropias = () => {
     const clip = clipboardImage();
     if (!clip) return;
     const hoja = alDia.current;
-    // Si la imagen ya está en esta hoja (misma, sin cambios), no se guarda dos veces.
-    const propia = imgDe.get(clip.image.id);
-    let img = propia && propia.dataUrl === clip.image.dataUrl ? propia : null;
-    if (!img) {
+    const partes = clip.items ?? [{ image: clip.image, box: clip.box }];
+    const nuevas = [];
+    const usadas = new Map(); // la misma imagen copiada dos veces se guarda una sola
+    for (const p of partes) {
+      if (usadas.has(p.image.id)) continue;
+      // Si la imagen ya está en esta hoja (misma, sin cambios), no se guarda dos veces.
+      const propia = imgDe.get(p.image.id);
+      if (propia && propia.dataUrl === p.image.dataUrl) usadas.set(p.image.id, propia);
+      else { const img = plainCopy(p); usadas.set(p.image.id, img); nuevas.push(img); }
+    }
+    if (nuevas.length) {
       if (!onPasteImages) return;
-      img = plainCopy(clip);
-      onPasteImages([img]);
+      onPasteImages(nuevas);
     }
-    let caja;
-    if (clip.box) {
-      // Mismo tamaño y giro que tenía; centrada, un poco corrida de las anteriores.
-      const corr = (hoja.items.length % 6) * 5;
-      caja = {
-        x: Math.round(((hoja.paper.w - clip.box.w) / 2 + corr) * 100) / 100,
-        y: Math.round(((hoja.paper.h - clip.box.h) / 2 + corr) * 100) / 100,
-        w: clip.box.w, h: clip.box.h, rot: clip.box.rot,
+    // Mismo tamaño, giro y lugar entre ellas; centradas, un poco corridas de las anteriores.
+    const grupo = partes[0].box ? groupBox(partes.map((p) => ({ x: 0, y: 0, ...p.box }))) : null;
+    const corr = (hoja.items.length % 6) * 5;
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const agregados = partes.map((p) => {
+      const img = usadas.get(p.image.id);
+      if (!grupo) {
+        const { x, y, w, h } = placeNew(hoja.paper, img, hoja.items.length);
+        return { id: nuevoId(), imageId: img.id, x, y, w, h, rot: 0 };
+      }
+      const b = { x: 0, y: 0, ...p.box };
+      return {
+        id: nuevoId(), imageId: img.id,
+        x: r2((hoja.paper.w - grupo.w) / 2 + corr + b.x - grupo.x),
+        y: r2((hoja.paper.h - grupo.h) / 2 + corr + b.y - grupo.y),
+        w: b.w, h: b.h, rot: b.rot || 0,
       };
-    } else {
-      const lugar = placeNew(hoja.paper, img, hoja.items.length);
-      caja = { x: lugar.x, y: lugar.y, w: lugar.w, h: lugar.h, rot: 0 };
-    }
-    const nuevo = { id: nuevoId(), imageId: img.id, ...caja };
-    onDocChange?.({ paper: hoja.paper, items: [...hoja.items, nuevo] });
-    setSel(nuevo.id);
+    });
+    onDocChange?.({ paper: hoja.paper, items: [...hoja.items, ...agregados] });
+    setSelIds(agregados.map((x) => x.id));
     setTool('select');
+  };
+  // Manda lo último que se copió: si fue en otro programa, eso; si fue acá, lo
+  // nuestro (que recuerda tamaño y giro).
+  const pegar = async (files) => {
+    if (files.length && !(clipboardImage() && await isOwnClipboard())) { await agregar(files); return; }
+    if (clipboardImage()) { pegarPropias(); return; }
+    onNotify?.('No hay ninguna imagen copiada para pegar.', 'info');
   };
 
   // ---- Agregar imágenes ----
@@ -317,17 +402,12 @@ export default function FreeSheet({
       if (!nuevas.length) return;
       const hoja = alDia.current;
       const agregados = nuevas.map((img, i) => {
-        const lugar = placeNew(hoja.paper, img, hoja.items.length + i);
-        let { x, y } = lugar;
-        if (puntoMm && nuevas.length === 1) {
-          // Suelta con el mouse: queda centrada donde se soltó (sin salirse de la hoja).
-          x = Math.max(0, Math.min(hoja.paper.w - lugar.w, puntoMm.x - lugar.w / 2));
-          y = Math.max(0, Math.min(hoja.paper.h - lugar.h, puntoMm.y - lugar.h / 2));
-        }
-        return { id: nuevoId(), imageId: img.id, x, y, w: lugar.w, h: lugar.h, rot: 0 };
+        // Suelta con el mouse: queda centrada donde se soltó.
+        const lugar = placeNew(hoja.paper, img, hoja.items.length + i, { punto: nuevas.length === 1 ? puntoMm : null });
+        return { id: nuevoId(), imageId: img.id, x: lugar.x, y: lugar.y, w: lugar.w, h: lugar.h, rot: 0 };
       });
       onDocChange?.({ paper: hoja.paper, items: [...hoja.items, ...agregados] });
-      setSel(agregados[agregados.length - 1].id);
+      setSelIds(agregados.map((x) => x.id));
       setTool('select');
     } finally {
       setCargando(false);
@@ -348,23 +428,43 @@ export default function FreeSheet({
       if (k === 'm') { setTool('measure'); return; }
       if (k === 'f4' || k === '0') { verHoja(); return; }
     }
-    // Copiar / pegar: no con otra ventana abierta encima (nuevo trabajo, imprimir…).
-    const hayVentana = () => !!document.querySelector('.fixed.inset-0.z-50');
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'v') { if (clipboardImage() && !hayVentana()) { e.preventDefault(); pegar(); } return; }
-    if (!itemSel) return;
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'c') { if (!hayVentana()) { e.preventDefault(); copiar(); } return; }
+    // Pegar (Ctrl+V) entra por el evento 'paste', más abajo.
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && k === 'a') { e.preventDefault(); setTool('select'); setSelIds(items.map((x) => x.id)); return; }
+    if (!elegidos.length) return;
+    if (ctrl && !e.shiftKey && k === 'c') { if (!hayVentana()) { e.preventDefault(); copiar(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); borrar(); return; }
-    if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); duplicar(); return; }
-    if (!e.ctrlKey && !e.metaKey && k === 'p') { poner(alignToPaper(itemSel, paper, 'centro')); return; }
+    if (ctrl && k === 'd') { e.preventDefault(); duplicar(); return; }
+    if (!ctrl && !e.altKey) {
+      if (e.shiftKey && k === 'p') { distribuir('h'); return; }
+      if (e.shiftKey && k === 'a') { distribuir('v'); return; }
+      if (!e.shiftKey && k === 'p') { centrar(); return; }
+      const al = !e.shiftKey && ALINEAR.find(([, tecla]) => tecla.toLowerCase() === k);
+      if (al) { alinear(al[0]); return; }
+    }
     const paso = e.shiftKey ? 10 : (e.ctrlKey ? 0.1 : 1);
     const mov = {
       ArrowLeft: [-paso, 0], ArrowRight: [paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso],
     }[e.key];
     if (mov) {
       e.preventDefault();
-      poner({ x: Math.round((itemSel.x + mov[0]) * 100) / 100, y: Math.round((itemSel.y + mov[1]) * 100) / 100 });
+      ponerGrupo({ x: cajaSel.x + mov[0], y: cajaSel.y + mov[1] });
     }
   };
+  // Con otra ventana abierta encima (nuevo trabajo, imprimir…) no se copia ni se pega.
+  const hayVentana = () => !!document.querySelector('.fixed.inset-0.z-50');
+  const pegadoRef = useRef(null);
+  pegadoRef.current = (e) => {
+    if (cropId || esCampo(e.target) || hayVentana()) return;
+    const files = pastedFiles(e); // enseguida: después del evento se vacía
+    e.preventDefault();
+    pegar(files);
+  };
+  useEffect(() => {
+    const alPegar = (e) => pegadoRef.current?.(e);
+    window.addEventListener('paste', alPegar);
+    return () => window.removeEventListener('paste', alPegar);
+  }, []);
   useEffect(() => {
     const down = (e) => teclasRef.current?.(e);
     const up = (e) => { if (e.key === ' ') setEspacio(false); };
@@ -427,7 +527,7 @@ export default function FreeSheet({
   const calidad = selVisto && imgSel ? printQuality(selVisto, imgSel) : null;
   const esc = selVisto && imgSel ? scalePercent(selVisto, imgSel) : null;
   const deformada = selVisto && imgSel ? isStretched(selVisto, imgSel) : false;
-  const afuera = selVisto ? outsidePaper(selVisto, paper) : false;
+  const afuera = elegidos.some((it) => outsidePaper(verItem(it), paper));
   const zoomPct = Math.round((escala / PX_POR_MM_PANTALLA) * 100);
   const cursorVista = espacio || dragRef.current?.tipo === 'vista' ? 'grab' : tool === 'measure' ? 'crosshair' : 'default';
 
@@ -449,7 +549,7 @@ export default function FreeSheet({
             name="papel"
             value={medidaPapel ? 'medida' : (papelId ?? 'medida')}
             onChange={(e) => elegirPapel(e.target.value)}
-            className="rounded border border-ink-700 bg-ink-950 px-1.5 py-1 text-ink-100 outline-none focus:border-accent-500"
+            className="rounded border border-ink-500 bg-ink-950 px-1.5 py-1 text-ink-100 outline-none focus:border-accent-500"
           >
             <optgroup label="Tamaños de hoja de la app">
               {papeles.filter((p) => p.grupo === 'app').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
@@ -477,7 +577,7 @@ export default function FreeSheet({
               <span className="text-ink-400">mm</span>
             </span>
           )}
-          <span className="flex items-center rounded border border-ink-700 bg-ink-950 p-0.5">
+          <span className="flex items-center rounded border border-ink-500 bg-ink-950 p-0.5">
             <button type="button" data-accion="papel-vertical" onClick={() => girarPapel(false)} title="Hoja vertical" className={`rounded px-1.5 py-0.5 ${!apaisada ? 'bg-ink-700 text-white' : 'text-ink-300 hover:bg-ink-800'}`}>
               <svg width="10" height="14" viewBox="0 0 10 14"><rect x="1" y="1" width="8" height="12" fill="none" stroke="currentColor" /></svg>
             </button>
@@ -490,11 +590,10 @@ export default function FreeSheet({
 
         <span className="h-5 w-px bg-ink-700" />
 
-        {selVisto && imgSel ? (
+        {cajaSel ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-grupo="objeto">
-            <Medida name="objX" rotulo="X" titulo="Distancia desde el borde izquierdo de la hoja" valor={selVisto.x} onCommit={(v) => poner({ x: v })} />
-            <Medida name="objY" rotulo="Y" titulo="Distancia desde el borde de arriba de la hoja" valor={selVisto.y} onCommit={(v) => poner({ y: v })} />
-            <Medida name="objAncho" rotulo="Ancho" titulo="Ancho de la imagen en la hoja" valor={selVisto.w} min={1} onCommit={(v) => poner(setItemSize(itemSel, { w: v }, { keepAspect: candado }))} />
+            {elegidos.length > 1 && <span className="font-medium text-ink-100" data-aviso="varias">{elegidos.length} imágenes</span>}
+            <Medida name="objAncho" rotulo="Ancho" titulo={elegidos.length > 1 ? 'Ancho de todo lo elegido junto' : 'Ancho de la imagen en la hoja'} valor={cajaSel.w} min={1} onCommit={(v) => ponerGrupo(setItemSize(cajaSel, { w: v }, { keepAspect: candado }))} />
             <button
               type="button"
               data-accion="candado"
@@ -507,9 +606,9 @@ export default function FreeSheet({
                 {candado ? <path d="M3.5 6V4a2.5 2.5 0 0 1 5 0v2" /> : <path d="M3.5 6V4a2.5 2.5 0 0 1 4.6-1.3" />}
               </svg>
             </button>
-            <Medida name="objAlto" rotulo="Alto" titulo="Alto de la imagen en la hoja" valor={selVisto.h} min={1} onCommit={(v) => poner(setItemSize(itemSel, { h: v }, { keepAspect: candado }))} />
+            <Medida name="objAlto" rotulo="Alto" titulo={elegidos.length > 1 ? 'Alto de todo lo elegido junto' : 'Alto de la imagen en la hoja'} valor={cajaSel.h} min={1} onCommit={(v) => ponerGrupo(setItemSize(cajaSel, { h: v }, { keepAspect: candado }))} />
             <span className="text-ink-400">mm</span>
-            <span className="flex items-center gap-1" title="Tamaño respecto del tamaño real de la imagen (100 % = tamaño real)">
+            {esc && <span className="flex items-center gap-1" title="Tamaño respecto del tamaño real de la imagen (100 % = tamaño real)">
               <span className="text-ink-400">Escala</span>
               <Texto
                 name="objEscala"
@@ -518,7 +617,7 @@ export default function FreeSheet({
                 onCommit={(t) => { const v = parseMm(t); if (v > 0) poner(setItemScale(itemSel, imgSel, v)); }}
               />
               <span className="text-ink-400">%</span>
-            </span>
+            </span>}
             {calidad && (
               <span
                 data-aviso="calidad"
@@ -534,6 +633,32 @@ export default function FreeSheet({
                 Deformada · arreglar
               </button>
             )}
+            <span className="flex items-center gap-0.5 rounded border border-ink-600 bg-ink-950 p-0.5" data-grupo="alinear">
+              {ALINEAR.map(([donde, tecla, texto, linea, barras]) => (
+                <BotonAlinear
+                  key={donde} id={`alinear-${donde}`} linea={linea} barras={barras} onClick={() => alinear(donde)}
+                  titulo={`Alinear ${texto} (${tecla}). ${elegidos.length > 1 && !aLaHoja ? 'La última que elegiste queda quieta.' : 'Respecto de la hoja.'}`}
+                />
+              ))}
+              {elegidos.length > 1 && (
+                <>
+                  <span className="mx-0.5 h-4 w-px bg-ink-600" />
+                  {DISTRIBUIR.map(([sentido, titulo, linea, barras]) => (
+                    <BotonAlinear key={sentido} id={`distribuir-${sentido}`} titulo={titulo} linea={linea} barras={barras} disabled={elegidos.length < 3} onClick={() => distribuir(sentido)} />
+                  ))}
+                  <button
+                    type="button"
+                    data-accion="alinear-a-la-hoja"
+                    data-activa={aLaHoja ? 'si' : 'no'}
+                    onClick={() => setALaHoja((v) => !v)}
+                    title={aLaHoja ? 'Se alinean con la hoja. Tocá para alinear con la última que elegiste.' : 'Se alinean con la última que elegiste. Tocá para alinear con la hoja.'}
+                    className={`ml-0.5 h-6 rounded px-1.5 ${aLaHoja ? 'bg-accent-600 text-white' : 'text-ink-200 hover:bg-ink-700'}`}
+                  >
+                    A la hoja
+                  </button>
+                </>
+              )}
+            </span>
             {afuera && <span data-aviso="afuera" className="rounded border border-red-500/60 bg-red-500/15 px-1.5 py-0.5 text-red-200" title="Una parte queda fuera de la hoja y no se imprime.">Se sale de la hoja</span>}
           </div>
         ) : (
@@ -541,8 +666,8 @@ export default function FreeSheet({
             {tool === 'measure'
               ? 'Regla: hacé clic y arrastrá de un punto a otro. Shift = bien horizontal o vertical. Esc = salir.'
               : items.length
-                ? 'Tocá una imagen para ver y cambiar sus medidas.'
-                : 'Arrastrá imágenes a la hoja, o tocá «Agregar imágenes».'}
+                ? 'Tocá una imagen para ver y cambiar sus medidas. Para elegir varias: Shift+clic, o arrastrá un recuadro alrededor.'
+                : 'Arrastrá imágenes o PDF a la hoja, pegalas con Ctrl+V, o tocá el botón + de la izquierda.'}
           </span>
         )}
 
@@ -572,31 +697,31 @@ export default function FreeSheet({
           <Accion id="recortar" titulo="Recortar (y deformar) la imagen elegida" disabled={!imgSel} onClick={() => setCropId(imgSel.id)}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M5 1v12h12M1 5h12v12" /></svg>
           </Accion>
-          <Accion id="girar" titulo="Girar 90°" disabled={!itemSel} onClick={() => poner(rotateItem(itemSel))}>
+          <Accion id="girar" titulo="Girar 90°" disabled={!elegidos.length} onClick={girar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M14.5 9a5.5 5.5 0 1 1-2-4.2" /><path d="M12.5 1.5v3.5h-3.5" /></svg>
           </Accion>
-          <Accion id="centrar" titulo="Centrar en la hoja (P)" disabled={!itemSel} onClick={() => poner(alignToPaper(itemSel, paper, 'centro'))}>
+          <Accion id="centrar" titulo="Centrar en la hoja (P)" disabled={!elegidos.length} onClick={centrar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="2" y="2" width="14" height="14" /><rect x="6" y="6" width="6" height="6" fill="currentColor" stroke="none" /></svg>
           </Accion>
           <Accion id="tamano-real" titulo="Tamaño real (escala 100 %)" disabled={!itemSel || !imgSel} onClick={() => poner(setItemScale(itemSel, imgSel, 100))}>
             <span className="text-[10px] font-semibold leading-none">1:1</span>
           </Accion>
-          <Accion id="duplicar" titulo="Duplicar (Ctrl+D)" disabled={!itemSel} onClick={duplicar}>
+          <Accion id="duplicar" titulo="Duplicar (Ctrl+D)" disabled={!elegidos.length} onClick={duplicar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="5" width="10" height="11" rx="1" /><path d="M6 5V2h10v11h-4" /></svg>
           </Accion>
-          <Accion id="copiar" titulo="Copiar (Ctrl+C): después se pega acá, en otra hoja o en una plantilla" disabled={!itemSel || !imgSel} onClick={copiar}>
+          <Accion id="copiar" titulo="Copiar (Ctrl+C): después se pega acá, en otra pestaña o en otro programa" disabled={!elegidos.length} onClick={copiar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="6" y="6" width="10" height="10" rx="1" /><path d="M12 6V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h3" /></svg>
           </Accion>
-          <Accion id="pegar" titulo="Pegar la imagen copiada (Ctrl+V)" disabled={!hayCopiado} onClick={pegar}>
+          <Accion id="pegar" titulo="Pegar lo copiado (Ctrl+V): de acá, de otra pestaña o de otro programa" onClick={pasteFromButton}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 3H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-2" /><rect x="6" y="1.5" width="6" height="3" rx="0.8" /><path d="M9 8v5M6.5 10.5h5" /></svg>
           </Accion>
-          <Accion id="al-frente" titulo="Traer al frente" disabled={!itemSel} onClick={() => ordenar('frente')}>
+          <Accion id="al-frente" titulo="Traer al frente" disabled={!elegidos.length} onClick={() => ordenar('frente')}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="7" y="7" width="9" height="9" /><rect x="2" y="2" width="9" height="9" fill="currentColor" /></svg>
           </Accion>
-          <Accion id="al-fondo" titulo="Mandar al fondo" disabled={!itemSel} onClick={() => ordenar('fondo')}>
+          <Accion id="al-fondo" titulo="Mandar al fondo" disabled={!elegidos.length} onClick={() => ordenar('fondo')}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="2" y="2" width="9" height="9" /><rect x="7" y="7" width="9" height="9" fill="currentColor" /></svg>
           </Accion>
-          <Accion id="borrar" titulo="Sacar de la hoja (Supr)" disabled={!itemSel} onClick={borrar}>
+          <Accion id="borrar" titulo="Sacar de la hoja (Supr)" disabled={!elegidos.length} onClick={borrar}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M3 5h12M7 5V3h4v2M5 5l.7 10h6.6L13 5" /></svg>
           </Accion>
           <span className="my-1 h-px w-7 bg-ink-700" />
@@ -624,8 +749,8 @@ export default function FreeSheet({
                 const x = origen.x + px(m.mm);
                 return (
                   <g key={m.mm}>
-                    <line x1={x} y1={m.grande ? 8 : 15} x2={x} y2={REGLA} stroke="#64748b" strokeWidth="1" />
-                    {m.grande && <text x={x + 2} y={9} fontSize="9" fill="#94a3b8">{m.texto}</text>}
+                    <line x1={x} y1={m.grande ? 8 : 15} x2={x} y2={REGLA} stroke="#8793a8" strokeWidth="1" />
+                    {m.grande && <text x={x + 2} y={9} fontSize="10" fill="#d3dae6">{m.texto}</text>}
                   </g>
                 );
               })}
@@ -639,8 +764,8 @@ export default function FreeSheet({
                 const y = origen.y + px(m.mm);
                 return (
                   <g key={m.mm}>
-                    <line x1={m.grande ? 8 : 15} y1={y} x2={REGLA} y2={y} stroke="#64748b" strokeWidth="1" />
-                    {m.grande && <text x={9} y={y + 2} fontSize="9" fill="#94a3b8" transform={`rotate(-90 9 ${y + 2})`}>{m.texto}</text>}
+                    <line x1={m.grande ? 8 : 15} y1={y} x2={REGLA} y2={y} stroke="#8793a8" strokeWidth="1" />
+                    {m.grande && <text x={9} y={y + 2} fontSize="10" fill="#d3dae6" transform={`rotate(-90 9 ${y + 2})`}>{m.texto}</text>}
                   </g>
                 );
               })}
@@ -675,12 +800,12 @@ export default function FreeSheet({
             />
             {!items.length && area.w > 0 && (
               <div
-                className="pointer-events-none absolute flex items-center justify-center px-6 text-center text-sm text-slate-400"
+                className="pointer-events-none absolute flex items-center justify-center px-6 text-center text-sm text-slate-600"
                 style={{ left: origen.x, top: origen.y, width: px(paper.w), height: px(paper.h) }}
               >
                 <span>
                   Hoja en blanco<br />
-                  <span className="text-xs">Arrastrá imágenes acá, o tocá el botón <b>+</b> de la izquierda.</span>
+                  <span className="text-xs">Arrastrá imágenes o PDF acá, pegalas con Ctrl+V,<br />o tocá el botón <b>+</b> de la izquierda.</span>
                 </span>
               </div>
             )}
@@ -734,24 +859,46 @@ export default function FreeSheet({
               <div className="pointer-events-none absolute left-0 w-full border-t border-dashed border-fuchsia-400" style={{ top: origen.y + px(guias.y) }} data-guia="y" />
             )}
 
-            {/* selección: recuadro fino + ocho tiradores */}
-            {selVisto && tool === 'select' && (
+            {/* recuadro para elegir varias */}
+            {marco && (
+              <div
+                data-caja="marco"
+                className="pointer-events-none absolute border border-dashed border-accent-500 bg-accent-500/10"
+                style={{
+                  left: origen.x + px(Math.min(marco.a.x, marco.b.x)), top: origen.y + px(Math.min(marco.a.y, marco.b.y)),
+                  width: px(Math.abs(marco.b.x - marco.a.x)), height: px(Math.abs(marco.b.y - marco.a.y)),
+                }}
+              />
+            )}
+
+            {/* con varias elegidas: el borde de cada una */}
+            {elegidos.length > 1 && tool === 'select' && elegidos.map(verItem).map((it) => (
+              <div
+                key={it.id}
+                data-caja="elegida"
+                className="pointer-events-none absolute"
+                style={{ left: origen.x + px(it.x), top: origen.y + px(it.y), width: px(it.w), height: px(it.h), border: '1px solid #38bdf8' }}
+              />
+            ))}
+
+            {/* selección: recuadro fino + ocho tiradores (de una o de todas juntas) */}
+            {cajaSel && tool === 'select' && (
               <>
                 <div
                   data-caja="seleccion"
                   className="pointer-events-none absolute"
                   style={{
-                    left: origen.x + px(selVisto.x), top: origen.y + px(selVisto.y), width: px(selVisto.w), height: px(selVisto.h),
-                    border: '1px solid #38bdf8', boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
+                    left: origen.x + px(cajaSel.x), top: origen.y + px(cajaSel.y), width: px(cajaSel.w), height: px(cajaSel.h),
+                    border: `1px ${elegidos.length > 1 ? 'dashed' : 'solid'} #38bdf8`, boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
                   }}
                 />
                 {TIRADORES.map(([t, fx, fy, cur]) => (
                   <div
                     key={t}
                     data-tirador={t}
-                    onPointerDown={alApretarTirador(itemSel, t)}
+                    onPointerDown={alApretarTirador(t)}
                     className="absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-                    style={{ left: origen.x + px(selVisto.x + selVisto.w * fx), top: origen.y + px(selVisto.y + selVisto.h * fy), cursor: cur }}
+                    style={{ left: origen.x + px(cajaSel.x + cajaSel.w * fx), top: origen.y + px(cajaSel.y + cajaSel.h * fy), cursor: cur }}
                     title={t.length === 2 ? 'Esquina: agranda o achica parejo · Alt = libre · Shift = desde el centro' : 'Lado: estira ese lado · Shift = desde el centro'}
                   >
                     <span className="block h-2 w-2 border border-black bg-white" />
@@ -762,9 +909,9 @@ export default function FreeSheet({
                   <div
                     data-aviso="medida-viva"
                     className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded bg-black/80 px-1.5 py-0.5 text-[11px] text-white"
-                    style={{ left: origen.x + px(selVisto.x + selVisto.w / 2), top: origen.y + px(selVisto.y + selVisto.h) + 8 }}
+                    style={{ left: origen.x + px(cajaSel.x + cajaSel.w / 2), top: origen.y + px(cajaSel.y + cajaSel.h) + 8 }}
                   >
-                    {fmtMm(selVisto.w)} × {fmtMm(selVisto.h)} mm
+                    {fmtMm(cajaSel.w)} × {fmtMm(cajaSel.h)} mm
                   </div>
                 )}
               </>
@@ -827,11 +974,15 @@ export default function FreeSheet({
           </span>
         ) : selVisto && imgSel ? (
           <span data-campo="objeto" className="truncate">
-            {imgSel.name || 'Imagen'} · {fmtMm(selVisto.w)} × {fmtMm(selVisto.h)} mm · archivo de {imgSel.width} × {imgSel.height} px
+            {imgSel.name || 'Imagen'} · {fmtMm(selVisto.w)} × {fmtMm(selVisto.h)} mm · archivo de {imgSel.width} × {imgSel.height} px · posición <span data-campo="posicion">X {fmtMm(selVisto.x)} Y {fmtMm(selVisto.y)}</span>
+          </span>
+        ) : cajaSel ? (
+          <span data-campo="objeto" className="truncate">
+            {elegidos.length} imágenes elegidas · {fmtMm(cajaSel.w)} × {fmtMm(cajaSel.h)} mm entre todas · Shift+clic = sumar o sacar una
           </span>
         ) : (
           <span className="text-ink-500">
-            Rueda = zoom · arrastrar el fondo (o Espacio) = correr la vista · flechas = mover 1 mm (Shift 10, Ctrl 0,1) · Ctrl al mover = en línea recta · Supr = sacar
+            Rueda = zoom · Espacio y arrastrar (o rueda apretada) = correr la vista · arrastrar un recuadro = elegir varias · Ctrl+A = todas · flechas = mover 1 mm (Shift 10, Ctrl 0,1) · Ctrl al mover = en línea recta · Supr = sacar
           </span>
         )}
         <span className="ml-auto text-ink-500">{items.length} {items.length === 1 ? 'imagen' : 'imágenes'} en la hoja</span>
@@ -873,6 +1024,18 @@ function Herramienta({ id, titulo, activa, onElegir, children }) {
   );
 }
 
+// Botón chico de alinear o distribuir, en la barra de arriba.
+function BotonAlinear({ id, titulo, linea, barras, onClick, disabled = false }) {
+  return (
+    <button type="button" data-accion={id} title={titulo} onClick={onClick} disabled={disabled} className="flex h-6 w-6 items-center justify-center rounded text-ink-100 hover:bg-ink-700 disabled:opacity-40">
+      <svg width="16" height="16" viewBox="0 0 16 16">
+        <path d={linea} stroke="#5b8cff" strokeWidth="1.4" />
+        {barras.map(([x, y, w, h]) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={h} fill="currentColor" />)}
+      </svg>
+    </button>
+  );
+}
+
 // Botón de acción de la caja de herramientas (hace algo una vez).
 function Accion({ id, titulo, onClick, disabled, children, activo = false }) {
   return (
@@ -882,7 +1045,7 @@ function Accion({ id, titulo, onClick, disabled, children, activo = false }) {
       onClick={onClick}
       disabled={disabled}
       title={titulo}
-      className={`flex h-9 w-9 items-center justify-center rounded border disabled:opacity-30 ${
+      className={`flex h-9 w-9 items-center justify-center rounded border disabled:opacity-40 ${
         activo ? 'border-amber-400/70 bg-amber-500/20 text-amber-200' : 'border-transparent text-ink-200 hover:bg-ink-700'
       }`}
     >
@@ -908,7 +1071,7 @@ function Texto({ valor, onCommit, name, titulo, ancho = 'w-14' }) {
       onFocus={(e) => e.target.select()}
       onBlur={() => { if (texto !== valor) { onCommit(texto); setVuelta((n) => n + 1); } }}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { setTexto(valor); } }}
-      className={`${ancho} rounded border border-ink-700 bg-ink-950 px-1.5 py-1 text-right text-ink-100 outline-none focus:border-accent-500`}
+      className={`${ancho} rounded border border-ink-500 bg-ink-950 px-1.5 py-1 text-right text-ink-100 outline-none focus:border-accent-500`}
     />
   );
 }
@@ -938,7 +1101,7 @@ function Medida({ rotulo, valor, onCommit, name, titulo, min = -5000, paso = 1 }
       onPointerLeave={soltar}
       onPointerCancel={soltar}
       onClick={() => mover(d)}
-      className="h-6 w-5 rounded border border-ink-700 bg-ink-800 text-center leading-none text-ink-200 hover:border-accent-500 hover:text-white"
+      className="h-6 w-5 rounded border border-ink-500 bg-ink-800 text-center leading-none text-ink-100 hover:border-accent-500 hover:text-white"
     >
       {etiqueta}
     </button>

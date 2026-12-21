@@ -1,6 +1,7 @@
 // COPIAR Y PEGAR IMÁGENES entre pestañas (hoja en blanco ↔ plantillas).
-// Un "portapapeles" propio de la app: guarda UNA imagen y, si salió de la hoja
-// en blanco, la caja que tenía ahí (tamaño en mm y giro).
+// Un "portapapeles" propio de la app: guarda la imagen (o varias juntas, `items`)
+// y, si salió de la hoja en blanco, la caja que tenía ahí (tamaño en mm y giro).
+// Para copiar y pegar con OTROS programas, ver systemClipboard.js.
 //
 //   · Pegar en otra hoja en blanco → misma imagen, mismo tamaño y giro.
 //   · Pegar en una plantilla       → la imagen entra en un casillero, así que el
@@ -24,6 +25,19 @@ export function copyImage(image, box = null) {
       : null,
   };
   for (const fn of oyentes) { try { fn(actual); } catch { /* un oyente roto no frena al resto */ } }
+  return true;
+}
+
+/**
+ * Guarda VARIAS imágenes de la hoja en blanco, con su lugar en mm, para pegarlas
+ * juntas. partes = [{ image, box: { x, y, w, h, rot } }]. Lo que mira una sola
+ * (`image`, `box`) ve la primera.
+ */
+export function copyImages(partes) {
+  const buenas = (partes || []).filter((p) => p?.image?.dataUrl && p.box?.w > 0 && p.box?.h > 0);
+  if (!buenas.length) return false;
+  if (!copyImage(buenas[0].image, buenas[0].box)) return false;
+  actual.items = buenas.map((p) => ({ image: { ...p.image }, box: { ...p.box } }));
   return true;
 }
 

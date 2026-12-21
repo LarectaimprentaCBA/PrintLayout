@@ -216,7 +216,7 @@ const deOtra = F.withFrameFit(tpl('fotos-10x15'), { ...V, fitOverride: 'cover', 
 ok(deOtra.fitOverride === undefined && F.withFrameFit(GRANDE, deOtra).fitOverride === 'cover', 'una foto copiada de una Polaroid no arrastra su "Rellenar" a una 10×15; y al revés, entra en "Rellenar"');
 ok(!T.puedeLlevarTexto(GRANDE, s.images[0]) && T.puedeLlevarTexto(s.template, s.images[0]), 'al pegar en otra hoja el texto solo viaja si esa hoja tiene la letra');
 const app = fs.readFileSync(path.join(AQUI, '..', '..', 'App.jsx'), 'utf8');
-ok((app.match(/withFrameFit\(selected,/g) || []).length === 4, 'cargar, pegar, clic en un casillero y posar desde PDF: todos pasan por la misma regla');
+ok((app.match(/withFrameFit\(selected,/g) || []).length === 6, 'cargar, pegar (de la app, varias juntas o de otro programa), clic en un casillero y posar desde PDF: todos pasan por la misma regla');
 
 // Foco de las caras: la web gira el centro con la foto (focoGirado) y la app lo mide
 // sobre la foto ya girada. La cara tiene que quedar en el mismo lugar del recorte.
