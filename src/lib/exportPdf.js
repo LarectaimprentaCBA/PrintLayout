@@ -722,7 +722,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       // color en la celda sale de los píxeles (el sangrado los necesita).
       const conSangradoColor = !!(bleedAllow && !esDorso && !rotate180 && esPaginaImportada(image)
         && colorBleedFor(template, imgId, {
-          fitMode: cellFitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, image, mixedOrientations),
+          fitMode: cellFitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, image, mixedOrientations), cell, image,
         }));
       const enVectores = usarPaginaPdf(image, { fitMode: cellFitMode, conSangradoColor });
       // Casillero de orientación opuesta a la imagen (medidas mezcladas): usamos
@@ -750,7 +750,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       let bleedDraw = null;
       if (bleedAllow && !esDorso && !rotate180 && !enVectores) {
         const bp = colorBleedFor(template, imgId, {
-          fitMode: cellFitMode, borderMm: bMm, rotated: drawImageObj !== image,
+          fitMode: cellFitMode, borderMm: bMm, rotated: drawImageObj !== image, cell, image,
         });
         if (bp) {
           try {

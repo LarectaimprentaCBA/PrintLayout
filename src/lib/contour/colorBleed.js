@@ -11,7 +11,7 @@
 // Este archivo tiene (a) el cálculo PURO, testeable en Node, y (b) el armado de
 // la imagen con canvas (solo navegador), con caché por imagen + parámetros.
 
-import { solidBgRemoval, detectBorderColor } from './solidBgRemoval.js'
+import { solidBgRemoval, detectBorderColor, contourWorkingDim } from './solidBgRemoval.js'
 import { nearestOpaqueSeeds } from '../imageBleed.js'
 import { isFixedShape } from './fixedShape.js'
 import { fillColorUnderAlpha, encodePngRgba } from '../pngEncode.js'
@@ -192,7 +192,8 @@ function marcarLinea(data, W, H, prof, E, L) {
   // conserva lo que sigue unido al interior del sticker.
   const unido = new Uint8Array(N)
   n = 0
-  for (let p = 0; p < N; p++) if (prof[p] > E) { unido[p] = 1; cola[n++] = p }
+  // (A la cola solo lo pegado a la franja: más adentro no hay nada que unir.)
+  for (let p = 0; p < N; p++) if (prof[p] > E) { unido[p] = 1; if (prof[p] <= E + 4) cola[n++] = p }
   for (let h = 0; h < n; h++) {
     vecinos(cola[h], (q) => { if (!unido[q] && !marca[q] && enFranja(q)) { unido[q] = 1; cola[n++] = q } })
   }
@@ -288,13 +289,19 @@ export function bleedAllowances(cells, maxMm) {
  * No va (queda todo como siempre) si: la hoja no es de corte por contorno, el
  * valor es 0, la imagen tiene forma fija, no entra "entera" (rellenar/recortar),
  * tiene borde blanco, o el casillero la muestra girada.
+ *
+ * Con `cell` e `image`: "Rellenar" cuenta como entera si no llega a recortar
+ * nada (una lámina A4 en un casillero A4 se ve igual en los dos modos).
  */
-export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm = 0, rotated = false } = {}) {
+export function colorBleedFor(template, imgId, {
+  fitMode = 'contain', borderMm = 0, rotated = false, cell = null, image = null,
+} = {}) {
   if (!template || template.cutShape !== 'contour') return null
   const mm = colorBleedMm(template, imgId)
   const eraseMm = eraseBorderMm(template, imgId)
   if (!(mm > 0) && !(eraseMm > 0)) return null
-  if (fitMode === 'cover' || borderMm > 0 || rotated) return null
+  if (borderMm > 0 || rotated) return null
+  if (fitMode === 'cover' && !coverIsWhole(cell, image)) return null
   const ov = (template.contourByImage && template.contourByImage[imgId]) || null
   if (ov && isFixedShape(ov.shape)) return null
   const outerBorder = (ov?.outerBorder ?? template.contourOuterBorder ?? true) === true
@@ -313,6 +320,40 @@ export function colorBleedFor(template, imgId, { fitMode = 'contain', borderMm =
     // Línea del borde a borrar (mm hacia adentro desde el borde del dibujo).
     eraseMm,
   }
+}
+
+// Hasta cuánto (mm, sumando los dos lados) "Rellenar" cuenta como sin recorte.
+const RECORTE_NULO_MM = 0.5
+
+/**
+ * PURO. ¿"Rellenar" muestra la imagen completa en este casillero? Pasa cuando
+ * los dos tienen la misma proporción: sobra menos de medio milímetro.
+ */
+export function coverIsWhole(cell, image) {
+  const iw = Number(image?.width), ih = Number(image?.height)
+  if (!cell || !(cell.w > 0) || !(cell.h > 0) || !(iw > 0) || !(ih > 0)) return false
+  const s = Math.max(cell.w / iw, cell.h / ih)
+  return Math.max(iw * s - cell.w, ih * s - cell.h) <= RECORTE_NULO_MM
+}
+
+/**
+ * PURO. En una hoja por contorno, cuántas imágenes están en "Rellenar" y salen
+ * recortadas: ahí el corte (que va sobre la imagen entera) no coincide con lo
+ * impreso, y "Extender color" / "Borrar línea" no actúan. Para avisarlo.
+ */
+export function contourCoverConflicts(template, assignments, imageMap, layoutFitMode = 'contain') {
+  const cells = template?.celdas || []
+  if (template?.cutShape !== 'contour' || !cells.length || !imageMap) return 0
+  const malas = new Set()
+  for (let i = 0; i < (assignments || []).length; i++) {
+    const id = assignments[i]
+    const im = id ? imageMap.get(id) : null
+    if (!im || malas.has(id)) continue
+    if (isFixedShape(template.contourByImage?.[id]?.shape)) continue
+    if ((im.fitOverride ?? layoutFitMode) !== 'cover') continue
+    if (!coverIsWhole(cells[i % cells.length], im)) malas.add(id)
+  }
+  return malas.size
 }
 
 // Valor en mm (0..10) propio de una imagen si lo tiene, o el de la hoja.
@@ -414,14 +455,14 @@ function loadImg(src) {
 const siluetas = new Map() // clave → Promise<{ mask, original }>
 const MAX_SILUETAS = 12
 
-function siluetaDe(image, tolerance, detectHoles) {
-  const key = [image.id, (image.dataUrl || '').length, tolerance, detectHoles ? 'H' : 'B'].join('|')
+function siluetaDe(image, tolerance, detectHoles, maxDim) {
+  const key = [image.id, (image.dataUrl || '').length, tolerance, detectHoles ? 'H' : 'B', maxDim].join('|')
   let pr = siluetas.get(key)
   if (pr) { siluetas.delete(key); siluetas.set(key, pr); return pr }
   pr = (async () => {
     const blob = await (await fetch(image.dataUrl)).blob()
     // La MISMA silueta que usa el corte (misma tolerancia, misma resolución).
-    const maskBlob = await solidBgRemoval(blob, { tolerance, detectHoles, defringe: true })
+    const maskBlob = await solidBgRemoval(blob, { tolerance, detectHoles, defringe: true, maxDim })
     const [mask, original] = await Promise.all([createImageBitmap(maskBlob), loadImg(image.dataUrl)])
     return { mask, original }
   })()
@@ -448,7 +489,7 @@ function colorDeFondo(original, w, h) {
 }
 
 async function construir(image, { tolerance, detectHoles, haloMm, eraseMm = 0 }, cellW, cellH) {
-  const { mask, original } = await siluetaDe(image, tolerance, detectHoles)
+  const { mask, original } = await siluetaDe(image, tolerance, detectHoles, contourWorkingDim({ w: cellW, h: cellH }, image))
   const w = mask.width, h = mask.height
 
   // mm → px de trabajo: la imagen entra "entera" en la celda.

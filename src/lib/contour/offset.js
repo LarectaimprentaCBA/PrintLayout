@@ -330,11 +330,13 @@ export function mergeContours(polys, deltaPx, { joinType = 'round', includeHoles
     const eps = Math.min(simplifyMm, 0.5) * SCALE
     return out
       .map(p => {
+        const recto = rectIfRect(p, eps * 1.5)
+        if (recto) return recto
         const key = rdpClosed(p, eps)
         // Chaikin solo cuando RDP dejó POCOS puntos clave. Si quedaron muchos
         // (tolerancia por debajo del ruido), la línea ya es densa: no la
         // multipliquemos ×4 (evita que el conteo explote a miles).
-        return (key.length >= 6 && key.length <= 250) ? chaikinClosed(key, 2) : key
+        return (key.length >= 6 && key.length <= 250) ? chaikinClosed(key, 2, eps) : key
       })
       .filter(p => p.length >= 3)
   }
@@ -346,22 +348,84 @@ export function mergeContours(polys, deltaPx, { joinType = 'round', includeHoles
  * reemplaza cada vértice por dos puntos a 1/4 y 3/4 de sus aristas → la poligonal
  * se redondea hacia una B-spline. Solo interpola entre puntos existentes: nunca
  * crea picos ni ángulos nuevos. Cada iteración multiplica los puntos por 2.
+ *
+ * `maxDev` = cuánto se puede apartar la curva de cada vértice. Sin ese tope el
+ * recorte es 1/4 del LADO: una etiqueta rectangular con un punto de más perdía
+ * 6–10 mm en cada esquina y salía casi un óvalo. En una curva de verdad el tope
+ * no actúa: ahí los lados ya son tan cortos que 1/4 se aparta menos que eso.
  */
-function chaikinClosed(poly, iterations) {
+export function chaikinClosed(poly, iterations, maxDev = Infinity) {
   let pts = poly
   for (let it = 0; it < iterations; it++) {
     const n = pts.length
     if (n < 3) break
+    // Hasta dónde se puede recortar cada vértice, a lo largo de sus dos lados.
+    // Recortando `d` de cada lado, la curva pasa a d·sin(giro/2) del vértice.
+    const tope = new Array(n).fill(Infinity)
+    if (Number.isFinite(maxDev)) {
+      for (let i = 0; i < n; i++) {
+        const a = pts[(i + n - 1) % n], v = pts[i], b = pts[(i + 1) % n]
+        const ux = v.X - a.X, uy = v.Y - a.Y, wx = b.X - v.X, wy = b.Y - v.Y
+        const giro = Math.abs(Math.atan2(ux * wy - uy * wx, ux * wx + uy * wy))
+        const s = Math.sin(giro / 2)
+        if (s > 1e-6) tope[i] = maxDev / s
+      }
+    }
     const next = []
     for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
       const p = pts[i]
-      const q = pts[(i + 1) % n]
-      next.push({ X: Math.round(0.75 * p.X + 0.25 * q.X), Y: Math.round(0.75 * p.Y + 0.25 * q.Y) })
-      next.push({ X: Math.round(0.25 * p.X + 0.75 * q.X), Y: Math.round(0.25 * p.Y + 0.75 * q.Y) })
+      const q = pts[j]
+      const largo = Math.hypot(q.X - p.X, q.Y - p.Y) || 1
+      const s = Math.min(0.25, tope[i] / largo)
+      const e = 1 - Math.min(0.25, tope[j] / largo)
+      next.push({ X: Math.round(p.X + s * (q.X - p.X)), Y: Math.round(p.Y + s * (q.Y - p.Y)) })
+      next.push({ X: Math.round(p.X + e * (q.X - p.X)), Y: Math.round(p.Y + e * (q.Y - p.Y)) })
     }
     pts = next
   }
   return pts
+}
+
+/**
+ * Si el anillo es un rectángulo derecho (con el temblor de píxeles del trazado),
+ * lo devuelve como 4 esquinas exactas; si no, null. Pide que TODOS los puntos
+ * estén a `tol` o menos del borde del rectángulo y que casi no falte superficie.
+ * Cada lado va en el promedio del lado trazado, no en su punto más salido.
+ */
+export function rectIfRect(ring, tol) {
+  const n = ring.length
+  if (n < 4) return null
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const p of ring) {
+    if (p.X < x0) x0 = p.X
+    if (p.X > x1) x1 = p.X
+    if (p.Y < y0) y0 = p.Y
+    if (p.Y > y1) y1 = p.Y
+  }
+  const w = x1 - x0, h = y1 - y0
+  if (Math.min(w, h) < tol * 20) return null // muy chico: el temblor pesa demasiado
+  let area = 0
+  const lado = { l: [0, 0], r: [0, 0], t: [0, 0], b: [0, 0] } // [suma, peso]
+  const sumar = (k, v, peso) => { lado[k][0] += v * peso; lado[k][1] += peso }
+  for (let i = 0; i < n; i++) {
+    const p = ring[i], q = ring[(i + 1) % n]
+    if (Math.min(p.X - x0, x1 - p.X, p.Y - y0, y1 - p.Y) > tol) return null
+    area += p.X * q.Y - q.X * p.Y
+    const dx = Math.abs(q.X - p.X), dy = Math.abs(q.Y - p.Y)
+    if (Math.max(p.X, q.X) - x0 <= tol) sumar('l', (p.X + q.X) / 2, dy)
+    if (x1 - Math.min(p.X, q.X) <= tol) sumar('r', (p.X + q.X) / 2, dy)
+    if (Math.max(p.Y, q.Y) - y0 <= tol) sumar('t', (p.Y + q.Y) / 2, dx)
+    if (y1 - Math.min(p.Y, q.Y) <= tol) sumar('b', (p.Y + q.Y) / 2, dx)
+  }
+  area /= 2
+  if (w * h - Math.abs(area) > tol * (w + h) * 2) return null
+  // Cada lado tiene que estar trazado casi entero pegado al suyo.
+  if (lado.l[1] < h * 0.9 || lado.r[1] < h * 0.9 || lado.t[1] < w * 0.9 || lado.b[1] < w * 0.9) return null
+  const L = Math.round(lado.l[0] / lado.l[1]), D = Math.round(lado.r[0] / lado.r[1])
+  const A = Math.round(lado.t[0] / lado.t[1]), B = Math.round(lado.b[0] / lado.b[1])
+  const pts = [{ X: L, Y: A }, { X: D, Y: A }, { X: D, Y: B }, { X: L, Y: B }]
+  return area < 0 ? pts.reverse() : pts // mismo sentido de giro que traía
 }
 
 /**

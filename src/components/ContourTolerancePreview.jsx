@@ -7,8 +7,11 @@ import { applySolidBgRemoval } from '../lib/contour/solidBgRemoval.js';
 // Potrace) → se actualiza al toque al mover el slider, sin trabar la pantalla.
 // El contorno real (la línea de corte) lo calcula aparte el flujo normal.
 const PREVIEW_DIM = 260;
+// Lámina grande (muchas etiquetas): a 260 px las líneas finas desaparecen y el
+// rojo mostraba otra cosa que lo que se corta.
+const PREVIEW_DIM_LAMINA = 1400;
 
-export default function ContourTolerancePreview({ imageUrl, tolerance, includeHoles, detectHoles = true, style }) {
+export default function ContourTolerancePreview({ imageUrl, tolerance, includeHoles, detectHoles = true, lamina = false, style }) {
   const srcRef = useRef(null); // { data: ImageData, w, h } imagen base reducida
   const canvasRef = useRef(null);
   const [ready, setReady] = useState(false);
@@ -23,7 +26,7 @@ export default function ContourTolerancePreview({ imageUrl, tolerance, includeHo
     const img = new Image();
     img.onload = () => {
       if (cancelled) return;
-      const sc = Math.min(1, PREVIEW_DIM / Math.max(img.naturalWidth, img.naturalHeight));
+      const sc = Math.min(1, (lamina ? PREVIEW_DIM_LAMINA : PREVIEW_DIM) / Math.max(img.naturalWidth, img.naturalHeight));
       const w = Math.max(1, Math.round(img.naturalWidth * sc));
       const h = Math.max(1, Math.round(img.naturalHeight * sc));
       const c = document.createElement('canvas');
@@ -36,7 +39,7 @@ export default function ContourTolerancePreview({ imageUrl, tolerance, includeHo
     img.onerror = () => {};
     img.src = imageUrl;
     return () => { cancelled = true; };
-  }, [imageUrl]);
+  }, [imageUrl, lamina]);
 
   // Repintar (máx 1 por frame) al cambiar tolerancia/huecos.
   useEffect(() => {

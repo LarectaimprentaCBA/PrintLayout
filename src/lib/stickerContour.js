@@ -7,7 +7,7 @@
 // rectángulo donde realmente se dibuja la imagen en la celda (encuadre 'contain'
 // idéntico al de exportPdf), y así el corte calce con lo impreso.
 
-import { solidBgRemoval } from './contour/solidBgRemoval.js'
+import { solidBgRemoval, contourWorkingDim } from './contour/solidBgRemoval.js'
 import { traceContour } from './contour/trace.js'
 import { mergeContours, intersectPolys, CLIPPER_SCALE } from './contour/offset.js'
 import { cellShapePoly } from './grid.js'
@@ -190,6 +190,14 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
   // calcula el contorno UNA sola vez y lo TRASLADA a cada celda (antes se recalculaba
   // el merge+RDP 15 veces → era la causa principal de la lentitud al mover sliders).
   const mapCache = new Map()
+  // Resolución del trazado de cada imagen: la que pida el casillero más grande
+  // donde está (así una imagen se traza una sola vez).
+  const dimDe = new Map()
+  for (let i = 0; i < cells.length; i++) {
+    const id = assignments?.[i]
+    const im = id ? imageMap.get(id) : null
+    if (im) dimDe.set(id, Math.max(dimDe.get(id) || 0, contourWorkingDim(cells[i], im)))
+  }
   for (let i = 0; i < cells.length; i++) {
     const imgId = assignments?.[i]
     if (!imgId) continue
@@ -254,7 +262,7 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
     // sangría/huecos/suavizado NO entran: son mapeo (re-unen sobre el sc ya
     // trazado = instantáneo). detectHoles SÍ entra: cambia la máscara. En cacheOnly
     // NO se traza: si no hay sc, se saltea.
-    const traceKey = `${engine}:${tolerance}:${threshold}:${turdsize}:${alphamax}:${opttolerance}:${detectHoles ? 'H' : 'B'}`
+    const traceKey = `${engine}:${tolerance}:${threshold}:${turdsize}:${alphamax}:${opttolerance}:${detectHoles ? 'H' : 'B'}:${dimDe.get(imgId)}`
     const cached = cache ? cache.get(imgId) : null
     let sc
     if (cached && cached.traceKey === traceKey) {
@@ -266,6 +274,7 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
         const blob = await dataUrlToBlob(image.dataUrl)
         sc = await computeStickerContour(blob, {
           engine, tolerance, threshold, turdsize, alphamax, opttolerance, detectHoles,
+          maxDim: dimDe.get(imgId),
         })
         if (cache) cache.set(imgId, { sc, traceKey })
       } catch (e) {

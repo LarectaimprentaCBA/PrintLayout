@@ -2,7 +2,7 @@
 // Corre con: npm run test:sangrado-color
 import {
   erodeAlpha, paintHalo, bleedAllowances, colorBleedFor, bleedPlacement, maxHaloMm,
-  eraseBorder, eraseBorderMm, colorBleedActive,
+  eraseBorder, eraseBorderMm, colorBleedActive, coverIsWhole, contourCoverConflicts,
 } from '../contour/colorBleed.js';
 import { nearestOpaqueSeeds } from '../imageBleed.js';
 
@@ -261,6 +261,24 @@ console.log('\n9) Contorno propio de una imagen');
   check('hoja apagada y una imagen con color: se activa',
     maxHaloMm({ cutShape: 'contour', contourByImage: { a: { colorBleedMm: 2 } } }) === 2);
   check('fuera de contorno no cuenta', colorBleedActive({ cutShape: 'rect', contourByImage: { a: { eraseBorderMm: 1 } } }) === false);
+}
+
+console.log('\n10) "Rellenar" que no recorta nada: el retoque va igual');
+{
+  const hoja = { cutShape: 'contour', contourEraseBorderMm: 0.5, celdas: [{ x: 14, y: 38, w: 297, h: 210 }] };
+  const cell = hoja.celdas[0];
+  const a4 = { width: 3000, height: 2122 };
+  const foto = { width: 3000, height: 2000 };
+  check('lámina A4 en casillero A4: se borra la línea', colorBleedFor(hoja, 'a', { fitMode: 'cover', cell, image: a4 })?.eraseMm === 0.5);
+  check('foto que sale recortada: sigue sin ir', colorBleedFor(hoja, 'a', { fitMode: 'cover', cell, image: foto }) === null);
+  check('girada o con borde blanco: sigue sin ir', colorBleedFor(hoja, 'a', { fitMode: 'cover', cell, image: a4, rotated: true }) === null
+    && colorBleedFor(hoja, 'a', { fitMode: 'cover', cell, image: a4, borderMm: 2 }) === null);
+  check('sin medidas no se asume nada', coverIsWhole(null, a4) === false && coverIsWhole(cell, {}) === false);
+  const mapa = new Map([['a', a4], ['f', foto], ['g', { ...foto, fitOverride: 'contain' }], ['c', { ...foto }]]);
+  const h2 = { ...hoja, contourByImage: { c: { shape: 'circle' } } };
+  check('aviso: cuenta solo las que salen recortadas, una vez', contourCoverConflicts(h2, ['a', 'f', 'f', 'g', 'c', null], mapa, 'cover') === 1);
+  check('en Enteras no hay aviso', contourCoverConflicts(h2, ['a', 'f', 'g'], mapa, 'contain') === 0);
+  check('hoja que no es por contorno: no hay aviso', contourCoverConflicts({ ...h2, cutShape: 'rect' }, ['f'], mapa, 'cover') === 0);
 }
 
 console.log(`\nRESULTADO: ${pass} OK, ${fail} FALLAS`);

@@ -1608,6 +1608,15 @@ export default function App() {
     layout.updateImages(releaseAutoFit(layout.images));
   };
 
+  // "Pasar a Enteras" del aviso de contorno: la hoja y también las imágenes que
+  // tenían su propio "Rellenar" (si no, seguirían saliendo recortadas).
+  const handleFitWholeSheet = () => {
+    handlePatchActiveTemplate({ fitMode: 'contain' });
+    layout.updateImages(layout.images
+      .filter((im) => im?.fitOverride === 'cover')
+      .map((im) => ({ id: im.id, updates: { fitOverride: undefined, fitAuto: undefined } })));
+  };
+
   // Agregar / quitar doble faz a la plantilla en curso (la de la tab). Al
   // activarlo, el dorso se deriva espejando el frente (backMirror). Deja el
   // espejo tipo "libro" (izq-der = 'x', lo validado por el usuario) si la
@@ -5637,6 +5646,7 @@ export default function App() {
             onResetWork={layout.resetCurrentTemplateWork}
             hasPersistedWork={selected ? layout.templatesWithWork.has(selected.id) : false}
             layoutFitMode={layoutFitMode}
+            onFitWholeSheet={handleFitWholeSheet}
             onResetFocalPoint={(imageId) => layout.updateImage(imageId, { focalPoint: null })}
             onSetImageFrame={(imageId, frame) => layout.updateImage(imageId, { frame })}
           />

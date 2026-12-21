@@ -652,30 +652,33 @@ export function nearestOpaqueSeeds(data, W, H, threshold = 200) {
   const N = W * H;
   const seedX = new Int32Array(N).fill(-1);
   const seedY = new Int32Array(N).fill(-1);
-  for (let i = 0; i < N; i++) {
-    if (data[i * 4 + 3] >= threshold) { seedX[i] = i % W; seedY[i] = (i / W) | 0; }
+  // Distancia² al opaco más cercano encontrado hasta ahora (0 = es opaco). Se
+  // guarda en vez de recalcularla en cada comparación: es lo que más pesa en una
+  // lámina de 3000 px.
+  const best = new Int32Array(N).fill(0x7fffffff);
+  for (let y = 0, i = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, i++) {
+      if (data[i * 4 + 3] >= threshold) { seedX[i] = x; seedY[i] = y; best[i] = 0; }
+    }
   }
-  const dist2 = (x, y, i) => {
-    const sx = seedX[i]; if (sx < 0) return Infinity;
-    const dx = x - sx, dy = y - seedY[i]; return dx * dx + dy * dy;
-  };
   const consider = (x, y, i, ni) => {
     const sx = seedX[ni]; if (sx < 0) return;
-    const dx = x - sx, dy = y - seedY[ni];
-    if (dx * dx + dy * dy < dist2(x, y, i)) { seedX[i] = sx; seedY[i] = seedY[ni]; }
+    const sy = seedY[ni];
+    const dx = x - sx, dy = y - sy, d = dx * dx + dy * dy;
+    if (d < best[i]) { best[i] = d; seedX[i] = sx; seedY[i] = sy; }
   };
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
+  for (let y = 0, i = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, i++) {
+      if (best[i] === 0) continue;
       if (x > 0) consider(x, y, i, i - 1);
       if (y > 0) consider(x, y, i, i - W);
       if (x > 0 && y > 0) consider(x, y, i, i - W - 1);
       if (x < W - 1 && y > 0) consider(x, y, i, i - W + 1);
     }
   }
-  for (let y = H - 1; y >= 0; y--) {
-    for (let x = W - 1; x >= 0; x--) {
-      const i = y * W + x;
+  for (let y = H - 1, i = N - 1; y >= 0; y--) {
+    for (let x = W - 1; x >= 0; x--, i--) {
+      if (best[i] === 0) continue;
       if (x < W - 1) consider(x, y, i, i + 1);
       if (y < H - 1) consider(x, y, i, i + W);
       if (x < W - 1 && y < H - 1) consider(x, y, i, i + W + 1);

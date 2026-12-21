@@ -24,6 +24,7 @@ import { isFixedShape } from '../lib/contour/fixedShape.js';
 import {
   colorBleedFor, bleedAllowances, bleedPlacement, getColorBleedImage, maxHaloMm, colorBleedActive,
 } from '../lib/contour/colorBleed.js';
+import { contourWorkingDim, SOLID_WORKING_DIM } from '../lib/contour/solidBgRemoval.js';
 
 import LabelTextLayer, { LabelBoxEditor } from './LabelTextLayer.jsx';
 import FotoTextoLayer from './FotoTextoLayer.jsx';
@@ -612,7 +613,7 @@ export default function LayoutCanvas({
               // Franja de color: solo en el frente, misma regla que la impresión.
               const bleedParams = img && bleedAllow && !(template.doubleSided && face === 'back')
                 ? colorBleedFor(template, imgId, {
-                  fitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, img, mixedOrientations),
+                  fitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, img, mixedOrientations), cell, image: img,
                 })
                 : null;
 
@@ -669,6 +670,7 @@ export default function LayoutCanvas({
                       tolerance={previewTol}
                       includeHoles={previewHoles}
                       detectHoles={!previewOuter}
+                      lamina={contourWorkingDim(cell, img) > SOLID_WORKING_DIM}
                       style={{
                         left: x + bPx,
                         top: y + bPx,

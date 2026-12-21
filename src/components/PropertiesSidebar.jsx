@@ -18,6 +18,7 @@ import {
   setLineLength, setLineStart, rotateLine90, duplicateLine,
 } from '../lib/perforations.js';
 import SidebarImageItem from './SidebarImageItem.jsx';
+import { contourCoverConflicts } from '../lib/contour/colorBleed.js';
 import { clampLinearBleedMm, LINEAR_BLEED_STEP_MM, LINEAR_BLEED_MAX_MM } from '../lib/linearBleed.js';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
@@ -156,6 +157,7 @@ export default function PropertiesSidebar({
   onResetWork,
   hasPersistedWork,
   layoutFitMode = 'contain',
+  onFitWholeSheet,
   onResetFocalPoint,
   onSetImageFrame,
 }) {
@@ -934,6 +936,8 @@ export default function PropertiesSidebar({
                 <TroquelControls template={template} onUpdate={onUpdateTemporal} />
                 {template.cutShape === 'contour' && (
                   <ContourControls
+                    recortadas={contourCoverConflicts(template, assignments, imageMap, layoutFitMode)}
+                    onEnteras={onFitWholeSheet}
                     template={template}
                     onUpdate={onUpdateTemporal}
                     onApply={onApplyContour}
@@ -1412,7 +1416,7 @@ function ContourColorFields({ extender, borrar, onExtender, onBorrar }) {
       <div data-campo="borrarBorde">
         <CStepNum
           label="Borrar línea"
-          title="Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea no sale impresa (se tapa con el color que tiene justo adentro; si ahí hay blanco, queda blanco). Poné el grosor de la línea o un poquito más. 0 = apagado. No se aplica a imágenes en Rellenar, con borde blanco o giradas por el casillero."
+          title="Para diseños que traen dibujada la línea por donde se corta: el corte se sigue copiando de esa línea, pero la línea no sale impresa (se tapa con el color que tiene justo adentro; si ahí hay blanco, queda blanco). Poné el grosor de la línea o un poquito más. 0 = apagado. No se aplica a imágenes que salen recortadas por Rellenar, con borde blanco o giradas por el casillero."
           hint="Si el diseño trae dibujada la línea de corte: no sale impresa."
           value={borrar} step={0.1} min={0} max={10}
           onChange={(v) => onBorrar(mm(v))}
@@ -1424,7 +1428,7 @@ function ContourColorFields({ extender, borrar, onExtender, onBorrar }) {
 
 // Controles de la forma de corte "Contorno": motor + ajustes de hoja + avanzado,
 // y override por imagen (default de hoja + ajuste propio de la imagen seleccionada).
-function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
+function ContourControls({ template, onUpdate, onApply, dirty, computing, recortadas = 0, onEnteras }) {
   const [adv, setAdv] = useState(false);
   // Si las celdas traen forma propia (medidas múltiples), 'auto' es una opción
   // más: cada casillero se recorta con SU forma.
@@ -1473,6 +1477,20 @@ function ContourControls({ template, onUpdate, onApply, dirty, computing }) {
         onExtender={(v) => onUpdate({ contourColorBleedMm: v })}
         onBorrar={(v) => onUpdate({ contourEraseBorderMm: v })}
       />
+      {recortadas > 0 && (
+        <div data-aviso="contorno-rellenar" className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] leading-snug text-amber-200">
+          {recortadas === 1 ? 'Hay 1 imagen' : `Hay ${recortadas} imágenes`} en Rellenar que {recortadas === 1 ? 'sale recortada' : 'salen recortadas'}: ahí el corte no coincide con lo impreso, y Extender color y Borrar línea no actúan.
+          {onEnteras && (
+            <button
+              type="button"
+              onClick={onEnteras}
+              className="mt-1 block w-full rounded bg-accent-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-accent-500"
+            >
+              Pasar a Enteras
+            </button>
+          )}
+        </div>
+      )}
 
       <ApplyContourButton onApply={onApply} dirty={dirty} computing={computing} />
       <p className="text-[10px] leading-snug text-ink-500">

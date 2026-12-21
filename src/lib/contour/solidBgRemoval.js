@@ -122,6 +122,26 @@ export function applySolidBgRemoval(data, w, h, {
 // sliders). Fuentes de menor resolución no se agrandan (no inventa detalle).
 export const SOLID_WORKING_DIM = 1400
 
+// Una imagen que se imprime GRANDE suele ser una lámina entera con muchas
+// etiquetas. A 1400 px, en una A4 quedan menos de 5 px por mm: una línea fina
+// ocupa menos de un píxel (se corta y el relleno se cuela hasta las letras) y
+// dos etiquetas a medio milímetro se pegan. Con 3000 quedan 10 px por mm, lo
+// mismo que ya tiene un sticker suelto.
+const LAMINA_DIM = 3000
+const LAMINA_MM = 150
+
+/**
+ * PURO. A qué resolución buscar el contorno de una imagen, según cuánto mide
+ * impresa "entera" en su casillero. La usan el corte, el retoque del borde y la
+ * vista previa: los tres tienen que ver la misma silueta.
+ */
+export function contourWorkingDim(cell, image) {
+  const iw = Number(image?.width), ih = Number(image?.height)
+  if (!cell || !(cell.w > 0) || !(cell.h > 0) || !(iw > 0) || !(ih > 0)) return SOLID_WORKING_DIM
+  const largoMm = Math.max(iw, ih) * Math.min(cell.w / iw, cell.h / ih)
+  return largoMm > LAMINA_MM ? LAMINA_DIM : SOLID_WORKING_DIM
+}
+
 /**
  * @param {File|Blob} fileOrBlob
  * @returns {Promise<Blob>} PNG con alpha, a la resolución de trabajo (≤ SOLID_WORKING_DIM)
