@@ -585,9 +585,15 @@ export default function LayoutCanvas({
                 : 0;
               const innerWmm = cell.w - 2 * bMm;
               const innerHmm = cell.h - 2 * bMm;
+              // Casillero que gira la foto 90°: la foto se muestra SIN girar en
+              // una caja de medidas cruzadas y se gira con CSS (CellSlot), así que
+              // el encuadre se calcula con las medidas cruzadas. Sin reencuadre
+              // manual, igual que la impresión (rotatedCellFraming).
               const objectPosition =
                 img && fitMode === 'cover'
-                  ? coverObjectPosition(img, innerWmm, innerHmm)
+                  ? (cellNeedsRotation(cell, img, mixedOrientations)
+                    ? coverObjectPosition({ ...img, focalPoint: null }, innerHmm, innerWmm)
+                    : coverObjectPosition(img, innerWmm, innerHmm))
                   : null;
 
               // Preview en vivo de la tolerancia: rojo sobre el sticker de la celda

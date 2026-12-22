@@ -152,6 +152,9 @@ export default function CellSlot({
               width: Math.max(0, cellHpx - 2 * whiteBorderPx),
               height: Math.max(0, cellWpx - 2 * whiteBorderPx),
               objectFit: isCover ? 'cover' : 'contain',
+              // Encuadre por caras (calculado con las medidas cruzadas en
+              // LayoutCanvas): mismo recorte que la impresión.
+              ...(imgStyle || {}),
               transform: 'translate(-50%, -50%) rotate(90deg)',
             }}
           />

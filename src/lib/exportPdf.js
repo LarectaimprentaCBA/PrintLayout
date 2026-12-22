@@ -16,7 +16,7 @@ import {
 } from './templates.js';
 import { coverCropRect, coverObjectPosition } from './faceDetection.js';
 import { cropImageDataUrl } from './imageCrop.js';
-import { rotateImageDataUrl90CW } from './imageRotate.js';
+import { rotateImageDataUrl90CW, rotatedCellFraming } from './imageRotate.js';
 import { renderPdfBytesToImages } from './pdfPreview.js';
 import { pdfCellNeedsRotation, placePdfPage, usarPaginaPdf, esPaginaImportada } from './pdfCell.js';
 import {
@@ -427,9 +427,12 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     let variant = image;
     try {
       const r = await rotateImageDataUrl90CW(image.dataUrl);
+      // Las caras giran con la imagen: "Rellenar" recorta igual que la
+      // pantalla (CellSlot rotate90), no según caras sin girar.
       variant = {
         ...image, id: `${image.id}:r90`, dataUrl: r.dataUrl,
-        width: r.width, height: r.height, mime: 'image/png', focalPoint: null,
+        width: r.width, height: r.height, mime: 'image/png',
+        ...rotatedCellFraming(image, r.width, r.height),
       };
     } catch (_) { variant = image; }
     ctx.rotCache.set(image.id, variant);
@@ -759,8 +762,8 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       const baseX = cellXpt + bPt;
       const baseYBottom = cellBottomYpt + bPt;
       const cellFitMode = image.fitOverride ?? layoutFitMode;
-      // OJO: `face` vale 'back' también en una hoja de UNA cara exportada sin
-      // fondo (ver buildPdf), así que el dorso de verdad es doble faz + 'back'.
+      // OJO: un llamador puede pasar face 'back' en una hoja de UNA cara, así
+      // que el dorso de verdad es doble faz + 'back'.
       const esDorso = template.doubleSided && face === 'back';
       // ¿Página PDF en vectores? (cola de tarjetas, o PDF importado a mano que
       // sigue tal cual: ver usarPaginaPdf). Un PDF importado con sangrado de
@@ -828,6 +831,11 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
         }
       }
 
+      // Página PDF en vectores girada 90° dentro de la celda (ver abajo).
+      const vecQuarter = enVectores && (esPaginaImportada(image)
+        ? cellNeedsRotation(cell, image, mixedOrientations)
+        : pdfCellNeedsRotation(innerWmm, innerHmm, pdfCellEmb.width, pdfCellEmb.height));
+
       if (enVectores) {
         // Página PDF en vectores: entera (o llenando, en "Rellenar") dentro del
         // recuadro interior. Cola de tarjetas: girada 90° si la celda es de la
@@ -839,9 +847,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
           pageW: emb.width,
           pageH: emb.height,
           fit: cellFitMode === 'cover' ? 'cover' : 'contain',
-          quarter: esPaginaImportada(image)
-            ? cellNeedsRotation(cell, image, mixedOrientations)
-            : pdfCellNeedsRotation(innerWmm, innerHmm, emb.width, emb.height),
+          quarter: vecQuarter,
           half: rotate180,
         });
         if (pl.clip) {
@@ -916,11 +922,18 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       // donde cae la cuchilla. El corte y la pieza no cambian. Con borde blanco
       // no hace falta (el borde ya es blanco); con línea de marco, la franja es
       // del color de la línea. Si algo falla, la hoja sale como siempre.
-      if (linSides && bMm === 0 && !bleedDraw && !enVectores) {
+      // Página PDF en vectores: igual que en pantalla (LayoutCanvas), la franja
+      // sale de la vista previa de la página; girada 90° no lleva (la pantalla
+      // tampoco la muestra), y sin vista previa (cola de tarjetas) solo la del
+      // color de la línea de marco.
+      const franjaEnVectores = enVectores && !vecQuarter && (lineMm > 0 || !!image.dataUrl);
+      if (linSides && bMm === 0 && !bleedDraw && (!enVectores || franjaEnVectores)) {
         try {
           const drawn = cellFitMode === 'cover'
             ? { x: cell.x, y: cell.y, w: cell.w, h: cell.h }
-            : containRect(cell, drawImageObj.width, drawImageObj.height);
+            : enVectores
+              ? containRect(cell, pdfCellEmb.width, pdfCellEmb.height)
+              : containRect(cell, drawImageObj.width, drawImageObj.height);
           const on = sidesToExtend(cell, drawn, linSides[i]);
           const franjas = bleedStripRects(cell, drawn, on, linExt, 0.1);
           if (franjas.length) {
@@ -1086,7 +1099,10 @@ export async function buildPdf(template, assignments, imageMap, options = {}) {
   // fisico y al voltear quedan alineados aunque el papel sea distinto.
   const paperWmm = options.paperWidthMm ?? template.pageWidthMm;
   const paperHmm = options.paperHeightMm ?? template.pageHeightMm;
-  const face = options.face ?? (embedBackground ? 'front' : 'back');
+  // Sin cara explícita: sin fondo = dorso SOLO en doble faz. Una hoja de una
+  // cara exportada sin fondo (grilla, "Exportar PDF") es su frente: como dorso
+  // tomaba las celdas del dorso (celdasDorso) y el "Ajuste de dorso".
+  const face = options.face ?? ((embedBackground || !template.doubleSided) ? 'front' : 'back');
 
   const doc = await PDFDocument.create();
   doc.setTitle(template.name || 'PrintLayout');
@@ -1202,17 +1218,13 @@ export async function printLayoutPdf(template, assignments, imageMap, options) {
   // DEVMODE guardado por PrintLayout para esta impresora sin tocar el del
   // sistema.
   const dpi = options?.printDpi ?? 240;
-  const allImages = await renderPdfBytesToImages(bytes, dpi);
-  // Si el caller pidio solo un subconjunto de paginas (indices 0-based),
-  // filtramos. Indices fuera de rango se ignoran.
-  let images = allImages;
-  if (Array.isArray(options?.pages) && options.pages.length > 0) {
-    images = options.pages
-      .map((idx) => allImages[idx])
-      .filter((img) => !!img);
-    if (images.length === 0) {
-      return { ok: false, error: 'No hay páginas válidas para imprimir.' };
-    }
+  // Si el caller pidio solo un subconjunto de paginas (indices 0-based, ej.
+  // "Actual"), se rasterizan SOLO esas (antes se rasterizaban todas y se
+  // tiraba el resto). Indices fuera de rango se ignoran.
+  const subset = Array.isArray(options?.pages) && options.pages.length > 0;
+  const images = await renderPdfBytesToImages(bytes, dpi, { pageIndices: subset ? options.pages : null });
+  if (subset && images.length === 0) {
+    return { ok: false, error: 'No hay páginas válidas para imprimir.' };
   }
   // Calibración de tamaño de impresión: escalamos los mm que le pasamos al
   // helper (que dibuja a esos mm y centra). Así el tamaño físico calza con el
