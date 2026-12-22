@@ -252,6 +252,7 @@ export default function App() {
     window.printlayout?.intake?.isLaRecta?.().then((v) => setIsLaRecta(!!v)).catch(() => {});
   }, []);
 
+  const sinCompartirAvisadosRef = useRef(new Set());
   const runSyncWithToast = async ({ silent = false } = {}) => {
     setSyncing(true);
     try {
@@ -269,7 +270,11 @@ export default function App() {
       }
       // Avisos que se muestran siempre (aunque el sync sea silencioso): cambios
       // de esta PC que NO se pisaron, y QR que cambiaron.
-      const avisoExtra = [avisoSinCompartir(r), avisoCortesRenombrados(r)].filter(Boolean).join(' ');
+      // En el sync automático (silencioso) cada "sin compartir" se avisa UNA vez
+      // por sesión; al apretar Sincronizar se avisa siempre.
+      const keptLocal = (r.keptLocal ?? []).filter((x) => !silent || !sinCompartirAvisadosRef.current.has(x?.id ?? x?.name));
+      for (const x of r.keptLocal ?? []) sinCompartirAvisadosRef.current.add(x?.id ?? x?.name);
+      const avisoExtra = [avisoSinCompartir({ ...r, keptLocal }), avisoCortesRenombrados(r)].filter(Boolean).join(' ');
       const a = r.added?.length ?? 0;
       const u = r.updated?.length ?? 0;
       const rep = r.replaced?.length ?? 0;

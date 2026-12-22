@@ -115,6 +115,10 @@ export function useTemplates() {
       // En modo 1-pagina, el PDF solo aporta las cajas como referencia
       // visual; no hay marcas para imprimir ni dorso.
       doubleSided: isSinglePage ? false : doubleSided,
+      // El taller voltea como libro (izq-der): las plantillas de PDF doble faz
+      // NUEVAS nacen con ese eje, igual que grillas, tags y Dobble. Las viejas
+      // sin backMirror siguen con 'y' (no se tocan).
+      ...(!isSinglePage && doubleSided ? { backMirror: 'x' } : {}),
       singlePage: isSinglePage,
       categoria: (categoria || '').trim() || undefined,
     };
