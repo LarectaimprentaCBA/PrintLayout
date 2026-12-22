@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { computeBestGrid, BUILTIN_PAPER_PRESETS } from '../lib/grid.js';
+import { computeBestGrid, BUILTIN_PAPER_PRESETS, gridCutModes } from '../lib/grid.js';
 import GridPreview from './GridPreview.jsx';
 
 function parseNum(v) {
@@ -61,12 +61,19 @@ export default function GridUploadModal({
   // Corte lineal (guillotina): líneas completas de lado a lado en vez de 4 cortes
   // por celda. Fuerza piezas PEGADAS (separación 0). Solo tiene sentido con corte
   // rectangular (no círculo). Default OFF.
-  const [linearCut, setLinearCut] = useState(!!ini.linearCut);
+  const [linearCutChecked, setLinearCut] = useState(!!ini.linearCut);
   // Corte continuo de círculos pegados ("en S"): dos ondas por fila en vez de
   // un círculo cerrado por pieza. Exige círculos PEGADOS y margen de corte 0
   // (si no, las mitades no empalman). Solo con corte circular. Default OFF.
-  const [serpentineCut, setSerpentineCut] = useState(!!ini.serpentineCut);
+  const [serpentineCutChecked, setSerpentineCut] = useState(!!ini.serpentineCut);
   const [cutShape, setCutShape] = useState(ini.cutShape || defaultCutShape || 'rect'); // 'rect' | 'circle'
+  // Cada tilde vale SOLO con su forma (auditoría M7.8): al pasar a Círculo el
+  // "Corte lineal" se oculta y no puede seguir mandando (forzaba piezas pegadas y
+  // líneas rectas sobre círculos); igual "Corte continuo" al volver a Rectangular.
+  // Se recuerda el tilde por si se vuelve a la forma.
+  const { linearCut, serpentineCut } = gridCutModes({
+    cutShape, linearCut: linearCutChecked, serpentineCut: serpentineCutChecked,
+  });
   const [diameter, setDiameter] = useState(s(ini.diameter, '60'));
   const [rotateMode, setRotateMode] = useState(ini.rotateMode || 'auto'); // 'auto' | 'direct' | 'rotated'
   const cellWRef = useRef(null);

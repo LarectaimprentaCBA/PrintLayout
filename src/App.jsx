@@ -54,6 +54,7 @@ import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
 import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js';
 import { regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper } from './lib/cutRegen.js';
+import { contourBorderSignature, createLatestWins, contourCarryFor, contourClearPatch } from './lib/contourSheet.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
@@ -70,7 +71,7 @@ import { copyImage, clipboardImage, bakedImage } from './lib/imageClipboard.js';
 import { copyToSystem, isOwnClipboard, pastedFiles, pasteFromButton } from './lib/systemClipboard.js';
 import { isStickerSheet } from './lib/stickerSheets.js';
 import { buildFreeSheetPdfBytes } from './lib/freeSheetPdf.js';
-import { packImagesByFixedDimension } from './lib/imagePacking.js';
+import { packImagesByFixedDimension, sizeRecipeOf, qrReserveMm } from './lib/imagePacking.js';
 import { prepareIncomingImageFiles } from './lib/heic.js';
 import { setImportSkipReporter, reportImportSkips } from './lib/importReport.js';
 import {
@@ -118,6 +119,7 @@ import { rasterizePdfPages, renderPdfBytesToImages, rasterizePdfPagesAt } from '
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW } from './lib/imageRotate.js';
+import { quarterTurnsForPose } from './lib/poseRotation.js';
 import { puedeLlevarTexto } from './lib/fotoTexto.js';
 import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
@@ -2340,7 +2342,7 @@ export default function App() {
               mode: 'regions',
               pdfBytes: bytes,
             });
-            return;
+            return true;
           }
           // Si el render de piezas falló, seguimos con las embebidas (tmpDir intacto).
         }
@@ -2353,7 +2355,7 @@ export default function App() {
           mode: 'embedded',
           pdfBytes: bytes,
         });
-        return;
+        return true;
       }
       // No hay imagenes embebidas: probable PDF "a curvas" (vectorial puro).
       // Fallback: rasterizar cada pagina a 300dpi y ofrecerlas como imagenes.
@@ -2385,12 +2387,15 @@ export default function App() {
         mode: 'rasterized',
         pdfBytes: bytes,
       });
+      return true;
     } catch (err) {
       console.error(err);
       setToast({ kind: 'error', text: `Error extrayendo imágenes: ${err.message}` });
     } finally {
       setExtractingPdf(false);
     }
+    // false = no se abrió la ventana del PDF (falló o ya había otro en curso).
+    return false;
   };
 
   // Importar VARIOS PDFs juntos (panel Fotos): acepta un File o un array. Los
@@ -2657,16 +2662,21 @@ export default function App() {
       // role ('front'|'back'): "aplicar a todas las de este PDF" solo toca las del
       // MISMO rol → editar un frente no pisa el dorso (que suele ser único y
       // compartido por muchas cartas). El primer uso de una pieza fija su rol.
+      // Clave por rol + pieza: frente y dorso giran distinto (M7.7), así que una
+      // misma pieza usada de frente y de dorso son dos imágenes.
+      const claveDe = (piece, role) => `${role}:${piece?.xref}`;
       const ensureLoaded = async (piece, label, role) => {
         if (!piece) return null;
-        if (imgByXref.has(piece.xref)) return imgByXref.get(piece.xref);
+        const clave = claveDe(piece, role);
+        if (imgByXref.has(clave)) return imgByXref.get(clave);
         const loaded = await pieceToImage(piece, label);
         // Auto-rotar a la orientación de la plantilla, IGUAL que el import normal
         // (submitPdfExtract → handleAddImages). Sin esto el posado dejaba la
-        // tarjeta "al revés" (apaisada en celda vertical o viceversa).
-        const { img: girada } = loaded ? await autoRotateForTemplate(loaded) : { img: null };
+        // tarjeta "al revés" (apaisada en celda vertical o viceversa). El dorso
+        // gira al revés que el frente: así queda derecho al dar vuelta la hoja.
+        const { img: girada } = loaded ? await autoRotateForTemplate(loaded, { role }) : { img: null };
         const img = withFrameFit(selected, girada); // con marco: "Rellenar"
-        if (img) { img.pdfGroup = pdfGroup; img.pdfRole = role; imgByXref.set(piece.xref, img); }
+        if (img) { img.pdfGroup = pdfGroup; img.pdfRole = role; imgByXref.set(clave, img); }
         return img;
       };
       let counter = 1;
@@ -2677,8 +2687,8 @@ export default function App() {
       // Armar las tarjetas: cada frente (expandido por copias) con su dorso.
       const cards = [];
       for (const pair of pairs) {
-        const frontImg = imgByXref.get(pair.front?.xref);
-        const backImg = pair.back ? imgByXref.get(pair.back.xref) : null;
+        const frontImg = imgByXref.get(claveDe(pair.front, 'front'));
+        const backImg = pair.back ? imgByXref.get(claveDe(pair.back, 'back')) : null;
         if (!frontImg) continue;
         const copies = Math.max(1, pair.front?.copies || 1);
         for (let c = 0; c < copies; c++) cards.push({ front: frontImg, back: backImg });
@@ -2742,9 +2752,22 @@ export default function App() {
     if (pdfs.length > 1) {
       setToast({ kind: 'info', text: 'Se procesa un PDF por vez; cargá los demás después.' });
     }
+    if (extractingPdf) {
+      // Hay otro PDF abriéndose: no le cambiamos el destino a ese.
+      setToast({ kind: 'info', text: 'Esperá a que termine de abrir el PDF anterior.' });
+      return;
+    }
     setPdfExtractDest(dest);
     setPdfExtractPending(prepared);
-    await handleImportPdfImages(pdfs[0]);
+    const abierto = await handleImportPdfImages(pdfs[0]);
+    if (!abierto) {
+      // El PDF no se pudo abrir: el destino "acomodar" no puede quedar pegado
+      // (el próximo PDF importado a mano iría a parar al acomodo: m7.11). Las
+      // imágenes sueltas del lote siguen al acomodo igual.
+      setPdfExtractDest(null);
+      setPdfExtractPending([]);
+      if (prepared.length) setFiles(prepared);
+    }
   };
 
   const handleStartAutoPack = (files) => startPack(files, 'autopack', setAutoPackFiles);
@@ -3009,34 +3032,9 @@ export default function App() {
   // reconstruyen mirando las celdas: si todas comparten alto → dim fija 'alto';
   // si comparten ancho → 'ancho'. Márgenes/separación caen a los defaults del
   // modal (el re-acomodo queda parejo aunque no sea idéntico al original).
-  const getSizeRecipe = (tpl) => {
-    if (!tpl) return null;
-    if (tpl.autoPack?.mode === 'size' && tpl.autoPack.fixedValueMm > 0) {
-      return {
-        fixedDim: tpl.autoPack.fixedDim === 'ancho' ? 'ancho' : 'alto',
-        fixedValueMm: tpl.autoPack.fixedValueMm,
-        marginX: tpl.autoPack.marginX ?? 5,
-        marginY: tpl.autoPack.marginY ?? 5,
-        spacingX: tpl.autoPack.spacingX ?? 2,
-        spacingY: tpl.autoPack.spacingY ?? 2,
-      };
-    }
-    // Detección para plantillas viejas: sólo si es un acomodo "por tamaño"
-    // (celdas de tamaños distintos que comparten UNA dimensión).
-    const cells = tpl.pages?.[0]?.celdas ?? tpl.celdas ?? [];
-    if (cells.length < 2) return null;
-    const round = (n) => Math.round(n * 100) / 100;
-    const hs = new Set(cells.map((c) => round(c.h)));
-    const ws = new Set(cells.map((c) => round(c.w)));
-    // Grilla uniforme (mismo w y h) = NO es "por tamaño" (es por cantidad/grilla).
-    if (hs.size === 1 && ws.size === 1) return null;
-    let fixedDim = null;
-    let fixedValueMm = null;
-    if (hs.size === 1) { fixedDim = 'alto'; fixedValueMm = cells[0].h; }
-    else if (ws.size === 1) { fixedDim = 'ancho'; fixedValueMm = cells[0].w; }
-    else return null;
-    return { fixedDim, fixedValueMm, marginX: 5, marginY: 5, spacingX: 2, spacingY: 2 };
-  };
+  // (Las de medidas múltiples NUNCA son "por tamaño", aunque sus casilleros
+  // coincidan en una medida: auditoría M7.6. Ver sizeRecipeOf.)
+  const getSizeRecipe = (tpl) => sizeRecipeOf(tpl);
 
   const isSizePackTemplate = (tpl) =>
     fixedPageCount(tpl) !== null && getSizeRecipe(tpl) !== null;
@@ -3129,6 +3127,15 @@ export default function App() {
 
     const paperW = selected.pageWidthMm ?? selected.pages?.[0]?.pageWidthMm ?? 210;
     const paperH = selected.pageHeightMm ?? 297;
+    // "Con QR": la franja del QR (arriba y abajo) se reserva IGUAL que al
+    // acomodar la primera vez. Antes se perdía y la última fila caía encima del
+    // QR (auditoría M7.5).
+    const reservaQr = qrReserveMm({
+      conQr: selected.conQr === true,
+      qrBottomMm: qrConfig?.qrBottomMm ?? 9.5,
+      qrSizeMm: qrConfig?.qrSizeMm ?? 8,
+      marginY: recipe.marginY,
+    });
     const pack = packImagesByFixedDimension({
       images: expanded,
       fixedDim: recipe.fixedDim,
@@ -3136,7 +3143,7 @@ export default function App() {
       paperW,
       paperH,
       marginX: recipe.marginX,
-      marginY: recipe.marginY,
+      marginY: recipe.marginY + reservaQr,
       spacingX: recipe.spacingX,
       spacingY: recipe.spacingY,
       repeatToFill: false,
@@ -3169,8 +3176,14 @@ export default function App() {
     // Hereda el corte del template original.
     const markMarginMm = selected.markMarginMm ?? 0;
     const cutMarginMm = selected.cutMarginMm ?? 0;
-    const cutShape = selected.cutShape === 'contour' ? 'rect' : (selected.cutShape ?? 'rect');
-    const corte = regenerateGridCuts({ celdas: pages[0]?.celdas ?? [], pages, cutShape, cutMarginMm, markMarginMm });
+    // Hoja por CONTORNO: la nueva también corta por contorno, con los mismos
+    // ajustes y sin corte todavía (se traza solo apenas caen las fotos). Antes
+    // decía "Contorno" pero cortaba los rectángulos de los casilleros y nunca se
+    // recalculaba (auditoría M2.7).
+    const contorno = contourCarryFor(selected);
+    const corte = contorno
+      ? { cortes: [], cortesPorPagina: undefined }
+      : regenerateGridCuts({ celdas: pages[0]?.celdas ?? [], pages, cutShape: selected.cutShape ?? 'rect', cutMarginMm, markMarginMm });
     const cortes = corte.cortes;
     const placed = seqImgIds.length;
     const name = `Por cantidad (${placed} copias · ${numPages} hoja${numPages === 1 ? '' : 's'})`;
@@ -3188,6 +3201,8 @@ export default function App() {
       cutMarginMm,
       markMarginMm,
       cutShape: selected.cutShape ?? 'rect',
+      // Contorno: los mismos ajustes y el corte vacío (se traza con las fotos).
+      ...(contorno || {}),
       doubleSided: false,
       singlePage: true,
       conQr: selected.conQr ?? false,
@@ -3262,6 +3277,10 @@ export default function App() {
     if (!Object.keys(out).length) return undefined;
     return { im: out, fm: selected.fitMode ?? 'contain', wb: selected.cellWhiteBorderMm ?? 0 };
   })();
+  // Borde blanco: achica la foto dentro de la celda y el contorno la sigue
+  // (auditoría M2.6) → cambiarlo re-mapea. Solo entra en la firma si hay algún
+  // borde: sin borde la firma queda la de siempre (no se recalculan solas).
+  const contourBorderSig = contourBorderSignature(selected, layout.assignmentsFront, layout.imageMap);
   const contourTraceSig = selected?.cutShape === 'contour'
     ? JSON.stringify({
       e: selected.contourEngine ?? 'potrace',
@@ -3287,6 +3306,7 @@ export default function App() {
       cr: Number(selected.cornerRadiusMm) || 0,
       by: pickByImage(selected.contourByImage, MAP_KEYS),
       fx: contourFixedSig,
+      wb: contourBorderSig,
     })
     : '';
   const [contourComputing, setContourComputing] = useState(false);
@@ -3303,6 +3323,10 @@ export default function App() {
 
   const contourFullRunningRef = useRef(false);
   const computeContourRef = useRef(null);
+  // Dos cálculos a la vez (cambiar fotos mientras traza, "Aplicar" dos veces):
+  // escribe el último pedido, no el último que termina (auditoría M2.8).
+  const contourTurnsRef = useRef(null);
+  if (!contourTurnsRef.current) contourTurnsRef.current = createLatestWins();
   // puedeTrazar: en un re-mapeo (cacheOnly) con el caché de trazado frío, trazar
   // de verdad en vez de no hacer nada. Solo lo pide un cambio REAL del usuario
   // (ver el efecto de re-mapeo): sin esto, tras reabrir la app el "Sangrado
@@ -3314,6 +3338,7 @@ export default function App() {
     const cells = selected.celdas ?? [];
     const assignments = layout.assignmentsFront || [];
     if (!cells.length || !assignments.some(Boolean)) return;
+    const turno = contourTurnsRef.current.start(runTabId);
     const params = {
       engine: selected.contourEngine ?? 'potrace',
       tolerance: selected.contourTolerance ?? 32,
@@ -3403,6 +3428,8 @@ export default function App() {
       const hasAssigned = assignments.some(Boolean);
       const anyCut = cortesPorPagina.some((pc) => pc && pc.length);
       if (hasAssigned && !anyCut) return;
+      // Un cálculo pedido después ya escribió: este es viejo, no lo pisa.
+      if (!turno.commit()) return;
       const cortes = cortesPorPagina[0] ?? [];
       // Solo guardamos cortesPorPagina si hay MÁS de una hoja (una sola → el
       // camino de siempre con `cortes`, así no cambia nada en trabajos de 1 hoja).
@@ -4499,21 +4526,29 @@ export default function App() {
   // una orientación única → no rota (la imagen entra tal cual). Se usa tanto al
   // agregar imágenes sueltas como al POSAR frente/dorso desde PDF (antes el
   // posado NO rotaba → la tarjeta entraba "al revés" respecto al import normal).
-  const autoRotateForTemplate = async (img) => {
+  // role 'back' (posar frente/dorso): el dorso gira al revés que el frente para
+  // quedar derecho al dar vuelta la hoja (ver poseRotation.js, auditoría M7.7).
+  const autoRotateForTemplate = async (img, { role = 'front' } = {}) => {
     if (!selected || !img || !shouldAutoRotate(selected, img)) return { img, rotated: false };
     try {
-      const r = await rotateImageDataUrl90CW(img.dataUrl);
-      return {
-        img: {
-          ...img,
+      const vueltas = quarterTurnsForPose(role, true);
+      let actual = img;
+      for (let k = 0; k < vueltas; k++) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await rotateImageDataUrl90CW(actual.dataUrl);
+        actual = {
+          ...actual,
           dataUrl: r.dataUrl,
           width: r.width,
           height: r.height,
-          faces: rotateFaces90CW(img.faces, img.width, img.height),
-          physicalSizeMm: img.physicalSizeMm
-            ? { w: img.physicalSizeMm.h, h: img.physicalSizeMm.w }
+          faces: rotateFaces90CW(actual.faces, actual.width, actual.height),
+          physicalSizeMm: actual.physicalSizeMm
+            ? { w: actual.physicalSizeMm.h, h: actual.physicalSizeMm.w }
             : null,
-        },
+        };
+      }
+      return {
+        img: actual,
         rotated: true,
       };
     } catch (err) {
@@ -5830,7 +5865,18 @@ export default function App() {
             extractingPdf={extractingPdf}
             onRemoveImage={layout.removeImage}
             onClearCell={layout.clearCell}
-            onClearAll={layout.clearAll}
+            onClearAll={() => {
+              layout.clearAll();
+              // Hoja por contorno: el corte salía de las fotos que había → se va
+              // con ellas (auditoría m2.9). Si vuelven (Ctrl+Z), se traza de nuevo.
+              // Cuenta como el último pedido: un trazado que estaba en camino
+              // (de las fotos que se sacaron) ya no escribe.
+              if (selected?.cutShape === 'contour') {
+                contourTurnsRef.current.start(activeTabIdRef.current).commit();
+              }
+              const limpiar = contourClearPatch(selected);
+              if (limpiar) handlePatchActiveTemplate(limpiar);
+            }}
             onAddImageToCell={layout.addImageToCell}
             onFillAll={(imageId) => {
               let start, count;

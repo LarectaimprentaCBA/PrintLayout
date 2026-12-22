@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PAPER_PRESETS } from '../lib/grid.js';
-import { packImagesByFixedDimension } from '../lib/imagePacking.js';
+import { packImagesByFixedDimension, qrReserveMm as qrReserveFor } from '../lib/imagePacking.js';
 import PackFilesStrip from './PackFilesStrip.jsx';
 
 function parseNum(v) {
@@ -104,11 +104,13 @@ export default function ImagePackModal({
   // Reserva del QR (misma fórmula que la grilla rápida): franja simétrica arriba
   // y abajo. La aplicamos INFLANDO el margen vertical del acomodo → las celdas
   // quedan centradas dejando el lugar del QR abajo, sin tocar el motor de packing.
-  const qrBottomMm = Number(qrConfig?.qrBottomMm ?? 9.5);
-  const qrSizeMm = Number(qrConfig?.qrSizeMm ?? 8);
-  const qrReserveMm = conQr
-    ? Math.max(0, qrBottomMm + qrSizeMm / 2 + 1 + 1 - params.marginY)
-    : 0;
+  // "Cantidad por foto" re-acomoda con la MISMA cuenta (App repackByQuantity).
+  const qrReserveMm = qrReserveFor({
+    conQr,
+    qrBottomMm: qrConfig?.qrBottomMm ?? 9.5,
+    qrSizeMm: qrConfig?.qrSizeMm ?? 8,
+    marginY: params.marginY,
+  });
 
   const pack = useMemo(() => {
     if (!valid || !imageDims) return null;
