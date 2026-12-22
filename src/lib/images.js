@@ -6,6 +6,7 @@ import { rasterizePdfPagesAt, renderPdfRegions } from './pdfPreview.js';
 import { pieceRegion, pieceName } from './pdfPieces.js';
 import { registerPdfSource } from './pdfRegion.js';
 import { crearExtractorPaginas, adjuntarPaginaPdf } from './pdfPaginaSuelta.js';
+import { pdfFileBytes } from './pdfUnlock.js';
 
 // Re-codifica la imagen pasandola por canvas. Esto:
 // 1) Deja la imagen en sRGB: el perfil ICC embebido ya se aplicó al decodificar
@@ -168,7 +169,8 @@ function isPdfFile(file) {
 // mismo pipeline (normalizacion sRGB + downscale + caras) via readImageFile.
 export async function readAnyFileToImage(file) {
   if (isPdfFile(file)) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    // Protegido con contraseña de dueño: se trabaja con la copia destrabada.
+    const bytes = await pdfFileBytes(file);
     const pages = await rasterizePdfPagesAt(bytes, {
       dpi: 300,
       format: 'image/png',
@@ -209,7 +211,8 @@ export async function readFilesToImages(fileList, opts = {}) {
     try {
       if (isPdfFile(file)) {
         if (Array.isArray(pdfPages) && !pdfPages.length) continue;
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        // Protegido con contraseña de dueño: se trabaja con la copia destrabada.
+        const bytes = await pdfFileBytes(file);
         const pages = await rasterizePdfPagesAt(bytes, {
           dpi: 300,
           format: 'image/png',

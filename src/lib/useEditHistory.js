@@ -23,8 +23,14 @@ function esCampoDeTexto(el) {
   return !['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'file'].includes(tipo);
 }
 
-export function useEditHistory({ active, resetKey, snapshot, restore, isHolding, delay = 300 }) {
-  const ref = useRef(createHistory());
+//   history   = (opcional) un historial que se guarda AFUERA (createHistory()):
+//               no se borra al pausar (active = false) ni al volver a montar la
+//               pantalla; lo maneja quien lo pasa (la hoja en blanco).
+//   keysOff   = (opcional) () => true cuando los atajos no son de acá (por
+//               ejemplo, hay otra ventana abierta encima).
+export function useEditHistory({ active, resetKey, snapshot, restore, isHolding, delay = 300, history = null, keysOff = null }) {
+  const ref = useRef(history ?? createHistory());
+  if (history && ref.current !== history) ref.current = history;
   const [, redibujar] = useState(0);
   const json = JSON.stringify(snapshot);
   const jsonRef = useRef(json);
@@ -33,12 +39,16 @@ export function useEditHistory({ active, resetKey, snapshot, restore, isHolding,
   restoreRef.current = restore;
   const holdRef = useRef(isHolding);
   holdRef.current = isHolding;
+  const keysOffRef = useRef(keysOff);
+  keysOffRef.current = keysOff;
 
-  // Ventana nueva (o imagen nueva): historial en blanco.
+  // Ventana nueva (o imagen nueva): historial en blanco. Con `history` de
+  // afuera no: se sigue con lo que había.
   useEffect(() => {
+    if (history) return;
     ref.current = createHistory();
     redibujar((n) => n + 1);
-  }, [active, resetKey]);
+  }, [active, resetKey, history]);
 
   // Cada cambio se anota un instante después (junta los cambios seguidos, por
   // ejemplo al escribir un número o al dejar apretado un botón).
@@ -78,6 +88,7 @@ export function useEditHistory({ active, resetKey, snapshot, restore, isHolding,
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = (e.key || '').toLowerCase();
       if (k !== 'z' && k !== 'y') return;
+      if (keysOffRef.current?.()) return;
       // Que no deshaga cosas de la hoja que está detrás de la ventana.
       e.stopPropagation();
       // Escribiendo en un casillero: Ctrl+Z es el del texto.

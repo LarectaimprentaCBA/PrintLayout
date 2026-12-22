@@ -31,7 +31,18 @@ export async function buildEditedPdf(sources, pages) {
     if (!src) {
       const bytes = bytesDe(docId);
       if (!bytes) throw new Error('Falta uno de los PDF de origen.');
-      src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      // Protegido (y no se pudo destrabar al abrirlo, ver pdfUnlock.js): antes
+      // se copiaban las páginas todavía cifradas y el PDF guardado salía roto
+      // (páginas en blanco). Ahora se avisa y no se guarda nada.
+      try {
+        src = await PDFDocument.load(bytes);
+      } catch (err) {
+        if (err?.name !== 'EncryptedPDFError' && !/encrypt/i.test(String(err?.message || ''))) throw err;
+        const origen = pages[i - 1]?.origen;
+        const e = new Error(`${origen ? `"${origen}"` : 'Uno de los PDF'} está protegido y no se pudo destrabar: si se guardara, saldría roto. Pasalo por "Reparar PDF" y volvé a abrirlo.`);
+        e.code = 'PDF_PROTEGIDO';
+        throw e;
+      }
       abiertos.set(docId, src);
     }
     const total = src.getPageCount();

@@ -99,6 +99,50 @@ export function naturalSizeOf(item, image) {
   return item?.rot === 90 || item?.rot === 270 ? { w: n.h, h: n.w, origen: n.origen } : n;
 }
 
+/**
+ * Después de RECORTAR (y quizás deformar) una imagen de la hoja.
+ *   vieja    = la imagen antes; cambios = lo que devuelve la ventana de recortar
+ *   info     = { frac: { w, h }, sx, sy }: qué parte del ancho/alto quedó y la
+ *              deformación (de la ventana de recortar; puede faltar)
+ * → { cambios, items }
+ *   cambios = los de la imagen, con su medida real en mm (`physicalSizeMm`):
+ *             lo que quedó mide lo mismo que medía en la imagen entera. Sin esto,
+ *             una imagen sin medida (se mide a 300 ppp) que se volvía a dibujar
+ *             desde el PDF con más píxeles "crecía" de golpe.
+ *   items   = los objetos que usan esa imagen, achicados lo mismo que la imagen
+ *             (conservan su escala y su centro).
+ */
+export function afterCrop(items, vieja, cambios, info = null) {
+  const antes = naturalSizeMm(vieja);
+  const fw = info?.frac?.w > 0 ? info.frac.w : null;
+  const fh = info?.frac?.h > 0 ? info.frac.h : null;
+  const sx = info?.sx > 0 ? info.sx : 1;
+  const sy = info?.sy > 0 ? info.sy : 1;
+  let fuera = cambios;
+  let despues;
+  if (fw && fh) {
+    despues = { w: antes.w * fw * sx, h: antes.h * fh * sy };
+    const f = cambios?.physicalSizeMm;
+    if (!(f && f.w > 0 && f.h > 0)) fuera = { ...cambios, physicalSizeMm: despues };
+    else despues = { w: f.w, h: f.h };
+  } else {
+    despues = naturalSizeMm({ ...vieja, ...cambios });
+  }
+  const kx = despues.w / antes.w;
+  const ky = despues.h / antes.h;
+  if (!(kx > 0) || !(ky > 0) || !Number.isFinite(kx) || !Number.isFinite(ky)) return { cambios: fuera, items };
+  return {
+    cambios: fuera,
+    items: items.map((it) => {
+      if (it.imageId !== vieja.id) return it;
+      const girada = it.rot === 90 || it.rot === 270;
+      const w = Math.max(OBJETO_MIN_MM, it.w * (girada ? ky : kx));
+      const h = Math.max(OBJETO_MIN_MM, it.h * (girada ? kx : ky));
+      return { ...it, x: r2(it.x + (it.w - w) / 2), y: r2(it.y + (it.h - h) / 2), w: r2(w), h: r2(h) };
+    }),
+  };
+}
+
 // Que quede adentro de la hoja; si es más grande que la hoja, centrado.
 const adentro = (v, hoja, medida) => (medida >= hoja ? (hoja - medida) / 2 : clamp(v, 0, hoja - medida));
 
@@ -477,4 +521,29 @@ export function parseMm(texto) {
   if (!t) return NaN;
   const n = Number(t);
   return Number.isFinite(n) ? n : NaN;
+}
+
+// ---- Atajos de teclado ------------------------------------------------------
+
+/** Las ventanas de la app (imprimir, nuevo trabajo, recortar…) tapan todo con esto. */
+export const VENTANA_SELECTOR = '.fixed.inset-0';
+
+/** ¿Es un lugar donde se escribe (casillero, lista, texto)? */
+export function isTypingField(el) {
+  const tag = (el?.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || !!el?.isContentEditable;
+}
+
+/**
+ * ¿Las teclas de la hoja (flechas, Supr, L/R/T…, Ctrl+Z) NO son para la hoja?
+ * Sí cuando se está escribiendo en un casillero, cuando hay una ventana abierta
+ * encima (imprimir, nuevo trabajo…) o cuando el foco está fuera de la hoja.
+ *   doc = document; raiz = el elemento de la hoja.
+ */
+export function sheetKeysBlocked(e, doc, raiz) {
+  const target = e?.target ?? null;
+  if (isTypingField(target) || isTypingField(doc?.activeElement)) return true;
+  if (doc?.querySelector?.(VENTANA_SELECTOR)) return true;
+  if (target && target !== doc?.body && raiz && typeof raiz.contains === 'function' && !raiz.contains(target)) return true;
+  return false;
 }

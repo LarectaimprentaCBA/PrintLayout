@@ -65,6 +65,7 @@ import { BUILTIN_PAPER_PRESETS } from './lib/grid.js';
 import { useLayoutEditor } from './hooks/useLayoutEditor.js';
 import { readImageFiles, readImageFile, readFilesToImages, readPdfPiecesToImages } from './lib/images.js';
 import { piecesWorthAsking, placePieces, wholePages } from './lib/pdfPieces.js';
+import { pdfFileBytes } from './lib/pdfUnlock.js';
 import FreeSheet from './components/FreeSheet.jsx';
 import StickerPdfModal from './components/StickerPdfModal.jsx';
 import { copyImage, clipboardImage, bakedImage } from './lib/imageClipboard.js';
@@ -118,7 +119,7 @@ import {
 import { rasterizePdfPages, renderPdfBytesToImages, rasterizePdfPagesAt } from './lib/pdfPreview.js';
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
-import { rotateImageDataUrl90CW, rotateFaces90CW } from './lib/imageRotate.js';
+import { rotateImageDataUrl90CW, rotateFaces90CW, rotateFocalPoint90CW } from './lib/imageRotate.js';
 import { puedeLlevarTexto } from './lib/fotoTexto.js';
 import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
@@ -1883,7 +1884,7 @@ export default function App() {
   const handlePickStickerPdf = async (file) => {
     if (!file) return;
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = await pdfFileBytes(file); // protegido: la copia destrabada
       setNewTabModalOpen(false);
       setStickerPdf({ name: file.name, bytes });
     } catch (err) {
@@ -2112,7 +2113,7 @@ export default function App() {
     let pageCount = 0;
     let leidas = [];
     try {
-      bytes = new Uint8Array(await file.arrayBuffer());
+      bytes = await pdfFileBytes(file); // protegido: la copia destrabada
       const res = await window.printlayout.pdf.splitPieces(bytes);
       if (!res?.ok) { console.warn('No se pudieron buscar las piezas del PDF:', res?.error); return null; }
       vale = piecesWorthAsking(res.pages);
@@ -4519,6 +4520,7 @@ export default function App() {
           width: r.width,
           height: r.height,
           faces: rotateFaces90CW(img.faces, img.width, img.height),
+          focalPoint: rotateFocalPoint90CW(img.focalPoint),
           physicalSizeMm: img.physicalSizeMm
             ? { w: img.physicalSizeMm.h, h: img.physicalSizeMm.w }
             : null,
@@ -4695,6 +4697,8 @@ export default function App() {
         width: rotated.width,
         height: rotated.height,
         faces: rotateFaces90CW(img.faces, img.width, img.height),
+        // El enfoque elegido a mano gira con la foto (si no, queda en otro lado).
+        focalPoint: rotateFocalPoint90CW(img.focalPoint),
         physicalSizeMm: img.physicalSizeMm
           ? { w: img.physicalSizeMm.h, h: img.physicalSizeMm.w }
           : null,
@@ -5733,6 +5737,7 @@ export default function App() {
               onNotify={(text, kind = 'success') => setToast({ kind, text })}
               onUpdateImage={layout.updateImage}
               historyRef={freeHistoryRef}
+              historyKey={activeTabId}
               onHistoryChange={setFreeHistory}
             />
           ) : (<>

@@ -574,6 +574,9 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
       if (physicalSizeMm && W > 0 && H > 0) {
         physicalSizeMm = deformedPhysicalMm(physicalSizeMm, result.frac, sx, sy);
       }
+      // Qué parte quedó y cuánto se deformó (la hoja en blanco lo usa para que lo
+      // recortado conserve sus mm aunque se haya vuelto a dibujar desde el PDF).
+      const recorte = { frac: result.frac ?? null, sx, sy };
       // Deformada: se estiran de verdad los píxeles de lo que quedó.
       if (changesShape(sx, sy)) {
         result = { ...result, ...(await stretchDataUrl(result.dataUrl, sx / sy)) };
@@ -588,7 +591,7 @@ export default function ImageCropModal({ open, image, onApply, onApplyAll, sheet
         autoZoomed: false,
         coverCropRect: null,
         focalPoint: null,
-      });
+      }, recorte);
       onClose?.();
     } catch (err) {
       console.error('Crop fallo:', err);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   buildTagCuts, mirrorCellsX, tagHoleDefaults, detectBackLayout, backCellsFor,
 } from '../lib/tagSheets.js';
+import { pdfFileBytes } from '../lib/pdfUnlock.js';
 
 export function useTemplates() {
   const [templates, setTemplates] = useState([]);
@@ -38,8 +39,9 @@ export function useTemplates() {
     } = {},
   ) => {
     if (!file) throw new Error('Archivo no provisto.');
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
+    // Protegido con contraseña de dueño: la plantilla guarda la copia destrabada
+    // (si no, al imprimir saldría la hoja sin el diseño).
+    const bytes = await pdfFileBytes(file);
     const parsed = await window.printlayout.templates.parsePdf(bytes, {
       doubleSided,
       tags,
