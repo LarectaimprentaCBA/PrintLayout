@@ -29,6 +29,15 @@ async function cambiarActiva({ store, sync, id, active }) {
   return { r, subida };
 }
 
+// La impresora de una calibración que baja: la IP es la que viene; la cola y el
+// puerto (datos de esta PC, que no se suben) quedan los que ya había.
+function conColaLocal(local, ipRemota) {
+  const out = { ip: ipRemota || '' };
+  if (local && local.queue) out.queue = local.queue;
+  if (local && local.port) out.port = local.port;
+  return out;
+}
+
 // Baja las calibraciones compartidas. Gana la más nueva (updatedAt) por impresora; la
 // anterior local se guarda como backup. Propaga borrados (si el manifest tiene ≥1 entrada).
 async function pullCalibraciones({ store, sync, borrarPerfil }) {
@@ -49,8 +58,11 @@ async function pullCalibraciones({ store, sync, borrarPerfil }) {
     store.save({
       id: full.id,
       engineVersion: full.engineVersion || 1,
-      correctPrinter: { ip: full.correctIp || '' },
-      referencePrinter: { ip: full.referenceIp || '' },
+      // La cola y el puerto son de ESTA PC (no viajan): si ya la teníamos, se
+      // conservan. Antes se perdían al bajar un cambio hecho en otra PC, y con
+      // ellos la forma de reconocer la impresora cuando le cambia la IP.
+      correctPrinter: conColaLocal(loc && loc.correctPrinter, full.correctIp),
+      referencePrinter: conColaLocal(loc && loc.referencePrinter, full.referenceIp),
       paperName: full.paperName || '',
       lutSize: full.lutSize || 17,
       lut: full.lut || [],

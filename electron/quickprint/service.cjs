@@ -17,7 +17,7 @@ const { spawn } = require('node:child_process');
 
 const printCore = require('../print-core.cjs');
 const qrcutConfig = require('../qrcut/config-store.cjs');
-const { ordenarCopias } = require('./orden-copias.cjs');
+const { ordenarCopias, trabajosFotosDobleFaz } = require('./orden-copias.cjs');
 
 const PHOTO_EXTS = ['.jpg', '.jpeg', '.png', '.heic', '.heif'];
 
@@ -435,23 +435,51 @@ function ordenarHojas(paths, orden, copies) {
   return { paths: lista, copias: n };
 }
 
+// Si la impresora está en doble faz, los trabajos con las hojas de fotos ya
+// emparejadas (null = simple faz o no se pudo saber: como siempre).
+async function planDobleFazFotos(paths, order, copies, deviceName) {
+  if (!deviceName) return null;
+  // Sin la misma hoja dos veces seguidas no hay nada que arreglar: ni se pregunta.
+  if (!trabajosFotosDobleFaz(paths, order, copies)) return null;
+  let info = null;
+  try { info = await getPageInfo(deviceName); } catch (_) { info = null; }
+  if (!info || !info.ok || info.duplex !== true) return null;
+  return trabajosFotosDobleFaz(paths, order, copies);
+}
+
 async function photosPrint(id, { pageWidthMm, pageHeightMm, deviceName, copies, docName, order, colorCalId, noColorCorrection }) {
   const s = photoSessions.get(id);
   if (!s || !s.paths.length) return { ok: false, error: 'no hay hojas para imprimir' };
   const scale = getPrintScale();
   const plan = ordenarHojas(s.paths, order, copies);
   if (!plan.paths.length) return { ok: false, error: 'no hay hojas para imprimir' };
+  const mandar = (paths, copias) => printCore.runPrintJob({
+    pages: paths.map((p) => ({ path: p })),
+    pageWidthMm: pageWidthMm * scale,
+    pageHeightMm: pageHeightMm * scale,
+    deviceName, copies: copias, showDialog: false, docName: withMachine(docName),
+    colorCalId, noColorCorrection,
+    helperExe: deps.resolvePrintHelper(),
+    savedDevmodePath: deviceName ? deps.devmodeFilePath(deviceName) : null,
+    appendDebugLog: deps.appendDebugLog,
+  });
   try {
-    return await printCore.runPrintJob({
-      pages: plan.paths.map((p) => ({ path: p })),
-      pageWidthMm: pageWidthMm * scale,
-      pageHeightMm: pageHeightMm * scale,
-      deviceName, copies: plan.copias, showDialog: false, docName: withMachine(docName),
-      colorCalId, noColorCorrection,
-      helperExe: deps.resolvePrintHelper(),
-      savedDevmodePath: deviceName ? deps.devmodeFilePath(deviceName) : null,
-      appendDebugLog: deps.appendDebugLog,
-    });
+    // Doble faz (sale del DEVMODE guardado, como en el PDF): que la misma hoja
+    // no quede de los dos lados del papel. Ver ordenarHojasDobleFaz.
+    const trabajosDobleFaz = await planDobleFazFotos(s.paths, order, copies, deviceName);
+    if (!trabajosDobleFaz) return await mandar(plan.paths, plan.copias);
+    let res = null;
+    let colorFallo = null;
+    for (let k = 0; k < trabajosDobleFaz.length; k++) {
+      res = await mandar(trabajosDobleFaz[k].paths, trabajosDobleFaz[k].copias);
+      if (!res || !res.ok) {
+        if (k === 0) return res;
+        const motivo = res && res.canceled ? 'se canceló' : ((res && res.error) || 'error desconocido');
+        return { ok: false, error: `Se mandaron las hojas de frente y dorso; las que van de un solo lado no se mandaron: ${motivo}` };
+      }
+      if (!colorFallo && res.color && res.color.state === 'fallo') colorFallo = res.color;
+    }
+    return colorFallo ? { ...res, color: colorFallo } : res;
   } finally {
     try { fs.rmSync(s.dir, { recursive: true, force: true }); } catch {}
     photoSessions.delete(id);

@@ -166,6 +166,16 @@ contextBridge.exposeInMainWorld('printlayout', {
     // Reporta cuántas tabs tienen cambios sin guardar (el main lo usa para el
     // aviso de cierre, sin depender de que el renderer responda).
     setDirtyCount: (n) => ipcRenderer.send('app:dirty-count', n),
+    // Al salir, el main pide guardar YA lo pendiente del auto-guardado. `cb`
+    // dispara los guardados (que salen hacia el main en orden) y recién
+    // después va el "listo" (ver electron/salida.cjs y src/lib/guardarYa.js).
+    onGuardarYa: (cb) => {
+      const handler = (_evt, id) => {
+        try { cb(); } finally { ipcRenderer.send('app:guardado-listo', id); }
+      };
+      ipcRenderer.on('app:guardar-ya', handler);
+      return () => ipcRenderer.removeListener('app:guardar-ya', handler);
+    },
   },
   // Entrada automática de pedidos de fotos (Supabase).
   intake: {

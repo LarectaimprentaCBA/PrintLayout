@@ -30,6 +30,8 @@ function dataUrlToBuffer(dataUrl) {
 // siquiera miramos la IP: el nombre de cola no cambia, la IP sí), y si la cola no
 // está asignada, la IP como siempre.
 // Rendimiento: 0 ms si no hay ninguna activa; caché cola→IP si la hay.
+// Veces que se le pregunta a PowerShell la IP de una cola si se pasa de tiempo.
+const INTENTOS_IDENTIFICAR = 2;
 /**
  * Qué calibración le toca a esta impresora, sin construir nada. Es la parte
  * "¿cuál?" de resolveColorApplier, separada para que la pantalla pueda mostrar
@@ -45,13 +47,24 @@ async function calibracionParaImpresora(deviceName) {
   }
   const manual = colorStore.getManualIp();
   let ip = colorPrinters.resolveFromCache(deviceName, manual); // ~0 ms
+  // El puerto, si el listado lo sabe: dos colas de la misma máquina suelen
+  // compartirlo (ver getActiveForIp).
+  const enCache = colorPrinters.enCache ? colorPrinters.enCache(deviceName) : { conocida: false, ip: null, port: '' };
   let timedOut = false;
-  if (!ip) {
-    const r = await colorPrinters.resolveOneQueue(deviceName, manual, 900);
-    ip = r.ip;
-    timedOut = r.timedOut;
+  // Si el listado ya sabe que esa cola no tiene IP (USB, Imprimir en PDF), no
+  // se pregunta de nuevo. Si no la conoce, se le pregunta a PowerShell con
+  // margen, y una vez más si se pasó de tiempo (M8.5: tarda 600-700 ms en
+  // arrancar y con 900 de tope a veces salía sin corrección).
+  if (!ip && !enCache.conocida) {
+    for (let intento = 0; intento < INTENTOS_IDENTIFICAR; intento++) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await colorPrinters.resolveOneQueue(deviceName, manual, colorPrinters.TOPE_UNA_COLA_MS);
+      ip = r.ip;
+      timedOut = r.timedOut;
+      if (!timedOut) break;
+    }
   }
-  return { cal: ip ? colorStore.getActiveForIp(ip, deviceName) : null, ip, via: 'ip', timedOut };
+  return { cal: ip ? colorStore.getActiveForIp(ip, deviceName, enCache.port) : null, ip, via: 'ip', timedOut };
 }
 
 async function resolveColorApplier({ deviceName, showDialog, noColorCorrection, colorCalId }) {
@@ -285,4 +298,15 @@ async function runPrintJob({
   }
 }
 
-module.exports = { runPrintJob, resolveColorApplier, calibracionParaImpresora, dataUrlToBuffer };
+// Cuántas impresiones se están mandando ahora (ventana principal + "Imprimir
+// con PrintLayout"). Lo mira el "Salir" para no cortar una a la mitad (M8.10).
+let impresionesEnCurso = 0;
+async function runPrintJobContado(args) {
+  impresionesEnCurso++;
+  try { return await runPrintJob(args); } finally { impresionesEnCurso--; }
+}
+
+module.exports = {
+  runPrintJob: runPrintJobContado, resolveColorApplier, calibracionParaImpresora, dataUrlToBuffer,
+  impresionesEnCurso: () => impresionesEnCurso,
+};

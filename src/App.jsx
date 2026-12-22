@@ -5477,8 +5477,11 @@ export default function App() {
         setUpdateChecking(false);
         setUpdateInfo({ version: r.version });
       } else if (r.hayNueva) {
+        // Hay una nueva pero todavía se está bajando: el cartel de "Reiniciar e
+        // instalar" aparece recién cuando termina (evento 'ready'). Antes salía
+        // ya, y apretarlo a mitad de descarga dejaba la app sin ventana (M8.4).
         setUpdateChecking(false);
-        setUpdateInfo({ version: r.version });
+        setToast({ kind: 'info', text: `Descargando actualización${r.version ? ` v${r.version}` : ''}… te aviso cuando esté lista.` });
       }
       // Si ok: los eventos update-available / update-not-available / ready
       // continúan el flujo y liberan updateChecking.
@@ -5558,7 +5561,14 @@ export default function App() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => window.printlayout.updater.installNow()}
+                onClick={async () => {
+                  // El main puede decir que no: todavía bajando, el usuario
+                  // canceló porque había un corte/impresión en curso, o no
+                  // pudo abrir el instalador. Se avisa en vez de quedar mudo.
+                  const r = await window.printlayout.updater.installNow();
+                  if (r?.noLista) setUpdateInfo(null);
+                  if (r && !r.ok && !r.canceled) setToast({ kind: 'error', text: r.error || 'No se pudo reiniciar para instalar.' });
+                }}
                 className="rounded bg-black px-3 py-1 text-sm font-semibold text-amber-300 hover:bg-neutral-800"
               >
                 Reiniciar e instalar

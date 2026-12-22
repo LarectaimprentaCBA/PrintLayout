@@ -54,4 +54,50 @@ function ordenarCopias(paginas, copies, collate, duplex) {
   return armar([{ paginas: lista, copias: n }]);
 }
 
-module.exports = { ordenarCopias };
+/**
+ * Lo mismo para las FOTOS en doble faz. Las hojas de fotos salen con las
+ * copias de cada foto juntas (1,1,1,2,2,2 — "hoja por hoja" por naturaleza), y
+ * con la impresora en doble faz el driver junta las hojas de a dos: la misma
+ * hoja quedaba de los dos lados del papel (1|1, 1|2, 2|2). Igual que con el PDF
+ * se arman los pares con hojas DISTINTAS (1|2, 1|2 …), y lo que sobra de una
+ * sola hoja (no tiene con qué emparejarse) va en un trabajo aparte de UNA
+ * página con COPIES = cuántas: sale de un solo lado.
+ *
+ * @param {number[]} orden  qué hoja distinta va en cada lugar (planSheets)
+ * @returns {{orden:number[], copias:number}[]}  los trabajos a mandar, en orden
+ */
+function ordenarHojasDobleFaz(orden) {
+  const resto = Array.isArray(orden) ? orden.slice() : [];
+  const cuerpo = [];
+  while (resto.length >= 2) {
+    const frente = resto.shift();
+    const j = resto.findIndex((x) => x !== frente);
+    if (j < 0) { resto.unshift(frente); break; } // quedan todas iguales
+    const [dorso] = resto.splice(j, 1);
+    cuerpo.push(frente, dorso);
+  }
+  // Una sola que sobra puede ir al final del mismo trabajo: queda sola en su papel.
+  if (resto.length === 1) { cuerpo.push(resto[0]); resto.length = 0; }
+  const trabajos = [];
+  if (cuerpo.length) trabajos.push({ orden: cuerpo, copias: 1 });
+  if (resto.length) trabajos.push({ orden: [resto[0]], copias: resto.length });
+  return trabajos;
+}
+
+// Los trabajos de un pedido de fotos en doble faz, con las rutas de las hojas.
+// null = no hay la misma hoja dos veces seguidas: se manda como siempre.
+//   paths: las hojas distintas armadas; order: cuál va en cada lugar; copies: del pedido
+function trabajosFotosDobleFaz(paths, order, copies) {
+  const hojas = Array.isArray(paths) ? paths : [];
+  const orden = (Array.isArray(order) && order.length) ? order : hojas.map((_, i) => i);
+  const n = Math.max(1, Math.floor(Number(copies) || 1));
+  const conCopias = [];
+  for (let c = 0; c < n; c++) conCopias.push(...orden);
+  if (!conCopias.some((x, i) => i > 0 && x === conCopias[i - 1])) return null;
+  const trabajos = ordenarHojasDobleFaz(conCopias)
+    .map((t) => ({ paths: t.orden.map((i) => hojas[i]).filter(Boolean), copias: t.copias }))
+    .filter((t) => t.paths.length);
+  return trabajos.length ? trabajos : null;
+}
+
+module.exports = { ordenarCopias, ordenarHojasDobleFaz, trabajosFotosDobleFaz };

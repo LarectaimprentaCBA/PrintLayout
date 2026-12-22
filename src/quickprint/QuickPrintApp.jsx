@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import PrinterBar from './PrinterBar.jsx';
 import PdfView from './PdfView.jsx';
+import { crearUltimoPedido, refrescarImpresora } from './ultimoPedido.js';
 
 // PhotoView arrastra el motor de detección de caras (~3.7 MB). Carga diferida:
 // abrir SOLO un PDF no lo baja (la ventana abre más rápido).
@@ -68,14 +69,25 @@ export default function QuickPrintApp() {
   }, []);
 
   // pageInfo + cartel de color al cambiar de impresora.
-  const refreshPageInfo = useCallback((dev) => {
-    if (!dev) { setPageInfo(null); return; }
-    window.printlayout.quickprint.pageInfo(dev).then((r) => setPageInfo(r && r.ok ? r : null));
-    window.printlayout.color?.resolveActive?.(dev).then((r) => setColorActive(!!(r && r.active))).catch(() => setColorActive(false));
+  // Al CAMBIAR de impresora se borran ya los datos de la anterior (mientras
+  // llegan los nuevos no se puede imprimir con el papel equivocado), y solo
+  // cuenta la respuesta del último pedido: una lenta de la impresora anterior
+  // ya no pisa la de la nueva (M8.8). Al reconfigurar la MISMA impresora no se
+  // borra nada (que no parpadee la vista previa).
+  const pedidosRef = useRef(null);
+  if (!pedidosRef.current) pedidosRef.current = crearUltimoPedido();
+  const refreshPageInfo = useCallback((dev, { cambioDeImpresora = false } = {}) => {
+    const color = window.printlayout.color;
+    refrescarImpresora({
+      dev, cambioDeImpresora, pedidos: pedidosRef.current,
+      pedirPapel: (d) => window.printlayout.quickprint.pageInfo(d),
+      pedirColor: color?.resolveActive ? (d) => color.resolveActive(d) : null,
+      setPageInfo, setColorActive,
+    });
   }, []);
 
   useEffect(() => {
-    if (deviceName) { localStorage.setItem(LS_PRINTER, deviceName); refreshPageInfo(deviceName); }
+    if (deviceName) { localStorage.setItem(LS_PRINTER, deviceName); refreshPageInfo(deviceName, { cambioDeImpresora: true }); }
   }, [deviceName, refreshPageInfo]);
 
   const onConfigure = async () => {
