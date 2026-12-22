@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
+const { leerJson, escribirJson } = require('../json-safe.cjs');
 
 const FILE = 'color-calibrations.json';
 const DEFAULT = { version: 1, calibrations: [], manualIp: {}, manualPrinter: {}, backups: [] };
@@ -20,11 +21,16 @@ const MAX_BACKUPS = 20;
 
 function storePath() { return path.join(app.getPath('userData'), FILE); }
 
+// Escritura atomica + .bak (../json-safe.cjs, auditoria M4.7): un archivo roto
+// ya no se toma como "sin calibraciones" que el proximo guardado pisa; se usa la
+// copia .bak y, si tampoco sirve, el roto se aparta antes de escribir encima.
+const esObjeto = (d) => !!d && typeof d === 'object' && !Array.isArray(d);
+
 function readAll() {
   try {
-    const p = storePath();
-    if (!fs.existsSync(p)) return { ...DEFAULT, manualIp: {}, manualPrinter: {}, calibrations: [], backups: [] };
-    const data = JSON.parse(fs.readFileSync(p, 'utf-8'));
+    const r = leerJson(storePath(), { validar: esObjeto, etiqueta: 'color-store' });
+    if (r.estado !== 'ok' && r.estado !== 'bak') return { ...DEFAULT, manualIp: {}, manualPrinter: {}, calibrations: [], backups: [] };
+    const data = r.datos;
     const out = {
       version: 1,
       calibrations: Array.isArray(data.calibrations) ? data.calibrations : [],
@@ -62,9 +68,7 @@ function normalizarManual(data) {
 }
 
 function writeAll(data) {
-  const p = storePath();
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(data, null, 2), 'utf-8');
+  escribirJson(storePath(), data, { espacios: 2, etiqueta: 'color-store' });
 }
 
 function list() { return readAll().calibrations; }

@@ -16,6 +16,8 @@ const workStatesStore = require('./work-states-store.cjs');
 const jobsStore = require('./jobs-store.cjs');
 const stickerPdfStore = require('./sticker-pdf-store.cjs');
 const openTabsStore = require('./open-tabs-store.cjs');
+const { escribirTextoAtomico } = require('./json-safe.cjs');
+const { syncPullTemplates } = require('./templates-pull.cjs');
 const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const intakeService = require('./intake/service.cjs');
@@ -450,8 +452,9 @@ ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName }) => {
     // existe), la creamos nosotros. Así puede armar la carpeta desde el campo
     // "Nombre" sin usar el botón "Nueva carpeta" del diálogo de Windows, que a
     // veces se traba con "carpeta en uso" (lo bloquea el antivirus al crearla).
-    fs.mkdirSync(path.dirname(result.filePath), { recursive: true });
-    fs.writeFileSync(result.filePath, JSON.stringify(body), 'utf-8');
+    // Atómico (.tmp + renombre): si ya existía ese archivo y algo falla a mitad
+    // (corte de luz, disco lleno), el anterior queda entero (auditoría M4.11).
+    escribirTextoAtomico(result.filePath, JSON.stringify(body));
     return { ok: true, path: result.filePath };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -566,18 +569,19 @@ ipcMain.handle('jobs:save-to-path', async (_evt, { path: filePath, payload }) =>
   try {
     if (!filePath) return { ok: false, error: 'path vacio' };
     // Crear la carpeta destino si no existe (p. ej. la subcarpeta "Pedidos" del
-    // modo de entrega en carpeta del intake).
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    // modo de entrega en carpeta del intake) — lo hace escribirTextoAtomico.
     const body = { ...stickerPdfStore.embedInJob(payload), savedAt: new Date().toISOString() };
     const json = JSON.stringify(body);
-    fs.writeFileSync(filePath, json, 'utf-8');
-    // Verificar el DERIVADO: el archivo en disco debe pesar lo mismo que lo que
-    // escribimos. Una escritura truncada (disco lleno) dejaría un .pljob corrupto
-    // que se daría por entregado y las fotos originales se borrarían a los N días.
-    const expected = Buffer.byteLength(json, 'utf-8');
-    const actual = fs.statSync(filePath).size;
-    if (actual !== expected) {
-      return { ok: false, error: `guardado incompleto: ${actual} de ${expected} bytes` };
+    // Atómico (auditoría M4.11): antes se truncaba el .pljob y después se
+    // escribía; un corte a mitad dejaba el archivo vacío o cortado. Ahora se
+    // escribe al lado (.tmp), se VERIFICA el tamaño (una escritura truncada por
+    // disco lleno dejaría un .pljob corrupto que se daría por entregado y las
+    // fotos originales se borrarían a los N días) y recién ahí se reemplaza.
+    let actual;
+    try {
+      actual = escribirTextoAtomico(filePath, json);
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
     return { ok: true, path: filePath, bytes: actual };
   } catch (err) {
@@ -605,90 +609,15 @@ ipcMain.handle('open-tabs:save', (_evt, payload) => {
 ipcMain.handle('templates:can-share', () => templatesSync.hasToken());
 
 ipcMain.handle('templates:sync-pull', async () => {
+  // La logica vive en templates-pull.cjs (probada sin red). No borra nunca una
+  // plantilla propia de esta PC por tener el mismo nombre (auditoria M4.9).
   try {
-    const remote = await templatesSync.listRemote();
-    const local = templatesStore.list();
-    const localById = new Map(local.map((t) => [t.id, t]));
-
-    const added = [];
-    const updated = [];
-    const replaced = [];
-    const errors = [];
-
-    for (const entry of remote) {
-      const localTpl = localById.get(entry.id);
-      // Si ya existe local con mismo hash, no hacer nada.
-      if (localTpl && localTpl.sharedHash === entry.hash) continue;
-
-      try {
-        const full = await templatesSync.pullTemplate(entry.id);
-        if (!full) {
-          errors.push({ id: entry.id, name: entry.name, error: 'no encontrada en repo' });
-          continue;
-        }
-
-        // Primer sync de una plantilla que ya existia local con el mismo
-        // nombre (pero distinto id porque cada PC genera el suyo al cargar
-        // un PDF). Borramos la local-only para no duplicar.
-        let displaceId = null;
-        if (!localTpl) {
-          const localByName = local.find(
-            (t) => t.name === entry.name && !t.sharedAt && t.id !== entry.id,
-          );
-          if (localByName) {
-            displaceId = localByName.id;
-            templatesStore.remove(localByName.id);
-          }
-        }
-
-        const merged = {
-          ...full,
-          id: entry.id,
-          sharedAt: entry.updatedAt,
-          sharedHash: entry.hash,
-        };
-        const saved = templatesStore.save(merged);
-        if (localTpl) updated.push({ id: saved.id, name: saved.name });
-        else if (displaceId) replaced.push({ id: saved.id, name: saved.name });
-        else added.push({ id: saved.id, name: saved.name });
-      } catch (err) {
-        errors.push({ id: entry.id, name: entry.name, error: err.message });
-      }
-    }
-
-    // Cleanup pass: para cada nombre que existe en el repo, hay UNA plantilla
-    // local canonica (la que tiene el id del manifest). Cualquier otra local
-    // con el mismo nombre y un id distinto es un duplicado: o es local-only
-    // (caso original de dos PCs subiendo la misma) o es una copia bogus
-    // generada por el bug de templates-store que descartaba ids pulleados.
-    const remoteByName = new Map(remote.map((e) => [e.name, e.id]));
-    const all = templatesStore.list();
-    const cleaned = [];
-    for (const t of all) {
-      const canonicalId = remoteByName.get(t.name);
-      if (canonicalId && t.id !== canonicalId) {
-        templatesStore.remove(t.id);
-        cleaned.push({ id: t.id, name: t.name });
-      }
-    }
-
-    // Propagacion de borrados: si una plantilla local vino del repo (tiene
-    // sharedAt) pero su id ya NO esta en el manifest remoto, es porque se
-    // borro "de todas las PCs". La sacamos tambien aca.
-    // Guarda de seguridad: solo cuando el remoto trajo al menos una plantilla,
-    // asi un manifest vacio o un 404 por red caida no borra todo lo compartido.
-    const removed = [];
-    if (remote.length > 0) {
-      const remoteIds = new Set(remote.map((e) => e.id));
-      for (const t of templatesStore.list()) {
-        if (t.sharedAt && !remoteIds.has(t.id)) {
-          templatesStore.remove(t.id);
-          removed.push({ id: t.id, name: t.name });
-        }
-      }
-    }
-
-    return { ok: true, added, updated, replaced, cleaned, removed, errors };
+    return await syncPullTemplates({
+      listRemote: () => templatesSync.listRemote(),
+      pullTemplate: (id) => templatesSync.pullTemplate(id),
+      store: templatesStore,
+      hashTemplateContent: templatesSync.hashTemplateContent,
+    });
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -2615,7 +2544,8 @@ app.whenReady().then(() => {
   setTimeout(() => {
     try {
       const ud = app.getPath('userData');
-      const refs = [path.join(ud, 'open-tabs.json')];
+      // + su copia .bak: si el principal se rompió, las pestañas vuelven de ahí.
+      const refs = [path.join(ud, 'open-tabs.json'), path.join(ud, 'open-tabs.json.bak')];
       const jobsDir = path.join(ud, 'jobs');
       if (fs.existsSync(jobsDir)) for (const f of fs.readdirSync(jobsDir)) refs.push(path.join(jobsDir, f));
       stickerPdfStore.purge(refs);

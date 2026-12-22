@@ -54,6 +54,7 @@ import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
 import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js';
 import { regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper } from './lib/cutRegen.js';
+import { pestanaConJob } from './lib/jobPaths.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
@@ -1330,6 +1331,15 @@ export default function App() {
       setToast({ kind: 'error', text: `No se pudo abrir: ${r?.error ?? 'archivo invalido'}` });
       return;
     }
+    // Si ese MISMO archivo ya está abierto, vamos a esa pestaña en vez de abrir
+    // otra (auditoría M4.11): con dos, guardar en una pisaba lo de la otra.
+    const yaAbierta = pestanaConJob(tabs, r.path);
+    if (yaAbierta) {
+      dbg(`[open] Abrir: "${r.path}" ya estaba abierto → voy a la pestaña ${yaAbierta.id}`);
+      switchTab(yaAbierta.id);
+      setToast({ kind: 'info', text: `“${yaAbierta.name || 'Ese trabajo'}” ya estaba abierto.` });
+      return;
+    }
     const job = r.job;
     if (!job.template) {
       setToast({ kind: 'error', text: 'El archivo no es un trabajo valido.' });
@@ -1363,8 +1373,7 @@ export default function App() {
     // Si ese MISMO archivo ya está abierto, no armamos una pestaña repetida: te
     // llevamos a la que ya tenías. Dos pestañas apuntando al mismo .pljob es un
     // problema real — al guardar en una se pisa lo que hiciste en la otra.
-    const mismaRuta = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
-    const yaAbierta = tabs.find((t) => mismaRuta(t.jobPath, filePath));
+    const yaAbierta = pestanaConJob(tabs, filePath);
     if (yaAbierta) {
       dbg(`[open] ya estaba abierto → voy a la pestaña ${yaAbierta.id}`);
       switchTab(yaAbierta.id);

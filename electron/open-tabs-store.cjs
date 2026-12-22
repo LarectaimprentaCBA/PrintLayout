@@ -1,6 +1,6 @@
 const { app } = require('electron');
-const fs = require('node:fs');
 const path = require('node:path');
+const { leerJson, escribirJson, borrarJson } = require('./json-safe.cjs');
 
 // Persistencia de la lista de tabs abiertas. UN solo archivo
 // userData/open-tabs.json con la lista completa + activeTabId. El state del
@@ -27,37 +27,29 @@ function getFilePath() {
   return path.join(app.getPath('userData'), FILENAME);
 }
 
+// Escritura atomica + .bak (json-safe.cjs, auditoria M4.7). Si open-tabs.json
+// se rompe, se reabren las pestañas de la copia .bak; si tampoco hay copia
+// buena se arranca sin pestañas, pero el archivo roto se aparta antes de que
+// el proximo guardado (la lista vacia) lo pise.
+const esLista = (p) => !!p && typeof p === 'object' && !Array.isArray(p);
+
 function load() {
-  const file = getFilePath();
-  if (!fs.existsSync(file)) return null;
-  try {
-    const raw = fs.readFileSync(file, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return parsed;
-  } catch (err) {
-    console.error('[open-tabs] failed to read:', err);
-    return null;
-  }
+  const r = leerJson(getFilePath(), { validar: esLista, etiqueta: 'open-tabs' });
+  return r.estado === 'ok' || r.estado === 'bak' ? r.datos : null;
 }
 
 function save(payload) {
-  const file = getFilePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
   const body = {
     version: 1,
     ...payload,
     savedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(tmp, JSON.stringify(body), 'utf-8');
-  fs.renameSync(tmp, file);
+  escribirJson(getFilePath(), body, { etiqueta: 'open-tabs' });
   return { ok: true };
 }
 
 function clear() {
-  const file = getFilePath();
-  if (fs.existsSync(file)) fs.unlinkSync(file);
+  borrarJson(getFilePath());
   return { ok: true };
 }
 

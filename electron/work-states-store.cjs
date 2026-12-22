@@ -14,11 +14,9 @@ const path = require('node:path');
 // <id>.json.bak, y un archivo roto se aparta como <id>.json.roto-<fecha> antes
 // de escribir encima (nunca se tira sin dejar copia).
 
-const SUBDIR = 'work-states';
+const { leerJson, escribirJson, borrarJson } = require('./json-safe.cjs');
 
-// Ids cuyo archivo principal se leyo roto en esta sesion: el proximo guardado
-// lo aparta en vez de rotarlo al .bak (que puede ser la unica copia buena).
-const principalRoto = new Set();
+const SUBDIR = 'work-states';
 
 function getDir() {
   return path.join(app.getPath('userData'), SUBDIR);
@@ -30,100 +28,29 @@ function getFilePath(templateId) {
   return path.join(getDir(), `${safe}.json`);
 }
 
-// Lee y valida un archivo. Tira error si no se puede leer o no es un objeto.
-function leerArchivo(file) {
-  const raw = fs.readFileSync(file, 'utf-8');
-  const parsed = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('el archivo no tiene un trabajo valido');
-  }
-  return parsed;
-}
+// Un trabajo valido es un objeto (no lista).
+const esTrabajo = (p) => !!p && typeof p === 'object' && !Array.isArray(p);
 
 function load(templateId) {
-  const file = getFilePath(templateId);
-  const bak = `${file}.bak`;
-  if (fs.existsSync(file)) {
-    try {
-      return leerArchivo(file);
-    } catch (err) {
-      console.error(`[work-states] failed to read ${templateId}:`, err);
-      principalRoto.add(templateId);
-      // Recuperar el guardado anterior si esta sano.
-      if (fs.existsSync(bak)) {
-        try {
-          const prev = leerArchivo(bak);
-          console.warn(`[work-states] ${templateId}: se recupera la copia .bak`);
-          return prev;
-        } catch (errBak) {
-          console.error(`[work-states] ${templateId}: la copia .bak tampoco se puede leer:`, errBak);
-        }
-      }
-      throw new Error(`No se pudo leer el trabajo guardado (${templateId}): ${err?.message || err}`);
-    }
-  }
-  // Sin principal pero con .bak: se corto entre "principal → .bak" y
-  // ".tmp → principal" (corte de luz). El .bak es el ultimo guardado bueno.
-  if (fs.existsSync(bak)) {
-    try {
-      return leerArchivo(bak);
-    } catch (err) {
-      console.error(`[work-states] ${templateId}: la copia .bak no se puede leer:`, err);
-      throw new Error(`No se pudo leer el trabajo guardado (${templateId}): ${err?.message || err}`);
-    }
-  }
-  return null;
+  const r = leerJson(getFilePath(templateId), { validar: esTrabajo, etiqueta: 'work-states' });
+  if (r.estado === 'ok' || r.estado === 'bak') return r.datos;
+  if (r.estado === 'nada') return null;
+  throw new Error(`No se pudo leer el trabajo guardado (${templateId}): ${r.error?.message || r.error}`);
 }
 
-// Aparta un archivo roto con un nombre que no pisa a ningun otro. Primero
-// intenta renombrar (barato); si no puede (antivirus, archivo tomado), copia.
-// Si tampoco puede copiar, tira: NO se escribe encima sin dejar copia.
-function apartarRoto(file) {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  let destino = `${file}.roto-${stamp}`;
-  for (let n = 2; fs.existsSync(destino); n++) destino = `${file}.roto-${stamp}-${n}`;
-  try {
-    fs.renameSync(file, destino);
-  } catch (_) {
-    fs.copyFileSync(file, destino);
-  }
-  console.warn(`[work-states] archivo roto apartado en ${path.basename(destino)}`);
-}
-
-// Escritura atomica: tmp + rename. Asi un crash mid-write no corrompe el JSON
-// (worst case: te quedaste con el ultimo save bueno). El guardado anterior
-// queda como .bak (rename, sin copiar: no duplica el costo de escribir).
+// Escritura atomica (tmp + rename) con el guardado anterior como .bak; si el
+// principal se leyo roto, se aparta en vez de tirarlo al .bak (json-safe.cjs).
 function save(templateId, state) {
-  const file = getFilePath(templateId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
   const payload = {
     ...state,
     savedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(tmp, JSON.stringify(payload), 'utf-8');
-  if (fs.existsSync(file)) {
-    if (principalRoto.has(templateId)) {
-      apartarRoto(file);
-    } else {
-      // Best-effort: si no se puede hacer la copia, igual se guarda lo nuevo
-      // (el rename de abajo es atomico, el principal nunca queda a medias).
-      try { fs.renameSync(file, `${file}.bak`); } catch (err) {
-        console.warn(`[work-states] ${templateId}: no se pudo dejar el .bak:`, err?.message || err);
-      }
-    }
-  }
-  fs.renameSync(tmp, file);
-  principalRoto.delete(templateId);
+  escribirJson(getFilePath(templateId), payload, { etiqueta: 'work-states' });
   return { ok: true };
 }
 
 function remove(templateId) {
-  const file = getFilePath(templateId);
-  for (const f of [file, `${file}.bak`, `${file}.tmp`]) {
-    if (fs.existsSync(f)) fs.unlinkSync(f);
-  }
-  principalRoto.delete(templateId);
+  borrarJson(getFilePath(templateId));
   return { ok: true };
 }
 

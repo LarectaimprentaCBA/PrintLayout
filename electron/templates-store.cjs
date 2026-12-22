@@ -1,6 +1,6 @@
 const { app } = require('electron');
-const fs = require('node:fs');
 const path = require('node:path');
+const { leerJson, escribirJson } = require('./json-safe.cjs');
 
 const STORE_FILENAME = 'templates.json';
 
@@ -8,23 +8,19 @@ function getStorePath() {
   return path.join(app.getPath('userData'), STORE_FILENAME);
 }
 
+// Auditoria M4.7: antes un templates.json roto (corte de luz a mitad de una
+// escritura) se leia como lista VACIA y la proxima guardada lo pisaba: se
+// perdian todas las plantillas. Ahora se escribe atomico con copia .bak; si el
+// principal esta roto se usa el .bak, y si tampoco hay copia buena la lista
+// arranca vacia pero el archivo roto se APARTA (.roto-<fecha>) antes de
+// escribir encima, asi se puede recuperar.
 function readAll() {
-  const file = getStorePath();
-  if (!fs.existsSync(file)) return [];
-  try {
-    const raw = fs.readFileSync(file, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    console.error('[templates-store] failed to read', err);
-    return [];
-  }
+  const r = leerJson(getStorePath(), { validar: Array.isArray, etiqueta: 'templates-store' });
+  return r.estado === 'ok' || r.estado === 'bak' ? r.datos : [];
 }
 
 function writeAll(templates) {
-  const file = getStorePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(templates, null, 2), 'utf-8');
+  escribirJson(getStorePath(), templates, { espacios: 2, etiqueta: 'templates-store' });
 }
 
 function generateId() {
@@ -70,6 +66,24 @@ function save(template) {
   return created;
 }
 
+// Reemplaza ENTERA la plantilla con ese id (o la agrega). A diferencia de save
+// (que mezcla con lo que habia), un campo que la version nueva ya no trae no
+// queda colgado de la vieja. Lo usa el sync al bajar la version compartida.
+function replace(template) {
+  const all = readAll();
+  const now = new Date().toISOString();
+  const idx = all.findIndex((t) => t.id === template.id);
+  const next = {
+    ...template,
+    createdAt: (idx >= 0 ? all[idx].createdAt : null) || template.createdAt || now,
+    updatedAt: now,
+  };
+  if (idx >= 0) all[idx] = next;
+  else all.push(next);
+  writeAll(all);
+  return next;
+}
+
 function remove(id) {
   const all = readAll();
   const next = all.filter((t) => t.id !== id);
@@ -77,4 +91,4 @@ function remove(id) {
   return { ok: true };
 }
 
-module.exports = { list, save, remove };
+module.exports = { list, save, replace, remove };

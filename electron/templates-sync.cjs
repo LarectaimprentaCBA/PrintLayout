@@ -75,6 +75,49 @@ function authHeaders() {
   return h;
 }
 
+// Campos que ya tenian lugar fijo en el hash (abajo). No se repiten en `extra`.
+const CAMPOS_BASE = new Set([
+  'name', 'pdfBase64', 'pageWidthMm', 'pageHeightMm', 'pageCount', 'celdas',
+  'celdasDorso', 'cortes', 'markMarginMm', 'doubleSided', 'singlePage',
+  'categoria', 'safetyMm', 'oficial', 'catalogoId', 'customPaper',
+  'cellWhiteBorderMm', 'cellBorderLineMm', 'cellBorderColor', 'conQr',
+  'backMirror', 'backRotate180', 'dobbleFondo', 'cajaFondo', 'tags', 'labelText',
+]);
+// Metadata que NO define la plantilla: fechas, estado de compartido y datos de
+// la pestaña de ESTA PC (id sintetico de tab, a que plantilla apunta). Cambiar
+// solo esto no tiene que disparar una re-descarga en las demas PCs.
+const CAMPOS_FUERA_DEL_HASH = new Set([
+  'id', 'createdAt', 'updatedAt', 'sharedAt', 'sharedHash',
+  'temporal', 'tabBacked', 'sourceTemplateId',
+]);
+
+// JSON con las claves ordenadas a cualquier profundidad: el mismo contenido da
+// el mismo texto aunque las claves se hayan guardado en otro orden.
+function ordenarClaves(v) {
+  if (Array.isArray(v)) return v.map(ordenarClaves);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      if (v[k] !== undefined) out[k] = ordenarClaves(v[k]);
+    }
+    return out;
+  }
+  return v;
+}
+
+// Lo que define la plantilla fuera de CAMPOS_BASE, o null si no hay nada.
+function camposExtra(tpl) {
+  const extra = {};
+  let hay = false;
+  for (const k of Object.keys(tpl || {})) {
+    if (CAMPOS_BASE.has(k) || CAMPOS_FUERA_DEL_HASH.has(k)) continue;
+    if (tpl[k] === undefined) continue;
+    extra[k] = tpl[k];
+    hay = true;
+  }
+  return hay ? ordenarClaves(extra) : null;
+}
+
 // Hash estable: serializa los campos de contenido en orden, sin metadata
 // volatil (createdAt/updatedAt/sharedAt). Asi cambios de timestamp solos no
 // disparan re-sync.
@@ -124,6 +167,17 @@ function hashTemplateContent(tpl) {
     // criterio: solo entra si la plantilla lo trae.
     ...(tpl.labelText ? { labelText: tpl.labelText } : {}),
   };
+  // Auditoria M4.8: TODO lo demas que define la plantilla (fitMode, cutId,
+  // pages, gridParams con perforaciones/forma/margen/agujero/corte lineal,
+  // cutShape/cutMarginMm, contorno, combo Dobble...) tambien entra, asi un
+  // cambio en cualquiera de esos campos llega a las otras PCs. Va en una clave
+  // aparte y SOLO si la plantilla tiene alguno: una plantilla sin campos extra
+  // hashea EXACTAMENTE igual que antes. Y como el pull compara el hash guardado
+  // en el manifest con el guardado en cada PC (no lo recalcula), cambiar esta
+  // funcion no hace que ninguna plantilla se vea "cambiada": el hash nuevo
+  // aparece recien cuando alguien la vuelve a compartir.
+  const extra = camposExtra(tpl);
+  if (extra) stable.extra = extra;
   return crypto
     .createHash('sha256')
     .update(JSON.stringify(stable))
@@ -253,7 +307,10 @@ async function pushTemplate(template) {
 
   // 1) Subir el archivo de la plantilla (con sha previo si existe).
   const existing = await getFileMeta(file).catch(() => null);
-  const tplPayload = JSON.stringify(template, null, 2);
+  // Se sube la plantilla ENTERA (todo lo que la define viaja), menos los datos
+  // de la pestaña de esta PC (id de tab, a que plantilla apunta).
+  const { temporal: _t, tabBacked: _tb, sourceTemplateId: _sti, ...paraSubir } = template;
+  const tplPayload = JSON.stringify(paraSubir, null, 2);
   await putFile(
     file,
     tplPayload,

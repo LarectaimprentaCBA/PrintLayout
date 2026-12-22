@@ -3,8 +3,8 @@
 // agrega el usuario.
 
 const { app } = require('electron');
-const fs = require('node:fs');
 const path = require('node:path');
+const { leerJson, escribirJson } = require('./json-safe.cjs');
 
 const STORE_FILENAME = 'paper-presets.json';
 
@@ -12,23 +12,15 @@ function getStorePath() {
   return path.join(app.getPath('userData'), STORE_FILENAME);
 }
 
+// Escritura atomica + .bak; un archivo roto no se toma como lista vacia que
+// despues se pisa (ver json-safe.cjs, auditoria M4.7).
 function readAll() {
-  const file = getStorePath();
-  if (!fs.existsSync(file)) return [];
-  try {
-    const raw = fs.readFileSync(file, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    console.error('[paper-presets-store] failed to read', err);
-    return [];
-  }
+  const r = leerJson(getStorePath(), { validar: Array.isArray, etiqueta: 'paper-presets-store' });
+  return r.estado === 'ok' || r.estado === 'bak' ? r.datos : [];
 }
 
 function writeAll(presets) {
-  const file = getStorePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(presets, null, 2), 'utf-8');
+  escribirJson(getStorePath(), presets, { espacios: 2, etiqueta: 'paper-presets-store' });
 }
 
 function generateId() {
