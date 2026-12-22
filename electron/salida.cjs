@@ -45,30 +45,26 @@ function cartelEnCurso(enCurso, accion) {
   };
 }
 
-// Le pide a la ventana principal que guarde ya lo pendiente y espera su "listo"
-// (o el tope). Nunca rechaza: si la ventana no está o no contesta, sigue.
-//   win: BrowserWindow (usa win.webContents.send), ipc: ipcMain (on/removeListener)
-// Devuelve 'listo' | 'tope' | 'sin-ventana'.
-let pedidoSeq = 0;
-function pedirGuardadoYEsperar(win, ipc, topeMs = 3000) {
+// Le pide a la ventana principal que guarde ya lo pendiente y espera a que
+// termine (o el tope). Usa window.printlayoutFlushPendingSaves(), que expone el
+// lado React (devuelve {ok,count} y nunca falla); si la ventana es vieja y no la
+// tiene, no hace nada. Nunca rechaza: si la ventana no está o no contesta, sigue.
+//   win: BrowserWindow (usa win.webContents.executeJavaScript)
+// Devuelve 'listo' | 'sin-funcion' | 'tope' | 'error' | 'sin-ventana'.
+const VACIAR_JS = 'window.printlayoutFlushPendingSaves ? Promise.resolve(window.printlayoutFlushPendingSaves()).then(() => true) : false';
+function pedirGuardadoYEsperar(win, topeMs = 3000) {
   return new Promise((resolve) => {
-    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed()) || !win.webContents || !ipc) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed()) || !win.webContents
+      || typeof win.webContents.executeJavaScript !== 'function') {
       resolve('sin-ventana');
       return;
     }
-    const id = `g${Date.now().toString(36)}_${++pedidoSeq}`;
     let fin = false;
-    const terminar = (v) => {
-      if (fin) return;
-      fin = true;
-      clearTimeout(reloj);
-      try { ipc.removeListener('app:guardado-listo', alListo); } catch (_) { /* nada */ }
-      resolve(v);
-    };
-    const alListo = (_evt, recibido) => { if (recibido === id) terminar('listo'); };
+    const terminar = (v) => { if (!fin) { fin = true; clearTimeout(reloj); resolve(v); } };
     const reloj = setTimeout(() => terminar('tope'), topeMs);
-    ipc.on('app:guardado-listo', alListo);
-    try { win.webContents.send('app:guardar-ya', id); } catch (_) { terminar('sin-ventana'); }
+    let p;
+    try { p = win.webContents.executeJavaScript(VACIAR_JS, true); } catch (_) { terminar('error'); return; }
+    Promise.resolve(p).then((hubo) => terminar(hubo ? 'listo' : 'sin-funcion'), () => terminar('error'));
   });
 }
 
@@ -92,4 +88,4 @@ function instaladorLanzado(updater) {
   return !(updater && updater.quitAndInstallCalled === false);
 }
 
-module.exports = { trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado };
+module.exports = { trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado, VACIAR_JS };

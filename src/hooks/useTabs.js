@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dbg } from '../lib/debugLog.js';
 import { mergeRestoredTabs, tieneTrabajo } from '../lib/restoreTabs.js';
-import { escucharGuardarYa } from '../lib/guardarYa.js';
 
 // Gestor de tabs (multi-doc). Cada tab contiene el state "de identidad" del
 // trabajo: template embebido (copia self-contained con id sintetico),
@@ -195,43 +194,17 @@ export function useTabs() {
   // persistido y perderia la sesion anterior). En cada cambio cancelamos el
   // timer anterior: solo el ultimo cambio dispara el write.
   const saveTimerRef = useRef(null);
-  // El guardado que está esperando sus 800 ms (null = nada pendiente).
-  const pendingTabsSaveRef = useRef(null);
   useEffect(() => {
     if (restoring || pendingRestore) return undefined;
     const api = typeof window !== 'undefined' ? window.printlayout?.openTabs : null;
     if (!api?.save) return undefined;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const snapshot = { tabs, activeTabId };
-    const run = () => {
-      api.save(snapshot).catch((err) => console.warn('[open-tabs] save fallo:', err));
-    };
-    pendingTabsSaveRef.current = run;
     saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      if (pendingTabsSaveRef.current === run) pendingTabsSaveRef.current = null;
-      run();
+      api.save(snapshot).catch((err) => console.warn('[open-tabs] save fallo:', err));
     }, SAVE_DEBOUNCE_MS);
     return undefined; // dejar fire si se desmonta
   }, [tabs, activeTabId, restoring, pendingRestore]);
-
-  // Al salir de la app (Salir / Reiniciar e instalar) el timer de 800 ms no
-  // llega a correr: la lista de pestañas se guarda en el momento (M8.10).
-  useEffect(() => {
-    const ya = () => {
-      const run = pendingTabsSaveRef.current;
-      if (!run) return;
-      pendingTabsSaveRef.current = null;
-      if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
-      run();
-    };
-    const baja = escucharGuardarYa(ya);
-    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('beforeunload', ya);
-    return () => {
-      baja();
-      if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('beforeunload', ya);
-    };
-  }, []);
 
   // Crea una tab nueva. `init` puede traer cualquier subset del shape de tab.
   // Si no se pasa name, asigna "Sin titulo N". Activa la tab por default.

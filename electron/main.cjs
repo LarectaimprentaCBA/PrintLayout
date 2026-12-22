@@ -262,7 +262,7 @@ function confirmarSiHayTrabajoEnCurso(accion) {
 // Antes de cerrar: que el renderer guarde YA lo que tenía esperando los 800 ms
 // del auto-guardado (pestañas y su trabajo). Con tope: si no contesta, se sale igual.
 async function guardarPendienteAntesDeSalir() {
-  const r = await salida.pedirGuardadoYEsperar(mainWindow, ipcMain, 3000);
+  const r = await salida.pedirGuardadoYEsperar(mainWindow, 3000);
   if (r !== 'listo') appendDebugLog(`[salir] guardado pendiente: ${r}`);
 }
 

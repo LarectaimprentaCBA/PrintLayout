@@ -4,13 +4,12 @@
 // PC pasando por esta (portero) o una impresión mandándose; y lo último que se
 // tocó (esperando los 800 ms del auto-guardado) podía no llegar al disco.
 // Se prueba la parte que no necesita Electron (electron/salida.cjs) con una
-// ventana y un ipcMain de mentira.
+// ventana de mentira.
 //
 // Corre con: node electron/__tests__/salida.test.cjs
 'use strict';
-const { EventEmitter } = require('node:events');
 const {
-  trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado,
+  trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado, VACIAR_JS,
 } = require('../salida.cjs');
 
 let ok = 0, mal = 0;
@@ -47,46 +46,33 @@ const check = (n, c, e = '') => {
     check('al actualizar dice "Reiniciar igual"', a.buttons[0] === 'Reiniciar igual' && /actualizaci/.test(a.message));
   }
 
-  console.log('\n3) Guardar ya antes de salir');
+  console.log('\n3) Guardar ya antes de salir (window.printlayoutFlushPendingSaves)');
   {
-    // Ventana que contesta como la de verdad: guarda (manda el guardado al main)
-    // y después el "listo", en ese orden.
-    const ipc = new EventEmitter();
-    const orden = [];
-    const win = {
+    // Ventana falsa que evalúa el JS que manda el main contra un "window" propio.
+    const ventana = (win) => ({
       isDestroyed: () => false,
-      webContents: {
-        send: (canal, id) => {
-          if (canal !== 'app:guardar-ya') return;
-          setTimeout(() => {
-            orden.push('guardado de la pestaña');
-            orden.push('listo');
-            ipc.emit('app:guardado-listo', {}, id);
-          }, 20);
-        },
-      },
-    };
+      webContents: { executeJavaScript: (code) => Promise.resolve(new Function('window', `return (${code});`)(win)) },
+    });
+    const guardados = [];
+    const conFuncion = { printlayoutFlushPendingSaves: () => new Promise((r) => setTimeout(() => { guardados.push('pestañas y trabajo'); r({ ok: true, count: 2 }); }, 20)) };
     const t0 = Date.now();
-    const r = await pedirGuardadoYEsperar(win, ipc, 3000);
-    check('espera el "listo" de la ventana', r === 'listo', r);
+    const r = await pedirGuardadoYEsperar(ventana(conFuncion), 3000);
+    check('espera a que termine de guardar', r === 'listo' && guardados.length === 1, `${r} ${guardados.join()}`);
     check('y no espera de más', Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
-    check('el guardado llegó antes del listo', orden.join(',') === 'guardado de la pestaña,listo', orden.join());
-    check('no queda escuchando', ipc.listenerCount('app:guardado-listo') === 0);
+    check('el código que manda chequea que la función exista', /printlayoutFlushPendingSaves \?/.test(VACIAR_JS));
 
-    // Un "listo" de un pedido viejo no cuenta.
-    const ipc2 = new EventEmitter();
-    const win2 = { isDestroyed: () => false, webContents: { send: () => { setTimeout(() => ipc2.emit('app:guardado-listo', {}, 'otro-pedido'), 5); } } };
+    const r2 = await pedirGuardadoYEsperar(ventana({}), 3000);
+    check('ventana sin la función (versión vieja): sigue sin esperar', r2 === 'sin-funcion', r2);
+
+    const colgada = { printlayoutFlushPendingSaves: () => new Promise(() => {}) };
     const t1 = Date.now();
-    const r2 = await pedirGuardadoYEsperar(win2, ipc2, 200);
-    check('un "listo" de otro pedido no cuenta: espera hasta el tope', r2 === 'tope' && Date.now() - t1 >= 190, `${r2} ${Date.now() - t1} ms`);
+    const r3 = await pedirGuardadoYEsperar(ventana(colgada), 150);
+    check('si no termina, se sale igual al tope', r3 === 'tope' && Date.now() - t1 >= 140, `${r3} ${Date.now() - t1} ms`);
 
-    // Ventana colgada: se sale igual al tope.
-    const r3 = await pedirGuardadoYEsperar({ isDestroyed: () => false, webContents: { send: () => {} } }, new EventEmitter(), 150);
-    check('si la ventana no contesta, se sale igual (tope)', r3 === 'tope', r3);
-    check('sin ventana no espera', (await pedirGuardadoYEsperar(null, new EventEmitter(), 5000)) === 'sin-ventana');
-    check('ventana ya cerrada no espera', (await pedirGuardadoYEsperar({ isDestroyed: () => true, webContents: {} }, new EventEmitter(), 5000)) === 'sin-ventana');
-    const r4 = await pedirGuardadoYEsperar({ isDestroyed: () => false, webContents: { send: () => { throw new Error('se fue'); } } }, new EventEmitter(), 5000);
-    check('si mandar el pedido falla, no espera', r4 === 'sin-ventana', r4);
+    const r4 = await pedirGuardadoYEsperar({ isDestroyed: () => false, webContents: { executeJavaScript: () => Promise.reject(new Error('se fue')) } }, 5000);
+    check('si la ventana falla, no espera', r4 === 'error', r4);
+    check('sin ventana no espera', (await pedirGuardadoYEsperar(null, 5000)) === 'sin-ventana');
+    check('ventana ya cerrada no espera', (await pedirGuardadoYEsperar({ isDestroyed: () => true, webContents: {} }, 5000)) === 'sin-ventana');
   }
 
   console.log('\n4) "Reiniciar e instalar" recién con la descarga terminada (M8.4)');

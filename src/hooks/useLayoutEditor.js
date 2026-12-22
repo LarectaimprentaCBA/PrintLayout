@@ -12,7 +12,6 @@ import {
   shouldRestoreFromMemory,
   workStateHasContent,
 } from '../lib/workStateGuard.js';
-import { escucharGuardarYa } from '../lib/guardarYa.js';
 
 // Limite del stack de undo/redo. 50 pasos cubre uso normal sin inflar memoria.
 // Como las imagenes se referencian (no se copian), el costo extra real son
@@ -318,9 +317,7 @@ export function useLayoutEditor(template, face = 'front') {
       p.run();
     };
     window.addEventListener('beforeunload', alCerrar);
-    // Y antes de eso, cuando el main avisa que se va a salir (ver lib/guardarYa.js).
-    const bajaGuardarYa = escucharGuardarYa(alCerrar);
-    return () => { window.removeEventListener('beforeunload', alCerrar); bajaGuardarYa(); };
+    return () => window.removeEventListener('beforeunload', alCerrar);
   }, []);
 
   // Snapshot effect: empuja al historial cuando cambia el estado por accion
