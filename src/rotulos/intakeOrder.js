@@ -102,6 +102,9 @@ export function createRotuloIntakeHandler(deps) {
       if (!spec.planchaId) throw fallo('FALTA_PLANCHA', 'El pedido no trae plancha_id.');
       if (!spec.modeloId) throw fallo('FALTA_MODELO', 'El pedido no trae modelo_id.');
       if (!spec.fontId) throw fallo('FALTA_TIPOGRAFIA', 'El pedido no trae tipografia_id.');
+      // Sin nombre la plancha saldría con los recuadros vacíos: no se entrega
+      // así sin que nadie lo vea (queda con su motivo, para corregir en la web).
+      if (!String(spec.text).trim()) throw fallo('NOMBRE_VACIO', 'El pedido no trae el nombre del rótulo: la plancha saldría sin nombre.');
 
       if (!existePlancha(spec.planchaId)) {
         throw fallo('PLANCHA_INEXISTENTE', `La plancha "${spec.planchaId}" del pedido no existe en esta versión de la app.`);

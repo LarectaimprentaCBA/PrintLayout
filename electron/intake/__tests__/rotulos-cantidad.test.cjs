@@ -92,6 +92,9 @@ async function main() {
 
   console.log('\n2) El servicio');
   service.start(fakeWin);
+  // Este test arma varios pedidos juntos: sin el tope de armados a la vez
+  // (el tope se prueba en topes-pedidos.test.cjs).
+  service.__setTope({ rotulos: 99, tarjetas: 99 });
   const base = {
     numero_presupuesto: '700', plancha_id: 'plancha1', modelo_id: 'm1', nombre: 'Juan Pérez',
     tipografia_id: 'f1', color: '#112233', overrides: null, procesado_printlayout: false,

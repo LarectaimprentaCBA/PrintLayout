@@ -2415,6 +2415,11 @@ ipcMain.handle('intake:test-connection', () => intakeService.testConnection());
 ipcMain.handle('intake:poll-now', () => intakeService.pollNow());
 ipcMain.handle('intake:read-file', (_evt, localPath) => intakeService.readFile(localPath));
 ipcMain.handle('intake:order-built', (_evt, payload) => intakeService.orderBuilt(payload));
+// La pantalla empezó a escuchar un canal de "listo para armar" / recibió un
+// pedido (lo manda el puente solo, ver preload.cjs): los avisos que salieron
+// antes de que escuchara se le reenvían, así no quedan "en vuelo" para siempre.
+ipcMain.on('intake:escuchando', (_evt, canal) => { intakeService.pantallaEscucha(canal); });
+ipcMain.on('intake:recibido', (_evt, payload) => { intakeService.pedidoRecibido(payload); });
 ipcMain.handle('intake:dobble-order-built', (_evt, payload) => intakeService.dobbleOrderBuilt(payload));
 ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rotuloOrderBuilt(payload));
 // Tarjetas (tabla `pedidos`): confirmación del armado, guardado silencioso del

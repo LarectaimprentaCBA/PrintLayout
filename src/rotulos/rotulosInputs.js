@@ -14,12 +14,15 @@
 //   PLANCHA_INEXISTENTE    (estricto) la plancha del pedido no existe
 //   TAMANO_INEXISTENTE     (estricto) la plancha usa un tamaño que el modelo no tiene
 //                          (las celdas de ese tamaño saldrían en blanco)
+//   CARACTER_FALTA         (estricto) la tipografía no tiene alguna letra del nombre
+//                          (el navegador la dibujaba con OTRA letra, sin avisar)
 //
 // `estricto` lo usan los pedidos automáticos: ahí un PDF sin el nombre o sin el
 // arte se entregaría mal sin que nadie lo vea, así que es un error. A mano (la
 // pantalla de rótulos) sigue como siempre: lo que falta se ve en la vista.
 
 import { planchaCeldas, existePlancha } from './planchas.js';
+import { leerCmap, caracteresFaltantes, describirCaracter } from '../vendor/tarjetas-motor/pdf/glifos.js';
 
 export const fallo = (code, message) => Object.assign(new Error(message), { code });
 
@@ -44,6 +47,32 @@ export async function ensureFamily(api, fontId) {
   } catch {
     return null;
   }
+}
+
+// Qué letras tiene cada tipografía (tabla cmap), por fontId. null = no se pudo leer.
+const fontCmapCache = new Map();
+
+// Caracteres de `texto` que la tipografía `fontId` NO tiene (sin repetir). El
+// lienzo del navegador no avisa: dibuja esas letras con otra fuente (la de
+// sistema) y el rótulo sale con letras mezcladas. Devuelve null si la fuente no
+// se pudo revisar (no se pudo leer su tabla de letras).
+export async function caracteresSinLetra(api, fontId, texto) {
+  if (!fontId || !api) return null;
+  let cmap = fontCmapCache.get(fontId);
+  if (cmap === undefined) {
+    cmap = null;
+    try {
+      const r = await api.readFont(fontId);
+      if (r?.ok) {
+        const buf = await fetch(r.dataUrl).then((x) => x.arrayBuffer());
+        cmap = leerCmap(new Uint8Array(buf));
+      }
+    } catch { cmap = null; }
+    // Solo se recuerda si se pudo leer (si falló, el próximo intento prueba de nuevo).
+    if (cmap) fontCmapCache.set(fontId, cmap);
+  }
+  if (!cmap) return null;
+  return caracteresFaltantes(String(texto ?? ''), cmap);
 }
 
 // Saneo mínimo de una caja {x,y,w,h,rotation} con NaN (datos viejos).
@@ -85,6 +114,12 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
   const family = await ensureFamily(api, spec.fontId);
   if (estricto && !family && String(spec.text ?? '').trim().length > 0) {
     throw fallo('FUENTE', `No se pudo cargar la tipografía del pedido (${spec.fontId || 'sin tipografía'}) en esta PC: el nombre saldría sin letra.`);
+  }
+  if (estricto && family && String(spec.text ?? '').trim().length > 0) {
+    const faltan = await caracteresSinLetra(api, spec.fontId, spec.text);
+    if (faltan && faltan.length) {
+      throw fallo('CARACTER_FALTA', `La tipografía del pedido (${spec.fontId}) no tiene ${faltan.map(describirCaracter).join(', ')}: el nombre «${spec.text}» saldría con otra letra. Corregí el nombre o la tipografía en la web.`);
+    }
   }
 
   const sizesInput = {};

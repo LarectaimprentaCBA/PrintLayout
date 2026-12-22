@@ -5,7 +5,7 @@
 // Puro (sin electron) → se testea en node.
 
 const path = require('node:path');
-const { writePdfSilent, sufijoPedido } = require('./save-pdf.cjs');
+const { writePdfSilent, sufijoPedido, borrarVersionesViejas } = require('./save-pdf.cjs');
 
 // Error con código fijo de motivo (el texto puede cambiar; el código no).
 function fallo(code, message) {
@@ -135,7 +135,16 @@ function saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado
     const fileName = tarjetasPdfFileName(numeroPresupuesto, cantidad, papelNombre, laminado, pedidoId);
     const filePath = path.join(dir, fileName);
     writePdfSilent(filePath, bytes);
-    return { ok: true, path: filePath, fileName };
+    // "Volver a armar" con otra cantidad (o papel): el PDF viejo de ESTE pedido
+    // se reemplaza. Solo los "PR-<n> - Tarjetas <cant>u … (pedido <id>).pdf".
+    let reemplazados = [];
+    const suf = sufijoPedido(pedidoId);
+    if (suf) {
+      const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`^${esc(`PR-${limpio(numeroPresupuesto, 'sin-presupuesto')} - Tarjetas `)}\\d+u .+${esc(suf)}\\.pdf$`);
+      reemplazados = borrarVersionesViejas(dir, fileName, (f) => re.test(f));
+    }
+    return { ok: true, path: filePath, fileName, reemplazados };
   } catch (err) {
     return { ok: false, error: err.message, code: err.code && /^[A-Z_]+$/.test(err.code) ? err.code : 'GUARDAR' };
   }
