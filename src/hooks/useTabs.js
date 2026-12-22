@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dbg } from '../lib/debugLog.js';
 import { mergeRestoredTabs, tieneTrabajo } from '../lib/restoreTabs.js';
+import { registerPendingSave } from '../lib/pendingSaves.js';
 
 // Gestor de tabs (multi-doc). Cada tab contiene el state "de identidad" del
 // trabajo: template embebido (copia self-contained con id sintetico),
@@ -194,17 +195,41 @@ export function useTabs() {
   // persistido y perderia la sesion anterior). En cada cambio cancelamos el
   // timer anterior: solo el ultimo cambio dispara el write.
   const saveTimerRef = useRef(null);
+  // Guardado de la lista que está esperando los 800 ms (null = nada pendiente).
+  const pendingTabsSaveRef = useRef(null);
   useEffect(() => {
     if (restoring || pendingRestore) return undefined;
     const api = typeof window !== 'undefined' ? window.printlayout?.openTabs : null;
     if (!api?.save) return undefined;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const snapshot = { tabs, activeTabId };
+    const run = () => api.save(snapshot).catch((err) => console.warn('[open-tabs] save fallo:', err));
+    pendingTabsSaveRef.current = run;
     saveTimerRef.current = setTimeout(() => {
-      api.save(snapshot).catch((err) => console.warn('[open-tabs] save fallo:', err));
+      saveTimerRef.current = null;
+      if (pendingTabsSaveRef.current === run) pendingTabsSaveRef.current = null;
+      run();
     }, SAVE_DEBOUNCE_MS);
     return undefined; // dejar fire si se desmonta
   }, [tabs, activeTabId, restoring, pendingRestore]);
+
+  // Al salir de la app antes de los 800 ms el último cambio de las pestañas
+  // (forma, margen, nombre… viven en la plantilla de la pestaña) se perdía
+  // (auditoría m4.12): se guarda en el momento. También lo puede pedir el
+  // proceso principal antes de cerrar (ver lib/pendingSaves.js).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window) return undefined;
+    const alCerrar = () => {
+      const run = pendingTabsSaveRef.current;
+      if (!run) return undefined;
+      pendingTabsSaveRef.current = null;
+      if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+      return run();
+    };
+    const quitar = registerPendingSave(alCerrar);
+    window.addEventListener?.('beforeunload', alCerrar);
+    return () => { quitar(); window.removeEventListener?.('beforeunload', alCerrar); };
+  }, []);
 
   // Crea una tab nueva. `init` puede traer cualquier subset del shape de tab.
   // Si no se pasa name, asigna "Sin titulo N". Activa la tab por default.

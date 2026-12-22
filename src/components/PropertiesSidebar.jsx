@@ -20,6 +20,7 @@ import {
 import SidebarImageItem from './SidebarImageItem.jsx';
 import { contourCoverConflicts } from '../lib/contour/colorBleed.js';
 import { clampLinearBleedMm, LINEAR_BLEED_STEP_MM, LINEAR_BLEED_MAX_MM } from '../lib/linearBleed.js';
+import { linearCutIgnores } from '../lib/cutRegen.js';
 
 // Tolerancia de simplificación del contorno (mm). Normaliza valores viejos del
 // Chaikin (escala 0–3) que quedarían fuera de la escala nueva 0–0.5 → default 0.12.
@@ -30,7 +31,7 @@ function normSimplifyMm(v) {
 
 // Input mm inline para Properties: edita un valor numerico, valida en blur o
 // Enter. No emite mientras escribis para no regenerar cortes en cada tecla.
-function NumberMmInput({ value, onChange, title }) {
+function NumberMmInput({ value, onChange, title, disabled = false }) {
   const [text, setText] = useState(String(value ?? 0));
   useEffect(() => { setText(String(value ?? 0)); }, [value]);
   const commit = () => {
@@ -49,13 +50,14 @@ function NumberMmInput({ value, onChange, title }) {
         type="text"
         inputMode="decimal"
         value={text}
+        disabled={disabled}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
           if (e.key === 'Escape') { setText(String(value ?? 0)); e.currentTarget.blur(); }
         }}
-        className="w-12 rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500"
+        className="w-12 rounded border border-ink-700 bg-ink-800 px-1.5 py-0.5 text-right text-xs text-ink-100 outline-none focus:border-accent-500 disabled:cursor-not-allowed"
       />
       <span className="text-[10px] text-ink-500">mm</span>
     </span>
@@ -169,6 +171,10 @@ export default function PropertiesSidebar({
     && fixedPageCount(template) === null
     && cellsHomogeneous(template)
     && typeof onChangeMinPages === 'function';
+  // Corte lineal (guillotina): el corte son líneas de lado a lado y no usa
+  // margen, forma, radio ni agujero (ver lib/cutRegen.js). Esos controles se
+  // ven apagados con una nota: antes se veían activos y no hacían nada (M9.9).
+  const conLineal = linearCutIgnores(template);
   const multiInputRef = useRef(null);
   const singleInputRef = useRef(null);
   const dobbleImgInputRef = useRef(null);
@@ -202,9 +208,12 @@ export default function PropertiesSidebar({
     if (files.length === 0) return;
     const imgs = files.filter(isImg);
     const pdfs = files.filter(isPdf);
+    // La pestaña que las pidió: leer tarda, y si mientras tanto se cambia de
+    // pestaña no tienen que caer en la otra (App las descarta con aviso).
+    const tplId = template?.id;
     if (imgs.length) {
       const loaded = await readImageFiles(imgs);
-      if (loaded.length) onAddImages?.(loaded);
+      if (loaded.length) onAddImages?.(loaded, { tplId });
     }
     if (pdfs.length) onImportPdfImages?.(pdfs);
   };
@@ -242,8 +251,9 @@ export default function PropertiesSidebar({
     }
     const imgs = files.filter(isImg);
     if (imgs.length === 0) return;
+    const tplId = template?.id;
     const loaded = await readImageFiles(imgs);
-    if (loaded.length > 0) onAddImages?.(loaded);
+    if (loaded.length > 0) onAddImages?.(loaded, { tplId });
   };
 
   // Imagen de fondo de carta (Dobble): la leemos a dataUrl embebido y la
@@ -270,9 +280,10 @@ export default function PropertiesSidebar({
   const handleSinglePick = async (e) => {
     const files = e.target.files;
     if (!files || files.length === 0 || selectedCell === null) return;
+    const tplId = template?.id;
     const loaded = await readImageFiles(files);
     if (loaded.length > 0) {
-      onAddImageToCell?.(selectedCell, loaded[0]);
+      onAddImageToCell?.(selectedCell, loaded[0], { tplId });
     }
     e.target.value = '';
   };
@@ -868,20 +879,26 @@ export default function PropertiesSidebar({
             )}
             {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && !isStickerSheet(template) && !template.rotulos && (
               <>
-                <div className="flex items-center justify-between">
+                {conLineal && (
+                  <p className="text-[10px] leading-snug text-ink-500" data-nota="corte-lineal">
+                    Con corte lineal no se usan margen, forma ni agujero: corta en líneas rectas de lado a lado. Se cambia en las medidas de la grilla.
+                  </p>
+                )}
+                <div className={`flex items-center justify-between ${conLineal ? 'opacity-40' : ''}`}>
                   <dt className="text-ink-400">Margen corte</dt>
                   <dd className="flex items-center gap-2">
                     <NumberMmInput
                       value={template.cutMarginMm ?? 0}
                       onChange={(v) => onUpdateTemporal({ cutMarginMm: v })}
-                      title="Cuanto se mete la cuchilla hacia adentro de la celda. 0 = corta justo en el borde."
+                      disabled={conLineal}
+                      title={conLineal ? 'Con corte lineal no se usa.' : 'Cuanto se mete la cuchilla hacia adentro de la celda. 0 = corta justo en el borde.'}
                     />
                   </dd>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className={`flex items-center justify-between ${conLineal ? 'opacity-40' : ''}`}>
                   <dt className="text-ink-400">Forma</dt>
                   <dd>
-                    <div className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5">
+                    <fieldset disabled={conLineal} title={conLineal ? 'Con corte lineal no se usa.' : undefined} className="flex gap-0.5 rounded border border-ink-700 bg-ink-800 p-0.5 disabled:cursor-not-allowed">
                       <button
                         type="button"
                         onClick={() => onUpdateTemporal({ cutShape: 'rect' })}
@@ -928,26 +945,26 @@ export default function PropertiesSidebar({
                       >
                         Contorno
                       </button>
-                    </div>
+                    </fieldset>
                   </dd>
                 </div>
                 {template.cutShape === 'rounded' && (
-                  <div className="flex items-center justify-between">
-                    <dt className="text-ink-400">Radio puntas (mm)</dt>
+                  <div className={`flex items-center justify-between ${conLineal ? 'opacity-40' : ''}`}>
+                    <dt className="text-ink-400">Radio puntas</dt>
                     <dd className="flex items-center gap-1">
-                      <input
-                        type="number" min="0" step="0.5"
+                      {/* Se escribe tranquilo y se aplica al salir o con Enter: antes
+                          cada tecla regeneraba el corte y al borrar volvía a 3 (no
+                          dejaba escribir otro número). */}
+                      <NumberMmInput
                         value={template.cornerRadiusMm ?? 3}
-                        onChange={(e) => {
-                          const v = parseFloat(String(e.target.value).replace(',', '.'));
-                          onUpdateTemporal({ cornerRadiusMm: Number.isFinite(v) && v >= 0 ? v : 0 });
-                        }}
-                        className="w-16 rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-right text-[11px] text-ink-100 outline-none focus:border-accent-500"
+                        onChange={(v) => onUpdateTemporal({ cornerRadiusMm: v })}
+                        disabled={conLineal}
+                        title="Radio de las puntas redondeadas del corte (mm)."
                       />
                     </dd>
                   </div>
                 )}
-                <TroquelControls template={template} onUpdate={onUpdateTemporal} />
+                <TroquelControls template={template} onUpdate={onUpdateTemporal} disabled={conLineal} />
                 {template.cutShape === 'contour' && (
                   <ContourControls
                     recortadas={contourCoverConflicts(template, assignments, imageMap, layoutFitMode)}
@@ -1217,7 +1234,8 @@ function TroquelNumber({ value, onChange, min = null }) {
 // Troquel interno (agujero para colgar): un círculo chico dentro de cada pieza,
 // con tamaño y posición configurables. Al activarlo/cambiarlo, onUpdate regenera
 // los cortes con el agujero PRIMERO y el contorno externo después (por pieza).
-function TroquelControls({ template, onUpdate }) {
+// disabled: con corte lineal el agujero no se corta (se ve apagado, no engaña).
+function TroquelControls({ template, onUpdate, disabled = false }) {
   const t = template.troquel || {};
   const enabled = t.enabled === true;
   const diameterMm = Number.isFinite(t.diameterMm) ? t.diameterMm : 4;
@@ -1229,7 +1247,11 @@ function TroquelControls({ template, onUpdate }) {
   });
 
   return (
-    <div className="space-y-2 rounded border border-ink-700 bg-ink-800/40 p-2">
+    <fieldset
+      disabled={disabled}
+      title={disabled ? 'Con corte lineal no se usa.' : undefined}
+      className={`space-y-2 rounded border border-ink-700 bg-ink-800/40 p-2 ${disabled ? 'opacity-40' : ''}`}
+    >
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-300">Troquel interno (agujero)</span>
         <input
@@ -1239,7 +1261,7 @@ function TroquelControls({ template, onUpdate }) {
           className="h-3.5 w-3.5 accent-accent-500"
         />
       </label>
-      {enabled && (
+      {enabled && !disabled && (
         <>
           <div className="flex items-center justify-between">
             <span className="text-ink-400">Diámetro (mm)</span>
@@ -1258,7 +1280,7 @@ function TroquelControls({ template, onUpdate }) {
           </p>
         </>
       )}
-    </div>
+    </fieldset>
   );
 }
 

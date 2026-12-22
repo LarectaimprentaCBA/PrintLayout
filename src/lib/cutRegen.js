@@ -53,6 +53,21 @@ function cortesDeCeldas(celdas, next) {
 const mismaLista = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
+ * ¿El corte de esta hoja es el lineal (líneas de lado a lado) y por eso NO usa
+ * Margen corte / Forma / Radio / Agujero? Mismo orden que cortesDeCeldas: el
+ * corte en S gana (va con círculos) y "Contorno" no pasa por acá.
+ * Lo usa el panel para mostrar esos controles apagados (auditoría M9.9).
+ */
+export function linearCutIgnores(t) {
+  if (!t || t.linearCut !== true) return false;
+  const shape = t.cutShape ?? 'rect';
+  if (shape === 'contour') return false;
+  const perCellShapes = (t.celdas ?? []).some((c) => c.shape);
+  if (t.serpentineCut === true && shape === 'circle' && !perCellShapes) return false;
+  return true;
+}
+
+/**
  * Corte de la hoja armado desde sus casilleros. → { cortes, cortesPorPagina }
  *   Plantillas de VARIAS hojas con casilleros distintos (medidas múltiples):
  *   un corte por hoja (`cortesPorPagina`), cada hoja con su .plt y su QR.

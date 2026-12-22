@@ -202,6 +202,21 @@ export function withoutSheet(lt, pageIdx) {
   return { ...lt, sheets }
 }
 
+/**
+ * Vuelve a poner en `atIdx` una hoja que se había sacado con withoutSheet (las
+ * siguientes bajan un lugar). Es lo que hace Ctrl+Z después de "Quitar hoja":
+ * antes la hoja volvía pero su texto no, y todos los textos quedaban corridos
+ * una hoja (auditoría M3.5). `sheet` null = esa hoja no estaba en la lista (no
+ * se había sacado nada): no se toca.
+ */
+export function withSheetAt(lt, atIdx, sheet) {
+  const sheets = Array.isArray(lt?.sheets) ? lt.sheets.slice() : []
+  if (!sheet) return { ...lt, sheets }
+  while (sheets.length < atIdx) sheets.push({ text: '', sizePt: clampSizePt(lt?.sizePt, 14) })
+  sheets.splice(atIdx, 0, { ...sheet })
+  return { ...lt, sheets }
+}
+
 /** Mete una hoja nueva en `atIdx` (vacía, con el tamaño de la hoja `fromIdx`). */
 export function withNewSheet(lt, atIdx, fromIdx = atIdx - 1) {
   const sheets = Array.isArray(lt?.sheets) ? lt.sheets.slice() : []
