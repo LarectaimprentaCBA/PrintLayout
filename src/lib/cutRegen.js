@@ -132,6 +132,32 @@ export function needsOwnCutId(tab, stored, compartido, customPaper = null) {
   return cutSignature(tab, customPaper) !== cutSignature(stored, null);
 }
 
+// Slug estable para el cutId (QR + nombre del .plt) derivado del NOMBRE de una
+// plantilla guardada. Minúsculas, sin acentos, espacios/símbolos -> '-', colapsa
+// y recorta a ~24 chars (un QR de 8mm con nombre corto lo lee la cámara del
+// plotter; nombres largos = QR denso). El server exige safeName===rawName, y
+// [a-z0-9-] cumple [A-Za-z0-9_-].
+// OJO: electron/templates-pull.cjs tiene la MISMA regla (el sync separa los
+// nombres de corte repetidos); hay una prueba que las compara.
+export function slugCutId(name) {
+  const s = String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // saca tildes/diacríticos
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+    .replace(/-+$/, ''); // por si el corte a 24 dejó un guión colgando
+  return s || 'corte';
+}
+
+// Sufijo corto y ESTABLE (derivado del id del store) para desambiguar dos
+// plantillas guardadas distintas que slugifican al mismo nombre.
+export function cutIdSuffix(storeId) {
+  const s = String(storeId || '').replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase();
+  return s || 'x';
+}
+
 /** Nombre de corte propio de un trabajo: "<base>-<fecha y hora>". */
 export function ownCutId(base, d = new Date()) {
   const p2 = (n) => String(n).padStart(2, '0');
@@ -212,4 +238,20 @@ export function cutForPaper(tpl, cortes, customPaper = null) {
   const dy = (cH - tH) / 2;
   const shifted = (cortes || []).map((poly) => poly.map(([x, y]) => [x + dx, y + dy]));
   return { cortes: shifted, pageWidthMm: cW, pageHeightMm: cH };
+}
+
+// ---------------------------------------------------------------------------
+// El sync de plantillas le dio otro nombre de corte a una plantilla PROPIA que
+// chocaba con una compartida (electron/templates-pull.cjs, `cutIdRenamed`): las
+// pestañas abiertas de esa plantilla que seguían con el nombre viejo pasan al
+// nuevo (si no, al imprimir pisarían el .plt de la compartida).
+//   renombres: [{ id, antes, to }]   → respuesta para updateTab (o {} si nada).
+// ---------------------------------------------------------------------------
+export function cutIdTrasRenombre(tab, renombres) {
+  const t = tab?.template;
+  if (!t || !t.sourceTemplateId || !t.cutId || !Array.isArray(renombres)) return {};
+  const r = renombres.find((x) => x && x.id === t.sourceTemplateId);
+  if (!r || !r.to) return {};
+  if (String(t.cutId).toLowerCase() !== String(r.antes || '').toLowerCase()) return {};
+  return { template: { ...t, cutId: r.to } };
 }

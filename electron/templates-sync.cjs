@@ -89,6 +89,8 @@ const CAMPOS_BASE = new Set([
 const CAMPOS_FUERA_DEL_HASH = new Set([
   'id', 'createdAt', 'updatedAt', 'sharedAt', 'sharedHash',
   'temporal', 'tabBacked', 'sourceTemplateId',
+  // Marca de esta PC: la edito y no la compartio (templates-pull.cjs).
+  'localEditedAt',
 ]);
 
 // JSON con las claves ordenadas a cualquier profundidad: el mismo contenido da
@@ -309,7 +311,9 @@ async function pushTemplate(template) {
   const existing = await getFileMeta(file).catch(() => null);
   // Se sube la plantilla ENTERA (todo lo que la define viaja), menos los datos
   // de la pestaña de esta PC (id de tab, a que plantilla apunta).
-  const { temporal: _t, tabBacked: _tb, sourceTemplateId: _sti, ...paraSubir } = template;
+  const {
+    temporal: _t, tabBacked: _tb, sourceTemplateId: _sti, localEditedAt: _le, ...paraSubir
+  } = template;
   const tplPayload = JSON.stringify(paraSubir, null, 2);
   await putFile(
     file,

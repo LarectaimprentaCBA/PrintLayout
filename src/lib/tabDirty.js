@@ -11,3 +11,16 @@ export function asUserChange(partial) {
   if (!partial || typeof partial !== 'object' || !partial.template) return partial;
   return { ...partial, isDirty: true };
 }
+
+// "Tamaño de hoja" (customPaper) de la pestaña: elegir otra hoja es un cambio
+// del trabajo (viaja en el .pljob), así que marca "sin guardar". Elegir la que
+// ya estaba no cambia nada. → respuesta para updateActiveTab.
+export function customPaperChange(actual, nueva) {
+  const a = actual && actual.widthMm > 0 && actual.heightMm > 0 ? actual : null;
+  const n = nueva && nueva.widthMm > 0 && nueva.heightMm > 0
+    ? { widthMm: nueva.widthMm, heightMm: nueva.heightMm }
+    : null;
+  const igual = (!a && !n) || (a && n && a.widthMm === n.widthMm && a.heightMm === n.heightMm);
+  if (igual) return {};
+  return { customPaper: n, isDirty: true };
+}
