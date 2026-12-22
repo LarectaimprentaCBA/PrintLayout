@@ -53,7 +53,10 @@ import { repeatPdfPage } from './rotulos/repeatPages.js';
 import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
 import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js';
-import { regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper } from './lib/cutRegen.js';
+import {
+  regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper,
+  editGeometryShape, repackCarryFor, serpentineShapeNotice, shapeChangeExtras,
+} from './lib/cutRegen.js';
 import { pestanaConJob } from './lib/jobPaths.js';
 import { contourBorderSignature, createLatestWins, contourCarryFor, contourClearPatch } from './lib/contourSheet.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
@@ -127,7 +130,9 @@ import { rasterizePdfPages, renderPdfBytesToImages, rasterizePdfPagesAt } from '
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW, rotateFocalPoint90CW } from './lib/imageRotate.js';
-import { quarterTurnsForPose } from './lib/poseRotation.js';
+import {
+  quarterTurnsForPose, AUTO_ROTATED_MARK, BACK_EXTRA_TURNS, backsToTurn, turnedBackId, withTurnedBacks,
+} from './lib/poseRotation.js';
 import { puedeLlevarTexto } from './lib/fotoTexto.js';
 import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
@@ -1519,9 +1524,12 @@ export default function App() {
   // Aplica updates parciales a la plantilla de la tab activa (siempre es una
   // copia self-contained con id sintetico). Regenera cortes en base a
   // cutMarginMm + markMarginMm + cutShape. Si markMarginMm <= 0 sin cortes.
-  const handleUpdateTemporalTemplate = (updates) => {
+  const handleUpdateTemporalTemplate = (updatesIn) => {
     if (!activeTab?.template) return;
     const t0 = activeTab.template;
+    // Cambio de Forma con un "Corte lineal" dormido (no era Rect): se borra, así
+    // al pasar a Rect no aparece una guillotina que nadie pidió (ver cutRegen.js).
+    const updates = { ...(updatesIn || {}), ...shapeChangeExtras(t0, updatesIn) };
     const tocaCorte = Object.keys(updates || {}).some((k) => CUT_KEYS.includes(k));
     // En una plantilla de PDF, "Margen marcas" solo dice dónde buscar las marcas
     // que trae el PDF: se corrige sin rehacer el corte (es el del PDF).
@@ -1554,6 +1562,10 @@ export default function App() {
           + '¿Cambiar el corte?',
         )) return;
     }
+    // El corte continuo en S es solo para círculos: al cambiar la Forma se apaga
+    // (o vuelve) sin otra señal en el panel → aviso corto.
+    const avisoEnS = serpentineShapeNotice(t0, updates);
+    if (avisoEnS) setToast({ kind: 'info', text: avisoEnS });
     // Todo cambio de acá es del usuario: la pestaña queda "sin guardar" (M9.8).
     updateActiveTab((tab) => asUserChange(cambiarPlantilla(tab)));
     function cambiarPlantilla(tab) {
@@ -3233,7 +3245,7 @@ export default function App() {
     // GRILLA ÚNICA para todas las hojas (sobrantes = huecos, todas alineadas)
     // si los casilleros miden lo mismo; si no, cada hoja con los suyos.
     const seq = seqImgIds.map((id) => remap.get(id));
-    const { pages, cellMapping, numPages, perPage } = buildCutPages(pack.pages, seq);
+    const { pages, cellMapping, numPages, perPage, uniforme } = buildCutPages(pack.pages, seq);
 
     // Hereda el corte del template original.
     const markMarginMm = selected.markMarginMm ?? 0;
@@ -3243,9 +3255,12 @@ export default function App() {
     // decía "Contorno" pero cortaba los rectángulos de los casilleros y nunca se
     // recalculaba (auditoría M2.7).
     const contorno = contourCarryFor(selected);
+    // Grilla: pasan también el agujero, el radio de las puntas, el corte
+    // lineal, el borde blanco y Enteras/Rellenar (antes se perdían).
+    const ajustes = contorno || repackCarryFor(selected, { uniforme });
     const corte = contorno
       ? { cortes: [], cortesPorPagina: undefined }
-      : regenerateGridCuts({ celdas: pages[0]?.celdas ?? [], pages, cutShape: selected.cutShape ?? 'rect', cutMarginMm, markMarginMm });
+      : regenerateGridCuts({ ...ajustes, celdas: pages[0]?.celdas ?? [], pages, cutMarginMm, markMarginMm });
     const cortes = corte.cortes;
     const placed = seqImgIds.length;
     const name = `Por cantidad (${placed} copias · ${numPages} hoja${numPages === 1 ? '' : 's'})`;
@@ -3264,7 +3279,8 @@ export default function App() {
       markMarginMm,
       cutShape: selected.cutShape ?? 'rect',
       // Contorno: los mismos ajustes y el corte vacío (se traza con las fotos).
-      ...(contorno || {}),
+      // Grilla: agujero, radio, lineal, borde blanco y Enteras/Rellenar.
+      ...ajustes,
       doubleSided: false,
       singlePage: true,
       conQr: selected.conQr ?? false,
@@ -4273,10 +4289,9 @@ export default function App() {
     if (!base) return;
     // Rect elegido sobre una plantilla redondeada o de contorno: el editor no
     // conoce esas formas, se conservan (con su radio). Agujero, radio y forma
-    // por celda se respetan al rehacer el corte (antes se perdían).
-    const forma = (cutShape === 'rect' && (base.cutShape === 'rounded' || base.cutShape === 'contour'))
-      ? base.cutShape
-      : cutShape;
+    // por celda se respetan al rehacer el corte (antes se perdían). Redondeada
+    // con "Corte lineal" tildado queda Rect: el lineal es solo para Rect.
+    const forma = editGeometryShape(base.cutShape, cutShape, linearCut);
     const nueva = {
       ...base,
       pageWidthMm: paperWidthMm,
@@ -4409,28 +4424,59 @@ export default function App() {
   // posado NO rotaba → la tarjeta entraba "al revés" respecto al import normal).
   // role 'back' (posar frente/dorso): el dorso gira al revés que el frente para
   // quedar derecho al dar vuelta la hoja (ver poseRotation.js, auditoría M7.7).
+  // Gira una imagen (objeto completo) n cuartos de vuelta horarios.
+  const rotateImageQuarters = async (img, vueltas) => {
+    let actual = img;
+    for (let k = 0; k < vueltas; k++) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await rotateImageDataUrl90CW(actual.dataUrl);
+      actual = {
+        ...actual,
+        dataUrl: r.dataUrl,
+        width: r.width,
+        height: r.height,
+        faces: rotateFaces90CW(actual.faces, actual.width, actual.height),
+        focalPoint: rotateFocalPoint90CW(actual.focalPoint),
+        physicalSizeMm: actual.physicalSizeMm
+          ? { w: actual.physicalSizeMm.h, h: actual.physicalSizeMm.w }
+          : null,
+      };
+    }
+    return actual;
+  };
+
+  // "Posar frente y dorso" / "Juegos de cartas" con imágenes ya cargadas: un
+  // dorso que se giró al cargarlo (como frente) quedaba cabeza abajo al dar
+  // vuelta la hoja si su frente también se giró. Se posa una copia con la media
+  // vuelta que falta (ver poseRotation.js). Si algo falla, posa como antes.
+  const enderezarDorsos = async (cards) => {
+    const aGirar = backsToTurn(cards);
+    if (aGirar.length === 0) return cards;
+    try {
+      const fixed = new Map();
+      for (const img of aGirar) {
+        // eslint-disable-next-line no-await-in-loop
+        const g = await rotateImageQuarters(img, BACK_EXTRA_TURNS);
+        // Es un dorso: "aplicar a este PDF" de los frentes no lo toca.
+        fixed.set(img.id, {
+          ...g, id: turnedBackId(img.id), [AUTO_ROTATED_MARK]: false, ...(g.pdfRole ? { pdfRole: 'back' } : {}),
+        });
+      }
+      return withTurnedBacks(cards, fixed);
+    } catch (err) {
+      console.warn('No se pudo enderezar el dorso, poso como está:', err);
+      return cards;
+    }
+  };
+
   const autoRotateForTemplate = async (img, { role = 'front' } = {}) => {
     if (!selected || !img || !shouldAutoRotate(selected, img)) return { img, rotated: false };
     try {
-      const vueltas = quarterTurnsForPose(role, true);
-      let actual = img;
-      for (let k = 0; k < vueltas; k++) {
-        // eslint-disable-next-line no-await-in-loop
-        const r = await rotateImageDataUrl90CW(actual.dataUrl);
-        actual = {
-          ...actual,
-          dataUrl: r.dataUrl,
-          width: r.width,
-          height: r.height,
-          faces: rotateFaces90CW(actual.faces, actual.width, actual.height),
-          focalPoint: rotateFocalPoint90CW(actual.focalPoint),
-          physicalSizeMm: actual.physicalSizeMm
-            ? { w: actual.physicalSizeMm.h, h: actual.physicalSizeMm.w }
-            : null,
-        };
-      }
+      const actual = await rotateImageQuarters(img, quarterTurnsForPose(role, true));
       return {
-        img: actual,
+        // Girada como FRENTE: queda marcada para que, si después se posa de
+        // dorso, se enderece (ver poseRotation.js).
+        img: role === 'front' ? { ...actual, [AUTO_ROTATED_MARK]: true } : actual,
         rotated: true,
       };
     } catch (err) {
@@ -4633,6 +4679,9 @@ export default function App() {
           ? { w: img.physicalSizeMm.h, h: img.physicalSizeMm.w }
           : null,
         autoZoomed: false,
+        // Girada a mano: la orientación ya la eligió el usuario, el posado de
+        // frente/dorso no la corrige más.
+        [AUTO_ROTATED_MARK]: false,
       });
     } catch (err) {
       console.error('Rotación falló:', err);
@@ -6037,9 +6086,12 @@ export default function App() {
           open={poseFrontBackOpen}
           cellsPerPage={layout.cellsPerPage}
           initialImages={layout.images}
-          onConfirm={(cards) => {
-            const res = layout.applyFrontBackPairs(cards);
+          onConfirm={async (cardsIn) => {
+            const tplId = selected?.id;
             setPoseFrontBackOpen(false);
+            const cards = await enderezarDorsos(cardsIn);
+            if (!sigueEnPestana(tplId)) return;
+            const res = layout.applyFrontBackPairs(cards);
             setCurrentPage(0);
             layout.setSelectedCell(null);
             if (res) {
@@ -6056,9 +6108,12 @@ export default function App() {
           open={deckSetsOpen}
           cellsPerPage={layout.cellsPerPage}
           initialImages={layout.images}
-          onConfirm={(cards, info) => {
-            const res = layout.applyFrontBackPairs(cards);
+          onConfirm={async (cardsIn, info) => {
+            const tplId = selected?.id;
             setDeckSetsOpen(false);
+            const cards = await enderezarDorsos(cardsIn);
+            if (!sigueEnPestana(tplId)) return;
+            const res = layout.applyFrontBackPairs(cards);
             setCurrentPage(0);
             layout.setSelectedCell(null);
             if (res) {

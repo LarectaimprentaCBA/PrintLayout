@@ -58,11 +58,15 @@ console.log('\n2) Corte lineal: qué controles no se usan (M9.9)');
   // Confirmación de que de verdad no hacen nada: el corte sale igual.
   const r0 = JSON.stringify(regenerateGridCuts(base).cortes);
   const otros = [
-    { cutMarginMm: 3 }, { cutShape: 'circle' }, { cutShape: 'rounded', cornerRadiusMm: 4 },
+    { cutMarginMm: 3 }, { cornerRadiusMm: 4 },
     { troquel: { enabled: true, diameterMm: 4, fromTopMm: 5, dxMm: 0 } },
   ];
-  check('margen / forma / radio / agujero no cambian el corte lineal',
+  check('margen / radio / agujero no cambian el corte lineal',
     otros.every((o) => JSON.stringify(regenerateGridCuts({ ...base, ...o }).cortes) === r0));
+  // Con otra Forma el lineal ya no manda (tanda 3, punto 1: solo con Rect).
+  check('Círculo / Redond. con lineal tildado: el lineal se ignora',
+    [{ cutShape: 'circle' }, { cutShape: 'rounded', cornerRadiusMm: 4 }]
+      .every((o) => JSON.stringify(regenerateGridCuts({ ...base, ...o }).cortes) !== r0 && linearCutIgnores({ ...base, ...o }) === false));
 }
 
 console.log('\n3) "Adaptar a otra hoja" (M9.10)');
