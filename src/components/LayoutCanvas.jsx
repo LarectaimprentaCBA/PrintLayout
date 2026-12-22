@@ -11,6 +11,7 @@ import {
 } from '../lib/templates.js';
 import { safeZoneCuts } from '../lib/safeZone.js';
 import { cellsToCircleCuts } from '../lib/grid.js';
+import { linearCutIgnores } from '../lib/cutRegen.js';
 import { coverObjectPosition, coverCropRect, focalPoint } from '../lib/faceDetection.js';
 import { renderPdfPage1Preview, renderTagArtPreview, renderStickerSheetPreview } from '../lib/pdfPreview.js';
 import { mirrorCutsX, classifyTagCuts, normTagHole, tagBackPlacements } from '../lib/tagSheets.js';
@@ -855,8 +856,10 @@ export default function LayoutCanvas({
             {/* Tiradores para mover a mano el troquel interno (agujero). Uniforme
                 en toda la grilla: arrastrás cualquiera y se mueven todos. Solo en
                 grillas editables con troquel activo (no en plantillas de PDF). */}
+            {/* Con corte lineal el agujero no se corta (cutRegen.js): sin tirador. */}
             {onSetTroquelPos && template.temporal && !template.pdfBase64
               && template.troquel?.enabled && Number(template.troquel.diameterMm) > 0
+              && !linearCutIgnores(template)
               && (template.cutShape === 'contour'
                 ? (face !== 'back' ? contourPieces(template, currentPage ?? 0).filter((b) => b.w > template.troquel.diameterMm && b.h > template.troquel.diameterMm) : [])
                 : cells

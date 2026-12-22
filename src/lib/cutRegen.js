@@ -17,7 +17,10 @@ function cortesDeCeldas(celdas, next) {
   // mezclados), el corte se regenera POR CELDA respetando cada forma.
   const perCellShapes = celdas.some((c) => c.shape);
   const troquelOn = next.troquel && next.troquel.enabled && (Number(next.troquel.diameterMm) > 0);
-  const linearOn = next.linearCut === true;
+  // El corte lineal es SOLO para rectángulos: con otra forma se ignora (antes
+  // una plantilla vieja con "lineal" tildado y Forma Círculo/Redond. cortaba
+  // líneas rectas sobre las piezas redondas).
+  const linearOn = linearCutApplies(next);
   const serpentineOn = next.serpentineCut === true && shape === 'circle' && !perCellShapes;
   if (serpentineOn) {
     // Corte continuo de círculos pegados: dos ondas por fila. La pieza recién
@@ -54,17 +57,80 @@ const mismaLista = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * ¿El corte de esta hoja es el lineal (líneas de lado a lado) y por eso NO usa
- * Margen corte / Forma / Radio / Agujero? Mismo orden que cortesDeCeldas: el
- * corte en S gana (va con círculos) y "Contorno" no pasa por acá.
+ * Margen corte / Forma / Radio / Agujero? Mismo criterio que cortesDeCeldas:
+ * solo con Forma Rect (con Círculo / Redond. / Contorno el lineal no corta).
  * Lo usa el panel para mostrar esos controles apagados (auditoría M9.9).
  */
 export function linearCutIgnores(t) {
-  if (!t || t.linearCut !== true) return false;
-  const shape = t.cutShape ?? 'rect';
-  if (shape === 'contour') return false;
-  const perCellShapes = (t.celdas ?? []).some((c) => c.shape);
-  if (t.serpentineCut === true && shape === 'circle' && !perCellShapes) return false;
-  return true;
+  return linearCutApplies(t);
+}
+
+/**
+ * ¿El corte lineal manda en esta hoja? Solo con "Corte lineal" tildado Y forma
+ * Rectángulo. Con Círculo, Redondeado o Contorno el tilde queda guardado pero
+ * no corta (al volver a Rect vuelve). Mismo criterio que linearBleed.js.
+ */
+export function linearCutApplies(t) {
+  return !!t && t.linearCut === true && (t.cutShape ?? 'rect') === 'rect';
+}
+
+/**
+ * Cambio de Forma desde el panel: lo que hay que sumarle al cambio.
+ * Con el corte lineal activo la Forma está apagada, así que si llega un cambio
+ * de forma con "lineal" tildado es que estaba DORMIDO (plantilla vieja con
+ * Círculo, o Redond./Contorno): se borra, para que al pasar a Rect no aparezca
+ * de golpe un corte de guillotina que nadie pidió (y la Forma trabada).
+ */
+export function shapeChangeExtras(prev, updates) {
+  if (!prev || !updates || !('cutShape' in updates)) return {};
+  if (prev.linearCut === true && !linearCutApplies(prev)) return { linearCut: false };
+  return {};
+}
+
+/** Forma con la que queda una grilla al guardar "Editar medidas" (solo Rect/Círculo en el editor). */
+export function editGeometryShape(baseShape, cutShape, linearCut) {
+  // El editor no conoce Redond. ni Contorno: con Rect se conservan. Pero si se
+  // tildó "Corte lineal" (solo existe con Rect) y era redondeada, queda Rect:
+  // si no, el tilde no cortaba nada.
+  if (cutShape !== 'rect') return cutShape;
+  if (baseShape === 'contour') return 'contour';
+  if (baseShape === 'rounded') return linearCut ? 'rect' : 'rounded';
+  return cutShape;
+}
+
+/**
+ * Aviso al cambiar la Forma si eso apaga (o vuelve a prender) el corte continuo
+ * en S, que es solo para círculos. → texto del aviso o null.
+ */
+export function serpentineShapeNotice(prev, updates) {
+  if (!prev || prev.serpentineCut !== true || !updates || !('cutShape' in updates)) return null;
+  if ((prev.celdas ?? []).some((c) => c.shape)) return null; // medidas múltiples: no aplica
+  const antes = (prev.cutShape ?? 'rect') === 'circle';
+  const ahora = (updates.cutShape ?? 'rect') === 'circle';
+  if (antes && !ahora) {
+    return 'El corte continuo (en S) es solo para círculos: con esta forma cada pieza se corta por separado. Volviendo a Círculo se recupera.';
+  }
+  if (!antes && ahora) return 'Vuelve el corte continuo (en S) de los círculos.';
+  return null;
+}
+
+/**
+ * Qué ajustes de corte y de armado pasan de una hoja a la hoja NUEVA que arma
+ * "Cantidad por foto" (repackByQuantity) cuando NO es por contorno (esa usa
+ * contourCarryFor). Antes se perdían el agujero, el radio de las puntas, el
+ * corte lineal, el borde blanco y Enteras/Rellenar.
+ *   uniforme: si los casilleros nuevos miden todos lo mismo (buildCutPages).
+ *   El corte lineal solo pasa con casilleros iguales: con anchos mezclados las
+ *   líneas de lado a lado cruzarían las fotos de otras filas.
+ */
+const REPACK_KEYS = ['cornerRadiusMm', 'troquel', 'serpentineCut', 'linearOvercutMm',
+  'linearBleedMm', 'cellWhiteBorderMm', 'fitMode'];
+export function repackCarryFor(src, { uniforme = true } = {}) {
+  const out = { cutShape: src?.cutShape ?? 'rect' };
+  if (!src) return out;
+  for (const k of REPACK_KEYS) if (src[k] !== undefined) out[k] = src[k];
+  if (src.linearCut === true && uniforme) out.linearCut = true;
+  return out;
 }
 
 /**
