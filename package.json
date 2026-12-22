@@ -103,7 +103,13 @@
     "test:color-cola-local": "electron electron/color/__tests__/colaLocal.test.cjs",
     "test:quickprint-fotos-doble-faz": "node electron/quickprint/__tests__/fotosDobleFaz.test.cjs",
     "test:quickprint-fotos-fallidas": "node src/quickprint/__tests__/cargarFotos.test.mjs",
-    "test:quickprint-cambio-impresora": "node src/quickprint/__tests__/cambioImpresora.test.mjs"
+    "test:quickprint-cambio-impresora": "node src/quickprint/__tests__/cambioImpresora.test.mjs",
+    "test:fotos-bajada": "node electron/intake/__tests__/fotos-bajada.test.cjs",
+    "test:cortes-armado": "node src/lib/__tests__/cortesArmado.test.mjs",
+    "test:pestanas-guardado": "node src/lib/__tests__/pestanasGuardado.test.mjs",
+    "test:plantillas-compartidas": "node electron/__tests__/plantillasCompartidas.test.cjs",
+    "test:helper-papel": "node electron/__tests__/helperPapel.test.cjs",
+    "test:quickprint-gs-tope": "node electron/quickprint/__tests__/gsTope.test.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.1.0",
