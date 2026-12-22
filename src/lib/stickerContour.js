@@ -165,6 +165,17 @@ export function rotateContours90CW(sc) {
   }
 }
 
+/**
+ * Borde blanco (mm) que realmente lleva una celda: el pedido, acotado para que
+ * la foto nunca quede de tamaño cero. MISMA cuenta que exportPdf y
+ * imageBoxInCell (fixedShape.js).
+ */
+export function whiteBorderInCell(cell, borderMm) {
+  const b = Math.max(0, Number(borderMm) || 0)
+  if (!(b > 0) || !cell) return 0
+  return Math.min(b, Math.max(0, Math.min(cell.w, cell.h) / 2 - 0.2))
+}
+
 function closePoly(poly) {
   if (poly.length < 2) return poly
   const a = poly[0]
@@ -317,7 +328,12 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
     // GIRADA 90° (horario, como rotateImageDataUrl90CW del PDF) → el contorno
     // también. Antes iba sin girar y el corte no coincidía (auditoría G2.4).
     const rotada = cellNeedsRotation(cell, image, mixedOrientations)
-    const mapKey = `${imgId}:${contentKey}:${rotada ? 'R' : ''}:${cw}:${ch}:${bleedMm}:${includeHoles}:${smoothMm}:${clipShape}:${clipMarginMm}:${clipCornerRadiusMm}`
+    // Borde blanco: la foto se imprime ACHICADA dentro de la celda (el resto va
+    // en blanco), igual que en el PDF y la vista previa. El contorno se ubica
+    // sobre esa caja interior; antes iba sobre la celda entera y el corte quedaba
+    // más grande que el dibujo (auditoría M2.6).
+    const bordeMm = whiteBorderInCell(cell, image.frame?.whiteBorderMm ?? p.whiteBorderMm)
+    const mapKey = `${imgId}:${contentKey}:${rotada ? 'R' : ''}:${cw}:${ch}:${bleedMm}:${includeHoles}:${smoothMm}:${clipShape}:${clipMarginMm}:${clipCornerRadiusMm}:${bordeMm}`
     let base = mapCache.get(mapKey)
     if (!base) {
       // La celda se normaliza al origen para poder reusar el cálculo en todas las
@@ -327,7 +343,8 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
         { shape: clipShape, cutMarginMm: clipMarginMm, cornerRadiusMm: clipCornerRadiusMm },
       )
       const g = rotada ? rotateContours90CW(sc) : sc
-      base = contoursToCellCortes(g.contours, { x: 0, y: 0, w: cell.w, h: cell.h }, g.maskedW, g.maskedH, { bleedMm, includeHoles, smoothMm, clipPoly })
+      const caja = { x: bordeMm, y: bordeMm, w: cell.w - 2 * bordeMm, h: cell.h - 2 * bordeMm }
+      base = contoursToCellCortes(g.contours, caja, g.maskedW, g.maskedH, { bleedMm, includeHoles, smoothMm, clipPoly })
       mapCache.set(mapKey, base)
     }
     for (const poly of base) cortes.push(poly.map(([x, y]) => [x + cell.x, y + cell.y]))

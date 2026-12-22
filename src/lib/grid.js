@@ -29,8 +29,11 @@ export function computeGrid({
   }
   // n columnas: n*cellW + (n-1)*spacingX <= usableW
   // => n <= (usableW + spacingX) / (cellW + spacingX)
-  const cols = Math.max(0, Math.floor((usableW + spacingX) / (cellW + spacingX)));
-  const rows = Math.max(0, Math.floor((usableH + spacingY) / (cellH + spacingY)));
+  // Con una tolerancia de 0,01 mm: en un calce EXACTO (ej. 3 × 70 = 210) la
+  // cuenta en coma flotante da 2,9999… y se perdía una columna/fila (m7.12).
+  const TOL_MM = 0.01;
+  const cols = Math.max(0, Math.floor((usableW + spacingX + TOL_MM) / (cellW + spacingX)));
+  const rows = Math.max(0, Math.floor((usableH + spacingY + TOL_MM) / (cellH + spacingY)));
   if (cols === 0 || rows === 0) {
     return { cells: [], cols, rows };
   }
@@ -359,9 +362,22 @@ export function cellsToSerpentineCircleCuts(cells, { cutMarginMm = 0, segments =
 export function cutsForGridMode(cells, {
   cutShape = 'rect', cutMarginMm = 0, linearCut = false, serpentineCut = false, overcutMm = 1,
 } = {}) {
-  if (linearCut) return cellsToLinearCuts(cells, { overcutMm });
-  if (serpentineCut && cutShape === 'circle') return cellsToSerpentineCircleCuts(cells, { cutMarginMm });
+  const modo = gridCutModes({ cutShape, linearCut, serpentineCut });
+  if (modo.linearCut) return cellsToLinearCuts(cells, { overcutMm });
+  if (modo.serpentineCut) return cellsToSerpentineCircleCuts(cells, { cutMarginMm });
   return generateCuts(cells, { cutShape, cutMarginMm });
+}
+
+// Qué modos de corte valen con una forma: "Corte lineal" es solo para
+// rectángulos y "Corte continuo (en S)" solo para círculos. En el modal de la
+// grilla el tilde de la otra forma queda oculto: no puede seguir mandando
+// (auditoría M7.8).
+export function gridCutModes({ cutShape = 'rect', linearCut = false, serpentineCut = false } = {}) {
+  const circulo = cutShape === 'circle';
+  return {
+    linearCut: linearCut === true && !circulo,
+    serpentineCut: serpentineCut === true && circulo,
+  };
 }
 
 // Radio de esquina (mm) por tamaño de rótulo escolar. Única fuente de los radios

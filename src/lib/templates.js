@@ -225,6 +225,50 @@ export function hasCustomBackCells(template) {
   return Array.isArray(template?.celdasDorso) && template.celdasDorso.length > 0;
 }
 
+/**
+ * Dorso PROPIO (plantilla de PDF doble faz con su página de cajas del dorso):
+ * qué casillero del dorso cae DETRÁS de cada casillero del frente.
+ * → orden[i] = índice en celdasDorso del que está detrás de celdas[i], o null
+ *   si el orden ya coincide (o no se puede saber).
+ *
+ * Las cajas de las dos páginas se leen del PDF ordenadas de arriba a abajo y de
+ * izquierda a derecha. Con un posado asimétrico el dorso se dibuja espejado, así
+ * que la caja i del dorso NO es la que queda detrás de la caja i del frente
+ * (la de arriba a la izquierda del dorso está detrás de la de arriba a la
+ * DERECHA del frente). Posar frente y dorso por número de caja los cruzaba
+ * (auditoría M7.10). Se busca el espejo de cada caja del frente entre las del
+ * dorso: primero con el eje elegido en la plantilla y si no calza con el otro.
+ */
+export function backPairOrder(template, { tolMm = 1 } = {}) {
+  if (!hasCustomBackCells(template) || isMultiPage(template)) return null;
+  const front = template.celdas || [];
+  const back = template.celdasDorso;
+  if (!front.length || front.length !== back.length) return null;
+  const W = template.pageWidthMm;
+  const H = template.pageHeightMm;
+  const preferido = backMirrorAxis(template);
+  const ejes = [preferido, preferido === 'x' ? 'y' : 'x'];
+  const cerca = (a, b) => Math.abs(a.x - b.x) < tolMm && Math.abs(a.y - b.y) < tolMm
+    && Math.abs(a.w - b.w) < tolMm && Math.abs(a.h - b.h) < tolMm;
+  for (const eje of ejes) {
+    const espejo = mirrorCellsForBack(front, W, H, eje);
+    const usados = new Set();
+    const orden = [];
+    for (const m of espejo) {
+      let j = -1;
+      for (let k = 0; k < back.length; k++) {
+        if (!usados.has(k) && cerca(m, back[k])) { j = k; break; }
+      }
+      if (j < 0) break;
+      usados.add(j);
+      orden.push(j);
+    }
+    if (orden.length !== front.length) continue;
+    return orden.every((j, i) => j === i) ? null : orden;
+  }
+  return null;
+}
+
 // Cortes de UNA hoja. Si la plantilla trae cortes POR PÁGINA (cada hoja
 // distinta, ej. "medidas múltiples" multi-hoja) usa los de esa página; si no,
 // usa el corte único (el MISMO en todas las hojas: grillas, por-tamaño, etc.).

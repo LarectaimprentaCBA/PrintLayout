@@ -19,6 +19,60 @@ import { centerCellsInSheet } from './grid.js';
 //
 // Si multiPage=false y repeatToFill=true: una sola hoja ciclada (compat).
 
+/**
+ * Franja que se reserva arriba y abajo para el QR de corte al acomodar "por
+ * tamaño" (misma fórmula que la grilla rápida). Se suma al margen vertical del
+ * acomodo. 0 si la hoja no lleva QR.
+ */
+export function qrReserveMm({ conQr = false, qrBottomMm = 9.5, qrSizeMm = 8, marginY = 0 } = {}) {
+  if (!conQr) return 0;
+  const bottom = Number.isFinite(Number(qrBottomMm)) ? Number(qrBottomMm) : 9.5;
+  const size = Number.isFinite(Number(qrSizeMm)) ? Number(qrSizeMm) : 8;
+  return Math.max(0, bottom + size / 2 + 1 + 1 - (Number(marginY) || 0));
+}
+
+/**
+ * Receta del acomodo "por tamaño" de una plantilla (para re-acomodar con
+ * "Cantidad por foto"), o null si la plantilla no es de ese tipo.
+ * Las nuevas la traen en template.autoPack; las viejas (de antes de guardarla)
+ * se reconstruyen mirando las celdas: si todas comparten alto → 'alto'; si
+ * comparten ancho → 'ancho'. Márgenes/separación caen a los defaults del modal.
+ * Nunca son "por tamaño" (auditoría M7.6): las de medidas múltiples (sus
+ * casilleros son la receta, aunque coincidan en una medida), las de PDF, tags,
+ * rótulos ni las de casilleros con forma propia. Re-acomodarlas armaba una hoja
+ * nueva con la medida de cada FOTO y se perdían los casilleros.
+ */
+export function sizeRecipeOf(tpl) {
+  if (!tpl) return null;
+  if (tpl.autoPack?.mode === 'size' && tpl.autoPack.fixedValueMm > 0) {
+    return {
+      fixedDim: tpl.autoPack.fixedDim === 'ancho' ? 'ancho' : 'alto',
+      fixedValueMm: tpl.autoPack.fixedValueMm,
+      marginX: tpl.autoPack.marginX ?? 5,
+      marginY: tpl.autoPack.marginY ?? 5,
+      spacingX: tpl.autoPack.spacingX ?? 2,
+      spacingY: tpl.autoPack.spacingY ?? 2,
+    };
+  }
+  if (tpl.multiSize || tpl.pdfBase64 || tpl.tags || tpl.rotulos) return null;
+  // Detección para plantillas viejas: sólo si es un acomodo "por tamaño"
+  // (celdas de tamaños distintos que comparten UNA dimensión).
+  const cells = tpl.pages?.[0]?.celdas ?? tpl.celdas ?? [];
+  if (cells.length < 2) return null;
+  if (cells.some((c) => c && c.shape)) return null;
+  const round = (n) => Math.round(n * 100) / 100;
+  const hs = new Set(cells.map((c) => round(c.h)));
+  const ws = new Set(cells.map((c) => round(c.w)));
+  // Grilla uniforme (mismo w y h) = NO es "por tamaño" (es por cantidad/grilla).
+  if (hs.size === 1 && ws.size === 1) return null;
+  let fixedDim = null;
+  let fixedValueMm = null;
+  if (hs.size === 1) { fixedDim = 'alto'; fixedValueMm = cells[0].h; }
+  else if (ws.size === 1) { fixedDim = 'ancho'; fixedValueMm = cells[0].w; }
+  else return null;
+  return { fixedDim, fixedValueMm, marginX: 5, marginY: 5, spacingX: 2, spacingY: 2 };
+}
+
 export function packImagesByFixedDimension({
   images,           // [{ naturalWidth, naturalHeight }]
   fixedDim,         // 'alto' | 'ancho'

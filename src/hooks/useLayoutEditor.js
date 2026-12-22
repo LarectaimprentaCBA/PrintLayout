@@ -3,6 +3,7 @@ import {
   totalCells,
   cellsCountOnPage,
   fixedPageCount,
+  backPairOrder,
 } from '../lib/templates.js';
 import { distributeEvenly } from '../lib/grid.js';
 import { dbg } from '../lib/debugLog.js';
@@ -58,6 +59,15 @@ export function useLayoutEditor(template, face = 'front') {
   // En multi-page no aplica directamente; usamos cellsCountOnPage(pageIdx).
   // Para legacy, equivale a totalCells.
   const cellsPerPage = isMultiPage ? 0 : (template ? totalCells(template) : 0);
+  // Dorso propio de PDF con el posado espejado: qué casillero del dorso está
+  // detrás de cada uno del frente (null = el mismo número). Ver backPairOrder.
+  const backOrder = useMemo(() => backPairOrder(template), [template]);
+  // Lugar del dorso de la tarjeta que ocupa el lugar `i` del frente.
+  const backSlotFor = useCallback((i) => {
+    if (!backOrder || cellsPerPage === 0) return i;
+    const pagina = Math.floor(i / cellsPerPage);
+    return pagina * cellsPerPage + (backOrder[i % cellsPerPage] ?? (i % cellsPerPage));
+  }, [backOrder, cellsPerPage]);
   // total: en multi-page es la suma de celdas en todas las paginas; en legacy
   // es el largo del array que queremos inicializar (= celdas de 1 hoja).
   const totalCellsCount = template ? totalCells(template) : 0;
@@ -899,7 +909,9 @@ export function useLayoutEditor(template, face = 'front') {
       const back = Array(want).fill(null);
       for (let i = 0; i < cards.length; i++) {
         front[i] = cards[i]?.front?.id ?? null;
-        back[i] = cards[i]?.back?.id ?? null;
+        // El dorso va en el casillero que queda DETRÁS (con dorso propio de PDF
+        // espejado no es el mismo número: auditoría M7.10).
+        back[backSlotFor(i)] = cards[i]?.back?.id ?? null;
       }
       // Set directo de los 3 estados (React los batchea => un solo snapshot).
       // Sincronizamos los refs ANTES del setState para que un append/removeImage
@@ -912,7 +924,7 @@ export function useLayoutEditor(template, face = 'front') {
       setSelectedCell(null);
       return { cards: cards.length, pages: Math.ceil(cards.length / cellsPerPage) };
     },
-    [isMultiPage, cellsPerPage],
+    [isMultiPage, cellsPerPage, backSlotFor],
   );
 
   // AGREGA al mazo ya posado (no reemplaza) APROVECHANDO EL ESPACIO LIBRE: toma
@@ -932,7 +944,7 @@ export function useLayoutEditor(template, face = 'front') {
       const existing = [];
       for (let i = 0; i < len; i++) {
         const fi = f[i] ?? null;
-        const bi = b[i] ?? null;
+        const bi = b[backSlotFor(i)] ?? null;
         if (fi == null && bi == null) continue; // saca huecos (compacta)
         existing.push({ front: fi ? imgMap.get(fi) : null, back: bi ? imgMap.get(bi) : null });
       }
@@ -946,7 +958,7 @@ export function useLayoutEditor(template, face = 'front') {
         totalCards: res.cards,
       };
     },
-    [isMultiPage, cellsPerPage, images, applyFrontBackPairs],
+    [isMultiPage, cellsPerPage, images, applyFrontBackPairs, backSlotFor],
   );
 
   const clearCell = useCallback(
