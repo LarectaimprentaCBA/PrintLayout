@@ -222,7 +222,7 @@ console.log('\n6) m6.8 — girar gira el enfoque');
   check('cuatro giros = como estaba', cerca(p.x, 0.3, 1e-9) && cerca(p.y, 0.7, 1e-9));
   check('sin enfoque manual queda sin enfoque', rotateFocalPoint90CW(null) === null && rotateFocalPoint90CW(undefined) === null);
   const app = fs.readFileSync(path.join(REPO, 'src', 'App.jsx'), 'utf8');
-  check('"Girar" de la imagen y el giro automático lo usan', (app.match(/focalPoint: rotateFocalPoint90CW\(img\.focalPoint\)/g) || []).length === 2);
+  check('"Girar" de la imagen y el giro automático lo usan', (app.match(/focalPoint: rotateFocalPoint90CW\((?:img|actual)\.focalPoint\)/g) || []).length === 2);
 }
 
 console.log(`\nRESULTADO: ${pass} OK, ${fail} FALLAS`);
