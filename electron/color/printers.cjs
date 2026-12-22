@@ -4,6 +4,7 @@
 // Colas WSD/IPP sin IP → null (se asigna a mano por PC, ver store.getManualIp).
 'use strict';
 const { spawn } = require('child_process');
+const { conSalidaUtf8, juntarTexto } = require('../powershell-utf8.cjs');
 
 // `IP` = la IP de verdad, la que Windows expone en el puerto. `IPAnotada` = la
 // que el monitor de EpsonNet se guardó en el registro: esas colas NO le dicen a
@@ -34,16 +35,18 @@ let cache = null;
 let cacheAt = 0;
 const TTL = 30000;
 
-function runPs() {
+// `script` solo para las pruebas (un listado inventado con acentos y eñes).
+// La salida se pide en UTF-8: con la de la consola, una cola con acento llegaba
+// rota y no coincidía con la de verdad (auditoría M8.7).
+function runPs(script = PS) {
   return new Promise((resolve) => {
-    let out = '', err = '';
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS], { windowsHide: true });
-    p.stdout.on('data', (d) => { out += d; });
-    p.stderr.on('data', (d) => { err += d; });
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', conSalidaUtf8(script)], { windowsHide: true });
+    const out = juntarTexto(p.stdout);
+    p.stderr.on('data', () => {});
     p.on('error', () => resolve({ ok: false, printers: [], error: 'no se pudo listar impresoras' }));
     p.on('close', () => {
       try {
-        const t = out.trim();
+        const t = out().trim();
         if (!t) return resolve({ ok: true, printers: [] });
         let arr = JSON.parse(t);
         if (!Array.isArray(arr)) arr = [arr];
@@ -98,12 +101,27 @@ function resolveFromCache(deviceName, manualIp = {}) {
   return null;
 }
 
+// Lo que el listado en caché sabe de una cola, sin lanzar PowerShell.
+// { conocida:false } = no está en la caché (todavía no se listó, o es nueva).
+// { conocida:true, ip:null } = está y NO tiene IP (USB, Imprimir en PDF, WSD):
+// ahí no hace falta preguntarle a PowerShell, y esperar esa respuesta era lo
+// que a veces se pasaba de tiempo y avisaba un fallo que no era (M8.5).
+function enCache(deviceName) {
+  if (!deviceName || !cache || !cache.ok || !Array.isArray(cache.printers)) return { conocida: false, ip: null, port: '' };
+  const found = cache.printers.find((p) => p.name === deviceName);
+  if (!found) return { conocida: false, ip: null, port: '' };
+  return { conocida: true, ip: found.ip || null, port: found.port || '' };
+}
+
 // Resuelve UNA sola cola con PowerShell, con límite de tiempo.
 // Devuelve { ip, timedOut }. La distinción importa: `ip: null, timedOut: false`
 // quiere decir "esa cola NO tiene IP" (una impresora USB, o Imprimir en PDF), y
 // eso no es un fallo — avisar ahí sería una alarma falsa.
-// Rápido porque consulta una sola impresora (no enumera todas).
-function resolveOneQueue(deviceName, manualIp = {}, timeoutMs = 900) {
+// Rápido porque consulta una sola impresora (no enumera todas). Aun así tarda
+// 600-700 ms solo en arrancar PowerShell, más en una PC ocupada: con 900 ms de
+// tope se pasaba seguido (M8.5). El tope por defecto deja margen.
+const TOPE_UNA_COLA_MS = 2500;
+function resolveOneQueue(deviceName, manualIp = {}, timeoutMs = TOPE_UNA_COLA_MS) {
   if (!deviceName) return Promise.resolve({ ip: null, timedOut: false });
   if (manualIp && manualIp[deviceName]) return Promise.resolve({ ip: manualIp[deviceName], timedOut: false });
   const q = String(deviceName).replace(/'/g, "''");
@@ -134,4 +152,7 @@ if ($ip) { Write-Output $ip }
   });
 }
 
-module.exports = { list, resolveIp, refresh, resolveFromCache, resolveOneQueue };
+// Solo para las pruebas: poner un listado en la caché sin correr PowerShell.
+function _setCache(v) { cache = v; cacheAt = v ? Date.now() : 0; }
+
+module.exports = { list, resolveIp, refresh, resolveFromCache, resolveOneQueue, enCache, runPs, TOPE_UNA_COLA_MS, _setCache };

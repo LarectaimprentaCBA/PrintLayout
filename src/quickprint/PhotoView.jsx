@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { PHOTO_SIZES, computeLayout } from './photoLayout.js';
 import { loadPhoto } from './loadPhoto.js';
+import { cargarFotos, avisoFallidas } from './cargarFotos.js';
 import { renderSheetToCanvas, canvasToPngArrayBuffer, planSheets } from './sheetRender.js';
 import CorreccionColor, { useCorreccionColor } from './ColorCorreccion.jsx';
 
@@ -9,6 +10,9 @@ const PRINT_DPI = 240;
 
 export default function PhotoView({ files, deviceName, pageInfo, busy, setBusy, onDone, onCancel, hasPdfQueue }) {
   const [photos, setPhotos] = useState([]);
+  // Las que no se pudieron abrir: se avisa cuántas y cuáles ANTES de imprimir
+  // (antes se salteaban calladas y salían menos fotos de las pedidas).
+  const [fallidas, setFallidas] = useState([]);
   const [progress, setProgress] = useState({ done: 0, total: files.length });
   const [loading, setLoading] = useState(true);
   const [sizeKey, setSizeKey] = useState('10x15');
@@ -29,27 +33,19 @@ export default function PhotoView({ files, deviceName, pageInfo, busy, setBusy, 
     let dead = false;
     setLoading(true);
     (async () => {
-      const out = [];
-      const listas = cargadasRef.current;
-      for (let i = 0; i < files.length; i++) {
-        const ruta = files[i]?.path;
-        let p = ruta ? listas.get(ruta) : null;
-        if (!p) {
-          try {
-            p = await loadPhoto(files[i], { detectarCaras: true });
-            if (ruta && p) listas.set(ruta, p);
-          } catch (err) {
-            console.warn('[quickprint] no se pudo cargar', files[i]?.name, err);
-          }
-          if (dead) return;
-          await new Promise((r) => setTimeout(r, 0));
-          if (dead) return;
-        }
-        if (p) out.push(p);
-        setProgress({ done: i + 1, total: files.length });
-      }
-      if (dead) return;
-      setPhotos(out);
+      const r = await cargarFotos(files, {
+        cargar: async (f) => {
+          try { return await loadPhoto(f, { detectarCaras: true }); }
+          catch (err) { console.warn('[quickprint] no se pudo cargar', f?.name, err); throw err; }
+        },
+        cache: cargadasRef.current,
+        alAvanzar: (done, total) => setProgress({ done, total }),
+        cancelado: () => dead,
+        ceder: () => new Promise((res) => setTimeout(res, 0)),
+      });
+      if (dead || r.cancelado) return;
+      setPhotos(r.fotos);
+      setFallidas(r.fallidas);
       setLoading(false);
     })();
     return () => { dead = true; };
@@ -192,6 +188,11 @@ export default function PhotoView({ files, deviceName, pageInfo, busy, setBusy, 
             {medidaFoto && <> · cada foto {medidaFoto}</>}
           </div>
         )}
+        {!loading && fallidas.length > 0 && (
+          <div style={warnBox} data-aviso="fotos-fallidas" title={fallidas.map((f) => `${f.name}${f.motivo ? ` (${f.motivo})` : ''}`).join('\n')}>
+            ⚠ {avisoFallidas(fallidas)}
+          </div>
+        )}
         <div style={previewBox}>
           <canvas
             ref={previewRef}
@@ -263,6 +264,10 @@ export default function PhotoView({ files, deviceName, pageInfo, busy, setBusy, 
   );
 }
 
+const warnBox = {
+  background: '#3b2a12', color: '#fbbf24', border: '1px solid #6b4e1a',
+  borderRadius: 6, padding: '8px 10px', fontSize: 12,
+};
 const previewBox = {
   flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
   background: '#15181d', borderRadius: 8, padding: 10,

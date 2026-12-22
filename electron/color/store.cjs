@@ -176,7 +176,8 @@ function hasAnyActive() {
 
 // Devuelve la calibración ACTIVA cuya impresora a corregir tiene esa IP (o null).
 // `deviceName` = la cola por la que se está imprimiendo, para el chequeo de abajo.
-function getActiveForIp(ip, deviceName) {
+// `port` = el puerto de Windows de esa cola, si se sabe.
+function getActiveForIp(ip, deviceName, port) {
   if (!ip) return null;
   const data = readAll();
   // Si por datos viejos quedaron dos activas, gana la más nueva (no la primera de la lista).
@@ -184,9 +185,19 @@ function getActiveForIp(ip, deviceName) {
   if (!cal) return null;
   // Si esa misma IP ya está asignada a mano a OTRA cola, no corregimos acá: las
   // IPs se reciclan, y corregir la máquina equivocada es peor que no corregir.
+  // Salvo que se sepa que ESTA cola es esa máquina: la calibración se hizo
+  // imprimiendo por esta misma cola (o este mismo puerto), o la cola asignada a
+  // mano sale por el mismo puerto que esta. Una Ricoh con dos colas (una WSD
+  // asignada a mano y otra por IP) perdía la corrección en la de IP (m8.12).
+  const cp = cal.correctPrinter || {};
+  const estaColaEsEsa = (cp.queue && cp.queue === deviceName) || (port && cp.port && cp.port === port);
+  if (estaColaEsEsa) return cal;
   for (const [q, rec] of Object.entries(data.manualPrinter)) {
     if (q === deviceName) continue;
-    if (rec.ip && rec.ip === ip) return null;
+    if (rec.ip && rec.ip === ip) {
+      if (port && rec.port && rec.port === port) continue;
+      return null;
+    }
   }
   return cal;
 }

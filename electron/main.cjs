@@ -37,6 +37,8 @@ const { buscarPrintHelper, MSG_SIN_HELPER } = require('./helper-path.cjs');
 const qrcutConfig = require('./qrcut/config-store.cjs');
 const quickPrint = require('./quickprint/service.cjs');
 const revistaMaker = require('./revistamaker.cjs');
+const { correrPsJson } = require('./powershell-utf8.cjs');
+const salida = require('./salida.cjs');
 
 autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
@@ -243,9 +245,37 @@ function openJobFileInRenderer(filePath) {
   else send();
 }
 
-// Cierre REAL (menú "Salir"). Avisa si hay cambios sin guardar (que igual se
-// auto-guardan y restauran al reabrir). Cancelar → sigue viva en la bandeja.
-function quitApp() {
+// ¿Hay un corte, el portero o una impresión en curso? Si hay, pregunta (con la
+// ventana a la vista). true = seguir con la salida. Ver salida.cjs.
+function confirmarSiHayTrabajoEnCurso(accion) {
+  let enCurso = [];
+  try {
+    enCurso = salida.trabajosEnCurso({ qr: qrCutServer.getStatus(), impresiones: printCore.impresionesEnCurso() });
+  } catch (_) { enCurso = []; }
+  if (!enCurso.length) return true;
+  appendDebugLog(`[salir] ${accion} con trabajo en curso: ${enCurso.join(' | ')}`);
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (win) showMainWindow();
+  const opciones = salida.cartelEnCurso(enCurso, accion);
+  const choice = win ? dialog.showMessageBoxSync(win, opciones) : dialog.showMessageBoxSync(opciones);
+  return choice === 0;
+}
+
+// Antes de cerrar: que el renderer guarde YA lo que tenía esperando los 800 ms
+// del auto-guardado (pestañas y su trabajo). Con tope: si no contesta, se sale igual.
+async function guardarPendienteAntesDeSalir() {
+  const r = await salida.pedirGuardadoYEsperar(mainWindow, 3000);
+  if (r !== 'listo') appendDebugLog(`[salir] guardado pendiente: ${r}`);
+}
+
+let saliendo = false;
+
+// Cierre REAL (menú "Salir"). Avisa si hay algo en curso (corte, portero,
+// impresión) y si hay cambios sin guardar (que igual se auto-guardan y
+// restauran al reabrir). Cancelar → sigue viva en la bandeja.
+async function quitApp() {
+  if (saliendo) return;
+  if (!confirmarSiHayTrabajoEnCurso('salir')) return;
   if (dirtyTabCount > 0 && mainWindow && !mainWindow.isDestroyed()) {
     showMainWindow();
     const choice = dialog.showMessageBoxSync(mainWindow, {
@@ -260,6 +290,8 @@ function quitApp() {
     });
     if (choice !== 0) return; // Cancelar → no salir
   }
+  saliendo = true;
+  try { await guardarPendienteAntesDeSalir(); } catch (_) { /* se sale igual */ }
   app.isQuitting = true;
   app.quit();
 }
@@ -1753,49 +1785,23 @@ function dataUrlToBuffer(dataUrl) {
 // elige cual usar desde nuestro PrintModal y nunca abrimos el dialogo nativo
 // de Windows — eso evita que cualquier toqueteo a Preferencias del driver
 // quede como default del sistema.
+// La salida se lee en UTF-8 (powershell-utf8.cjs): con la de la consola, una
+// cola con acento o eñe llegaba rota y no se podía usar (auditoría M8.7).
 ipcMain.handle('print:list-printers', async () => {
-  return new Promise((resolve) => {
-    const proc = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        "Get-CimInstance -ClassName Win32_Printer | Select-Object Name, Default | ConvertTo-Json -Compress",
-      ],
-      { windowsHide: true },
-    );
-    let stdout = '';
-    let stderr = '';
-    proc.stdout.on('data', (d) => { stdout += d.toString('utf-8'); });
-    proc.stderr.on('data', (d) => { stderr += d.toString('utf-8'); });
-    proc.on('error', (err) => resolve({ ok: false, error: err.message, printers: [] }));
-    proc.on('close', () => {
-      try {
-        const raw = stdout.trim();
-        if (!raw) {
-          resolve({ ok: true, printers: [] });
-          return;
-        }
-        const parsed = JSON.parse(raw);
-        const list = Array.isArray(parsed) ? parsed : [parsed];
-        const printers = list
-          .filter((p) => p && p.Name)
-          .map((p) => ({
-            name: p.Name,
-            displayName: p.Name,
-            isDefault: !!p.Default,
-          }));
-        resolve({ ok: true, printers });
-      } catch (err) {
-        resolve({
-          ok: false,
-          error: `No se pudo parsear lista de impresoras: ${err.message}. ${stderr}`,
-          printers: [],
-        });
-      }
-    });
-  });
+  const r = await correrPsJson('Get-CimInstance -ClassName Win32_Printer | Select-Object Name, Default | ConvertTo-Json -Compress');
+  if (!r.ok) {
+    return { ok: false, error: `No se pudo leer la lista de impresoras: ${r.error}. ${r.stderr || ''}`.trim(), printers: [] };
+  }
+  if (r.data == null) return { ok: true, printers: [] };
+  const list = Array.isArray(r.data) ? r.data : [r.data];
+  const printers = list
+    .filter((p) => p && p.Name)
+    .map((p) => ({
+      name: p.Name,
+      displayName: p.Name,
+      isDefault: !!p.Default,
+    }));
+  return { ok: true, printers };
 });
 
 // Path del DEVMODE guardado por PrintLayout para una impresora dada. Lo
@@ -2258,6 +2264,13 @@ ipcMain.handle('color:sync-pull', async () => {
   } catch (err) { return { ok: false, error: err.message, added: 0, updated: 0, removed: 0, idsTocados: [] }; }
 });
 
+// Versión (o true) del instalador que electron-updater terminó de bajar en esta
+// sesión. Hasta entonces "Reiniciar e instalar" no puede hacer nada: antes se
+// apretaba durante la descarga y la app quedaba marcada como "cerrándose" sin
+// cerrarse, y la X ya no la escondía sino que cerraba la ventana: quedaba en la
+// bandeja sin ventana (auditoría M8.4).
+let actualizacionLista = null;
+
 function setupAutoUpdate(parentWin) {
   // Solo en builds packaged: en dev no hay app-update.yml.
   if (!app.isPackaged) return;
@@ -2278,6 +2291,7 @@ function setupAutoUpdate(parentWin) {
     });
   });
   autoUpdater.on('update-downloaded', (info) => {
+    actualizacionLista = info?.version || true;
     parentWin?.webContents.send('updater:status', {
       kind: 'ready',
       version: info?.version,
@@ -2295,13 +2309,30 @@ function setupAutoUpdate(parentWin) {
   setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
 }
 
-ipcMain.handle('updater:install-now', () => {
+ipcMain.handle('updater:install-now', async () => {
   if (!app.isPackaged) return { ok: false, error: 'Solo en builds instalados.' };
+  if (!actualizacionLista) {
+    return { ok: false, noLista: true, error: 'La actualización todavía se está descargando. Cuando esté lista aparece el cartel amarillo para reiniciar.' };
+  }
+  if (saliendo) return { ok: true };
+  if (!confirmarSiHayTrabajoEnCurso('actualizar')) return { ok: false, canceled: true };
+  saliendo = true;
+  // Lo último que se tocó (todavía en los 800 ms del auto-guardado) va al disco.
+  try { await guardarPendienteAntesDeSalir(); } catch (_) { /* se sigue igual */ }
   // El usuario YA aceptó actualizar: marcamos cierre real (app.isQuitting) para
   // que el 'close' de la ventana NO la esconda en la bandeja y el instalador
-  // pueda reemplazar la app. El trabajo en curso igual queda auto-guardado.
+  // pueda reemplazar la app.
   app.isQuitting = true;
   autoUpdater.quitAndInstall();
+  // Si no pudo lanzar el instalador (se borró, el antivirus), electron-updater
+  // no cierra y deja quitAndInstallCalled en false: volvemos a la normalidad
+  // para que la X siga escondiendo en la bandeja en vez de dejarla sin ventana.
+  if (!salida.instaladorLanzado(autoUpdater)) {
+    app.isQuitting = false;
+    saliendo = false;
+    appendDebugLog('[update] quitAndInstall no lanzó el instalador');
+    return { ok: false, error: 'No se pudo abrir el instalador de la actualización. Cerrá la app con "Salir" (bandeja) y se instala sola.' };
+  }
   return { ok: true };
 });
 
@@ -2327,14 +2358,11 @@ ipcMain.handle('updater:check-now', async () => {
     const actual = app.getVersion();
     const pend = pendingUpdateInfo();
     const version = r?.updateInfo?.version || pend?.version || null;
-    return {
-      ok: true,
-      version,
-      actual,
-      // true = el instalador ya está bajado y se puede reiniciar e instalar ya.
-      lista: !!pend && !!pend.version && pend.version !== actual,
-      hayNueva: !!version && version !== actual,
-    };
+    // lista = el instalador ya está bajado Y electron-updater lo tiene (si no,
+    // "Reiniciar e instalar" no puede lanzarlo). Si solo está el archivo de otra
+    // sesión, el chequeo de recién lo valida y enseguida avisa 'ready'.
+    const { lista, bajando, hayNueva } = salida.estadoActualizacion({ descargada: actualizacionLista, version, actual });
+    return { ok: true, version, actual, lista, bajando, hayNueva };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
