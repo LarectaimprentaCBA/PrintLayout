@@ -858,7 +858,7 @@ async function processDobbleOrder(cfg, order) {
 // Pedido de CATÁLOGO (mazo NUESTRO, ej. el mundialista): el PDF ya está armado.
 // NO baja receta/caja ni pasa por el renderer: copia el PDF local mapeado
 // (mazo_id → archivo) a la carpeta de salida con el nombre
-// "PR-<presupuesto> - <mazo>.pdf" y marca procesado en el acto. El mapa lo
+// "PR-<presupuesto> - <mazo> (pedido <id>).pdf" y marca procesado en el acto. El mapa lo
 // configura Mariano en el panel de Pedidos (dobbleMazoPdfMap).
 async function processCatalogoOrder(cfg, order) {
   const id = String(order.id);
@@ -869,7 +869,9 @@ async function processCatalogoOrder(cfg, order) {
   if (!src) throw new Error(`No hay PDF configurado para el mazo "${order.mazo_id}" (mapá mazo→PDF en Pedidos).`);
   if (!fs.existsSync(src)) throw new Error(`El PDF configurado no existe: ${src}`);
 
-  const dest = path.join(outDir, savePdf.dobblePdfFileName(order.numero_presupuesto, order.nombre_mazo));
+  // Con el id del pedido en el nombre: dos pedidos del mismo mazo en el mismo
+  // presupuesto son dos PDF (si no, el segundo pisaba al primero).
+  const dest = path.join(outDir, savePdf.dobblePdfFileName(order.numero_presupuesto, order.nombre_mazo, id));
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
   // copyFileSync hereda la fecha del PDF original: la piso con "ahora" para que

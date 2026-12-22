@@ -39,17 +39,49 @@ function writePdfSilent(filePath, bytes) {
 }
 
 // Nombre de archivo seguro para Windows a partir del presupuesto + nombre del
-// mazo: "PR-<numero> - <nombre>.pdf". Sólo saca los caracteres inválidos de
-// Windows; conserva espacios y guiones del formato pedido.
+// mazo: "PR-<numero> - <nombre> (pedido <id>).pdf". Sólo saca los caracteres
+// inválidos de Windows; conserva espacios y guiones del formato pedido.
 const INVALID_WIN = /[<>:"/\\|?*]/g;
-function dobblePdfFileName(numeroPresupuesto, nombreMazo) {
+
+// " (pedido <id>)": el id del pedido en la web, que es único. Va en el nombre
+// de TODOS los PDF de pedidos web porque el presupuesto + el nombre se repiten
+// (dos pedidos del mismo cliente en el mismo presupuesto): sin el id, el
+// segundo pisaba el PDF del primero sin avisar y se imprimía uno solo. El mismo
+// pedido armado de nuevo da el mismo nombre → reemplaza su propio PDF. Va
+// siempre al final y nunca se corta (si se cortara, dos ids podrían quedar
+// iguales). Sin id (no debería pasar) queda el nombre de antes.
+function sufijoPedido(pedidoId) {
+  const t = String(pedidoId == null ? '' : pedidoId).replace(INVALID_WIN, '_').replace(/\s+/g, ' ').trim();
+  return t ? ` (pedido ${t})` : '';
+}
+
+function dobblePdfFileName(numeroPresupuesto, nombreMazo, pedidoId) {
   const clean = (s, fallback) => {
     const t = String(s == null ? '' : s).replace(INVALID_WIN, '_').replace(/\s+/g, ' ').trim();
     return t || fallback;
   };
   const pr = clean(numeroPresupuesto, 'sin-presupuesto');
   const nombre = clean(nombreMazo, 'Mazo Dobble');
-  return `PR-${pr} - ${nombre}.pdf`.slice(0, 180);
+  const suf = sufijoPedido(pedidoId);
+  return `PR-${pr} - ${nombre}`.slice(0, Math.max(0, 180 - suf.length - 4)) + `${suf}.pdf`;
+}
+
+// Guarda el PDF de un pedido busca2 en `dir` sin diálogo (lo que hace el main
+// con 'dobble:save-pdf-silent'). Nunca lanza: { ok, path, fileName, size } o
+// { ok: false, error }. `size` es el tamaño real en disco: la pantalla lo usa
+// para verificar que el PDF quedó guardado y pesa > 0 antes de darlo por hecho.
+function saveDobblePdf(dir, numeroPresupuesto, nombreMazo, bytes, pedidoId) {
+  try {
+    if (!dir) return { ok: false, error: 'Falta la carpeta de salida.' };
+    const fileName = dobblePdfFileName(numeroPresupuesto, nombreMazo, pedidoId);
+    const filePath = path.join(dir, fileName);
+    writePdfSilent(filePath, bytes);
+    let size = 0;
+    try { size = fs.statSync(filePath).size; } catch (_) { /* best-effort */ }
+    return { ok: true, path: filePath, fileName, size };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 // Cantidad de planchas iguales de un pedido de rótulos (columna `cantidad` de
@@ -83,10 +115,11 @@ function mostrarCantidad(v) {
   return 'no es un número';
 }
 
-// Nombre de archivo del PDF de un pedido de rótulos: "PR-<numero> - <nombre>.pdf"
-// (mismo formato que Dobble; sólo cambia el fallback del nombre). Con más de
-// una plancha suma " x<N>" antes del .pdf, para que se vea al imprimir.
-function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1) {
+// Nombre de archivo del PDF de un pedido de rótulos:
+// "PR-<numero> - <nombre> (pedido <id>).pdf" (mismo formato que Dobble; sólo
+// cambia el fallback del nombre). Con más de una plancha suma " x<N>" después
+// del nombre, para que se vea al imprimir: "PR-701 - Juan x3 (pedido 1931).pdf".
+function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1, pedidoId) {
   const clean = (s, fallback) => {
     const t = String(s == null ? '' : s).replace(INVALID_WIN, '_').replace(/\s+/g, ' ').trim();
     return t || fallback;
@@ -94,16 +127,17 @@ function rotuloPdfFileName(numeroPresupuesto, nombre, cantidad = 1) {
   const pr = clean(numeroPresupuesto, 'sin-presupuesto');
   const nom = clean(nombre, 'Rotulos');
   const extra = Number.isInteger(cantidad) && cantidad > 1 ? ` x${cantidad}` : '';
-  return `PR-${pr} - ${nom}`.slice(0, 180 - extra.length - 4) + `${extra}.pdf`;
+  const suf = sufijoPedido(pedidoId);
+  return `PR-${pr} - ${nom}`.slice(0, Math.max(0, 180 - extra.length - suf.length - 4)) + `${extra}${suf}.pdf`;
 }
 
 // Guarda el PDF de un pedido de rótulos en `dir` sin diálogo (lo que hace el
 // main con 'intake:save-rotulo-pdf'). Nunca lanza: devuelve { ok, path,
 // fileName } o { ok: false, error, code } con el código fijo del motivo.
-function saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad) {
+function saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad, pedidoId) {
   try {
     if (!dir) return { ok: false, error: 'Falta la carpeta de salida.', code: 'SIN_CARPETA' };
-    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad);
+    const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad, pedidoId);
     const filePath = path.join(dir, fileName);
     writePdfSilent(filePath, bytes);
     return { ok: true, path: filePath, fileName };
@@ -113,5 +147,6 @@ function saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad) {
 }
 
 module.exports = {
-  writePdfSilent, dobblePdfFileName, rotuloPdfFileName, saveRotuloPdf, validarCantidadRotulo, ROTULO_CANTIDAD_MAX,
+  writePdfSilent, sufijoPedido, dobblePdfFileName, saveDobblePdf, rotuloPdfFileName, saveRotuloPdf,
+  validarCantidadRotulo, ROTULO_CANTIDAD_MAX,
 };

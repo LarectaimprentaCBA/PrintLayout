@@ -88,21 +88,81 @@ function remove(id) {
   return { ok: true };
 }
 
-// Activa/desactiva. Al activar, desactiva las demás de la MISMA impresora (misma IP a corregir).
+// ── Una sola activa por impresora ───────────────────────────────────────────
+// ¿Corrigen la MISMA impresora? Misma IP a corregir, o misma cola de esta PC (la
+// Epson cambia de IP pero la cola sigue siendo la misma máquina). La cola solo la
+// tienen las hechas en esta PC: las que bajan del sync vienen nada más con la IP.
+function mismaImpresora(a, b) {
+  const pa = (a && a.correctPrinter) || {};
+  const pb = (b && b.correctPrinter) || {};
+  if (pa.ip && pb.ip && pa.ip === pb.ip) return true;
+  if (pa.queue && pb.queue && pa.queue === pb.queue) return true;
+  return false;
+}
+
+// Orden para decidir cuál queda activa: la más nueva (updatedAt) primero. Activar
+// una calibración le pone la fecha de ahora, así que "la más nueva" es la última
+// que alguien activó o cambió, en esta PC o en otra. Empates: createdAt y después
+// el id, para que TODAS las PC elijan la misma aunque tengan la lista en otro orden.
+function fechaMs(s) { const t = Date.parse(s || ''); return Number.isFinite(t) ? t : 0; }
+function masNuevaPrimero(a, b) {
+  const d = fechaMs(b.updatedAt) - fechaMs(a.updatedAt);
+  if (d) return d;
+  const dc = fechaMs(b.createdAt) - fechaMs(a.createdAt);
+  if (dc) return dc;
+  return String(b.id || '') < String(a.id || '') ? -1 : (String(b.id || '') > String(a.id || '') ? 1 : 0);
+}
+function laMasNueva(lista) {
+  if (!lista.length) return null;
+  return lista.slice().sort(masNuevaPrimero)[0];
+}
+
+// ids de las activas que SOBRAN: por cada impresora queda la más nueva.
+function activasQueSobran(calibrations) {
+  const activas = (calibrations || []).filter((c) => c && c.active).sort(masNuevaPrimero);
+  const ganadoras = [];
+  const sobran = [];
+  for (const c of activas) {
+    if (ganadoras.some((g) => mismaImpresora(g, c))) sobran.push(c.id);
+    else ganadoras.push(c);
+  }
+  return sobran;
+}
+
+// Apaga las activas que sobran (lo usa el pull, después de mezclar lo que bajó).
+// NO les cambia la fecha: es una consecuencia de lo que llegó, no un cambio del
+// usuario, y así si mañana alguien la vuelve a activar en otra PC, baja igual.
+function dejarUnaActivaPorImpresora() {
+  const data = readAll();
+  const sobran = new Set(activasQueSobran(data.calibrations));
+  if (!sobran.size) return [];
+  for (const c of data.calibrations) if (sobran.has(c.id)) c.active = false;
+  writeAll(data);
+  return [...sobran];
+}
+
+// Activa/desactiva. Al activar, desactiva las demás de la MISMA impresora. Las que
+// apaga quedan con fecha nueva (es un cambio real, que tiene que viajar a las demás
+// PC) y se devuelven en `desactivadas` para que el llamador las suba si están compartidas.
 function setActive(id, active) {
   const data = readAll();
   const cal = data.calibrations.find((c) => c.id === id);
   if (!cal) return { ok: false, error: 'no existe' };
+  const now = new Date().toISOString();
   cal.active = !!active;
-  cal.updatedAt = new Date().toISOString();
+  cal.updatedAt = now;
+  const desactivadas = [];
   if (active) {
-    const ip = cal.correctPrinter && cal.correctPrinter.ip;
     for (const o of data.calibrations) {
-      if (o.id !== id && o.correctPrinter && o.correctPrinter.ip && ip && o.correctPrinter.ip === ip) o.active = false;
+      if (o.id !== id && o.active && mismaImpresora(o, cal)) {
+        o.active = false;
+        o.updatedAt = now;
+        desactivadas.push(o.id);
+      }
     }
   }
   writeAll(data);
-  return { ok: true, calibration: cal };
+  return { ok: true, calibration: cal, desactivadas };
 }
 
 // ¿Hay alguna calibración activa en esta PC? (barato: evita resolver IP si no hace falta)
@@ -115,7 +175,8 @@ function hasAnyActive() {
 function getActiveForIp(ip, deviceName) {
   if (!ip) return null;
   const data = readAll();
-  const cal = data.calibrations.find((c) => c.active && c.correctPrinter && c.correctPrinter.ip === ip);
+  // Si por datos viejos quedaron dos activas, gana la más nueva (no la primera de la lista).
+  const cal = laMasNueva(data.calibrations.filter((c) => c.active && c.correctPrinter && c.correctPrinter.ip === ip));
   if (!cal) return null;
   // Si esa misma IP ya está asignada a mano a OTRA cola, no corregimos acá: las
   // IPs se reciclan, y corregir la máquina equivocada es peor que no corregir.
@@ -135,7 +196,8 @@ function getActiveForQueue(deviceName) {
   const data = readAll();
   const rec = data.manualPrinter[deviceName];
   if (!rec) return null;
-  const activas = data.calibrations.filter((c) => c.active && c.correctPrinter);
+  // Ordenadas de la más nueva a la más vieja: si quedaron dos activas, gana la más nueva.
+  const activas = data.calibrations.filter((c) => c.active && c.correctPrinter).sort(masNuevaPrimero);
   if (rec.ip) {
     const porIp = activas.find((c) => c.correctPrinter.ip === rec.ip);
     if (porIp) return porIp;
@@ -214,6 +276,7 @@ function markShared(id, sharedAt, sharedHash) {
 module.exports = {
   storePath, readAll, writeAll, list, get, save, remove,
   setActive, getActiveForIp, getActiveForQueue, hasAnyActive, hasManualFor,
+  mismaImpresora, activasQueSobran, dejarUnaActivaPorImpresora,
   getManualIp, setManualIp, getManualPrinter, setManualPrinter, markShared,
   addBackup, listBackups,
 };

@@ -5,7 +5,7 @@
 // Puro (sin electron) → se testea en node.
 
 const path = require('node:path');
-const { writePdfSilent } = require('./save-pdf.cjs');
+const { writePdfSilent, sufijoPedido } = require('./save-pdf.cjs');
 
 // Error con código fijo de motivo (el texto puede cambiar; el código no).
 function fallo(code, message) {
@@ -114,21 +114,25 @@ const limpio = (s, fallback) => {
 };
 
 /**
- * "PR-1954 - Tarjetas 100u Ilustracion.pdf" — con " - LAMINAR" al final si el
- * papel del catálogo es laminado ("PR-1960 - Tarjetas 100u Laminado brillo - LAMINAR.pdf").
+ * "PR-1954 - Tarjetas 100u Ilustracion (pedido 2001).pdf" — con " - LAMINAR"
+ * si el papel del catálogo es laminado
+ * ("PR-1960 - Tarjetas 100u Laminado brillo - LAMINAR (pedido 2002).pdf").
+ * El id del pedido va siempre (ver sufijoPedido): dos pedidos del mismo
+ * presupuesto con la misma cantidad y papel daban el mismo nombre y el segundo
+ * pisaba al primero.
  */
-function tarjetasPdfFileName(numeroPresupuesto, cantidad, papelNombre, laminado) {
+function tarjetasPdfFileName(numeroPresupuesto, cantidad, papelNombre, laminado, pedidoId) {
   const pr = limpio(numeroPresupuesto, 'sin-presupuesto');
   const papel = limpio(papelNombre, 'sin papel');
   const fin = laminado ? ' - LAMINAR' : '';
-  return `PR-${pr} - Tarjetas ${cantidad}u ${papel}`.slice(0, 170) + `${fin}.pdf`;
+  return `PR-${pr} - Tarjetas ${cantidad}u ${papel}`.slice(0, 170) + `${fin}${sufijoPedido(pedidoId)}.pdf`;
 }
 
 /** Guarda el PDF sin diálogo. Nunca lanza: { ok, path, fileName } o { ok:false, error, code }. */
-function saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes) {
+function saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes, pedidoId) {
   try {
     if (!dir) return { ok: false, error: 'Falta la carpeta de salida de tarjetas (elegila en Pedidos).', code: 'SIN_CARPETA' };
-    const fileName = tarjetasPdfFileName(numeroPresupuesto, cantidad, papelNombre, laminado);
+    const fileName = tarjetasPdfFileName(numeroPresupuesto, cantidad, papelNombre, laminado, pedidoId);
     const filePath = path.join(dir, fileName);
     writePdfSilent(filePath, bytes);
     return { ok: true, path: filePath, fileName };

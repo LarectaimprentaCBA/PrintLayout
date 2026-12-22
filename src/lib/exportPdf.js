@@ -276,6 +276,28 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
+// Un PDF con el DISEÑO de la hoja (fondo de la plantilla, arte de la plancha de
+// tags, PDF de stickers, tarjeta en vectores) que no se puede abrir: protegido
+// (contraseña o restricciones, típico de algunos PDF bajados de internet) o
+// dañado. ANTES se seguía de largo y la hoja salía con marcas y QR pero SIN el
+// diseño, y se imprimía en blanco sin ningún aviso. Ahora el armado FALLA con
+// este mensaje (lo muestra el aviso de "Exportar PDF" / "Imprimir"; en las colas
+// de pedidos el pedido queda sin procesar). `queEs` = qué PDF, para el mensaje.
+function errorPdfIlegible(queEs, err) {
+  const detalle = String(err?.message || err || '');
+  const protegido = /encrypt/i.test(detalle);
+  const motivo = protegido
+    ? 'está protegido (tiene contraseña o restricciones)'
+    : 'está dañado o no se puede abrir';
+  const e = new Error(
+    `No se pudo leer ${queEs}: ${motivo}. No se armó la hoja para que no salga sin el diseño. `
+    + 'Pasalo por Herramientas → Reparar PDF (o volvé a guardarlo desde Corel/Canva) y cargalo de nuevo.',
+  );
+  e.code = 'PDF_ILEGIBLE';
+  e.cause = err;
+  return e;
+}
+
 // Path SVG de un rectangulo con puntas redondeadas (0,0)-(w,h), y hacia ABAJO.
 function roundedRectPath(w, h, r) {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -450,7 +472,12 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     try {
       [embedded] = await doc.embedPdf(base64ToBytes(b64), [0]);
     } catch (err) {
+      // Sin fondo la hoja saldría sin el diseño (y con marcas propias encima):
+      // no se arma. Ver errorPdfIlegible.
       console.error('No se pudo embeber el fondo de la hoja:', err);
+      const nombre = template.name ? ` "${template.name}"` : '';
+      const hoja = isMulti && perPage?.pdfBase64 ? ` (hoja ${p + 1})` : '';
+      throw errorPdfIlegible(`el PDF de fondo de la plantilla${nombre}${hoja}`, err);
     }
     ctx.bgCache.set(key, embedded);
     return embedded;
@@ -470,14 +497,25 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
 
   // Celda con PÁGINA PDF (vectorial, ver pdfCell.js): se incrusta UNA vez por
   // documento (la misma tarjeta repetida 25 veces por hoja = un solo objeto).
+  // Si la página no se puede incrustar, el error también queda guardado: así no
+  // se vuelve a intentar abrir el mismo PDF en cada casillero.
   async function embedPdfCell(image) {
     const pp = image.pdfPage;
     const key = `pdfcell:${pp.key || image.id}:${pp.pageIndex || 0}`;
-    if (embedCache.has(key)) return embedCache.get(key);
-    const bytes = pp.bytes instanceof Uint8Array ? pp.bytes : base64ToBytes(String(pp.base64 || ''));
-    const [embedded] = await doc.embedPdf(bytes, [pp.pageIndex || 0]);
-    embedCache.set(key, embedded);
-    return embedded;
+    if (embedCache.has(key)) {
+      const v = embedCache.get(key);
+      if (v instanceof Error) throw v;
+      return v;
+    }
+    try {
+      const bytes = pp.bytes instanceof Uint8Array ? pp.bytes : base64ToBytes(String(pp.base64 || ''));
+      const [embedded] = await doc.embedPdf(bytes, [pp.pageIndex || 0]);
+      embedCache.set(key, embedded);
+      return embedded;
+    } catch (err) {
+      embedCache.set(key, err);
+      throw err;
+    }
   }
 
   async function embedCoverCrop(image, cellW, cellH) {
@@ -517,7 +555,9 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
       if (!ctx.tagArtSrc) ctx.tagArtSrc = await PDFDocument.load(base64ToBytes(tagArtB64));
       [embedded] = await doc.embedPdf(ctx.tagArtSrc, [idx]);
     } catch (err) {
+      // Sin arte la plancha saldría con marcas y QR pero en blanco: no se arma.
       console.error('No se pudo embeber el arte de la plancha de tags:', err);
+      throw errorPdfIlegible('el PDF de la plancha de tags', err);
     }
     ctx.bgCache.set(key, embedded);
     return embedded;
@@ -534,14 +574,19 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
     // vez. De a una hoja, cada una arrastraba una copia entera del archivo (un PDF
     // de 50 MB y 8 hojas salía de 370 MB).
     if (!ctx.stickerPages) {
+      // Si el PDF no aparece o no se puede abrir, el armado FALLA (antes las
+      // hojas salían con marcas y QR pero sin los stickers). Si falta el archivo,
+      // el mensaje de stickerPdfBytes ya dice qué pasó y se pasa tal cual.
       ctx.stickerPages = (async () => {
+        const bytes = await stickerPdfBytes(template);
+        if (!bytes) throw new Error('No se encuentra el PDF de stickers de este trabajo.');
         try {
-          const src = await PDFDocument.load(await stickerPdfBytes(template));
+          const src = await PDFDocument.load(bytes);
           const n = src.getPageCount();
           return await doc.embedPdf(src, Array.from({ length: n }, (_, i) => i));
         } catch (err) {
           console.error('No se pudo embeber el PDF de stickers:', err);
-          return [];
+          throw errorPdfIlegible('el PDF de stickers', err);
         }
       })();
     }
@@ -724,7 +769,25 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
         && colorBleedFor(template, imgId, {
           fitMode: cellFitMode, borderMm: bMm, rotated: cellNeedsRotation(cell, image, mixedOrientations), cell, image,
         }));
-      const enVectores = usarPaginaPdf(image, { fitMode: cellFitMode, conSangradoColor });
+      let enVectores = usarPaginaPdf(image, { fitMode: cellFitMode, conSangradoColor });
+      // La página se incrusta ACÁ (antes de decidir píxeles o vectores): si el
+      // PDF no se deja abrir y la imagen tiene su vista previa (PDF importado a
+      // mano), la celda sale de los píxeles, como cualquier foto. Sin vista
+      // previa (cola de tarjetas) no hay nada que dibujar: el armado falla con
+      // un mensaje claro en vez de dejar el casillero vacío.
+      let pdfCellEmb = null;
+      if (enVectores) {
+        try {
+          pdfCellEmb = await embedPdfCell(image);
+        } catch (err) {
+          if (!image.dataUrl) {
+            const nombre = image.name ? ` "${image.name}"` : '';
+            throw errorPdfIlegible(`el PDF de la tarjeta${nombre}`, err);
+          }
+          console.warn('Página PDF: no se pudo incrustar en vectores, sale de la vista previa:', image.name || imgId, err);
+          enVectores = false;
+        }
+      }
       // Casillero de orientación opuesta a la imagen (medidas mezcladas): usamos
       // la imagen ya rotada 90° para que llene bien; el recorte/dibujo sigue igual.
       const drawImageObj = !enVectores && cellNeedsRotation(cell, image, mixedOrientations)
@@ -770,7 +833,7 @@ async function appendFaceToDoc(doc, ctx, template, assignments, options) {
         // recuadro interior. Cola de tarjetas: girada 90° si la celda es de la
         // otra orientación. Importada a mano: gira con la MISMA regla que las
         // fotos (solo en medidas mezcladas), así sale igual que en pantalla.
-        const emb = await embedPdfCell(image);
+        const emb = pdfCellEmb;
         const pl = placePdfPage({
           box: { x: baseX, y: baseYBottom, w: innerWpt, h: innerHpt },
           pageW: emb.width,

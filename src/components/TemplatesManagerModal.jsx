@@ -24,6 +24,7 @@ export default function TemplatesManagerModal({
   onDeleteShared,
   onToggleOficial,
   onEditGeometry,
+  canEditGeometry,
   onOpenInTab,
   onRenameCategoria,
   onShareAll,
@@ -384,10 +385,12 @@ export default function TemplatesManagerModal({
                             </ActionBtn>
                             <ActionBtn
                               onClick={() => onEditGeometry?.(t)}
-                              disabled={locked || isPdf}
+                              disabled={locked || isPdf || (canEditGeometry && !canEditGeometry(t))}
                               title={
                                 isPdf
                                   ? 'Las plantillas de PDF se editan subiendo el PDF de nuevo'
+                                  : canEditGeometry && !canEditGeometry(t)
+                                    ? 'No es una grilla: sus medidas no se editan acá'
                                   : locked
                                     ? 'Oficial: solo La Recta puede editarla'
                                     : 'Editar medidas, márgenes, separación y cortes'

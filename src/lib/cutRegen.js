@@ -1,0 +1,200 @@
+// CORTE DE UNA HOJA: volver a armarlo cuando se toca Forma / Margen corte /
+// Margen marcas / Agujero / Corte lineal, y saber cuándo el corte de una pestaña
+// ya no es el de su plantilla (para que no comparta el .plt con otros trabajos).
+//
+// Puro (sin pantalla) → se prueba en node (src/lib/__tests__/cutRegen.test.mjs).
+
+import {
+  generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts,
+  cellsToSerpentineCircleCuts, troquelCutForCell,
+} from './grid.js';
+
+function cortesDeCeldas(celdas, next) {
+  const cutM = next.cutMarginMm ?? 0;
+  const shape = next.cutShape ?? 'rect';
+  const cornerR = Number(next.cornerRadiusMm) || 0;
+  // Si las celdas tienen forma propia (medidas múltiples: rect + círculo
+  // mezclados), el corte se regenera POR CELDA respetando cada forma.
+  const perCellShapes = celdas.some((c) => c.shape);
+  const troquelOn = next.troquel && next.troquel.enabled && (Number(next.troquel.diameterMm) > 0);
+  const linearOn = next.linearCut === true;
+  const serpentineOn = next.serpentineCut === true && shape === 'circle' && !perCellShapes;
+  if (serpentineOn) {
+    // Corte continuo de círculos pegados: dos ondas por fila. La pieza recién
+    // se suelta con la SEGUNDA onda, así que los agujeros del troquel van
+    // antes de las dos (si no, se cortarían con la pieza ya libre).
+    const agujeros = troquelOn
+      ? celdas.map((c) => troquelCutForCell(c, {
+        diameterMm: next.troquel.diameterMm,
+        fromTopMm: next.troquel.fromTopMm,
+        dxMm: next.troquel.dxMm,
+      })).filter(Boolean)
+      : [];
+    return [...agujeros, ...cellsToSerpentineCircleCuts(celdas, { cutMarginMm: cutM })];
+  }
+  if (linearOn) {
+    // Corte lineal (guillotina): líneas completas de lado a lado, piezas
+    // pegadas, perímetro corrido hacia afuera. Ignora troquel/forma.
+    return cellsToLinearCuts(celdas, { overcutMm: next.linearOvercutMm ?? 1 });
+  }
+  if (troquelOn) {
+    // Troquel interno: por cada celda, primero el agujero y después el corte
+    // externo (cortar el ojal con la pieza aún sujeta).
+    return generateCutsWithTroquel(celdas, {
+      cutShape: shape, cutMarginMm: cutM, cornerRadiusMm: cornerR,
+      troquel: next.troquel, perCellShapes,
+    });
+  }
+  return perCellShapes
+    ? generateCutsPerCell(celdas, { cutMarginMm: cutM })
+    : generateCuts(celdas, { cutShape: shape, cutMarginMm: cutM, cornerRadiusMm: cornerR });
+}
+
+const mismaLista = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Corte de la hoja armado desde sus casilleros. → { cortes, cortesPorPagina }
+ *   Plantillas de VARIAS hojas con casilleros distintos (medidas múltiples):
+ *   un corte por hoja (`cortesPorPagina`), cada hoja con su .plt y su QR.
+ *   Antes se rehacía solo `cortes` y quedaba el `cortesPorPagina` viejo, que es
+ *   el que manda al imprimir y cortar: cambiar Forma/Margen/Agujero no cambiaba
+ *   el corte real.
+ *   Si todas las hojas tienen el mismo corte (o es una sola), `cortesPorPagina`
+ *   va undefined y vale `cortes` para todas.
+ */
+export function regenerateGridCuts(next) {
+  const markM = next.markMarginMm ?? 0;
+  if (markM <= 0) return { cortes: [], cortesPorPagina: undefined };
+  const paginas = Array.isArray(next.pages) && next.pages.length > 1 ? next.pages : null;
+  if (!paginas) {
+    return { cortes: cortesDeCeldas(next.celdas ?? [], next), cortesPorPagina: undefined };
+  }
+  const porPagina = paginas.map((pg) => cortesDeCeldas(pg.celdas ?? [], next));
+  const todasIguales = porPagina.every((c) => mismaLista(c, porPagina[0]));
+  return { cortes: porPagina[0] ?? [], cortesPorPagina: todasIguales ? undefined : porPagina };
+}
+
+// ---------------------------------------------------------------------------
+// ¿El corte de esta pestaña sigue siendo el de su plantilla guardada?
+//
+// El nombre de corte (cutId) es el texto del QR y el nombre del .plt. Varias
+// pestañas de la misma plantilla comparten uno (así no se llena la carpeta de
+// archivos iguales). Pero si en una pestaña el corte cambia (otra forma, otro
+// margen, contorno según las fotos, otro papel), escribir ESE corte con el
+// nombre compartido pisa el de los demás trabajos: el plotter cortaría sus
+// hojas con la forma equivocada. Desde ese momento la pestaña lleva su propio
+// nombre de corte.
+// ---------------------------------------------------------------------------
+
+/** Huella del corte que se manda al plotter (y del papel, si las marcas las dibuja la app). */
+export function cutSignature(tpl, customPaper = null) {
+  if (!tpl) return '';
+  const partes = [
+    JSON.stringify(tpl.cortes || []),
+    JSON.stringify(tpl.cortesPorPagina || null),
+    JSON.stringify(tpl.perforaciones || null),
+    String(tpl.markMarginMm ?? ''),
+  ];
+  // Con hoja distinta (customPaper) y marcas dibujadas por la app, el corte se
+  // corre con el papel: es otro corte.
+  if (!tpl.pdfBase64 && customPaper && customPaper.widthMm > 0 && customPaper.heightMm > 0) {
+    partes.push(`${customPaper.widthMm}x${customPaper.heightMm}`);
+  }
+  return partes.join('|');
+}
+
+/**
+ * ¿Hay que pasar la pestaña a un nombre de corte propio?
+ *   tab        plantilla de la pestaña
+ *   stored     la plantilla GUARDADA de la que salió (la de la lista)
+ *   compartido el nombre de corte que comparten los trabajos de esa plantilla
+ *   customPaper hoja distinta elegida en esta pestaña (o null)
+ */
+export function needsOwnCutId(tab, stored, compartido, customPaper = null) {
+  if (!tab?.cutId || tab.cutIdManual || !stored || !compartido) return false;
+  if (tab.cutId !== compartido) return false;         // ya tiene uno propio
+  if (tab.cutShape === 'contour') return true;        // el corte sale de las fotos de ESTE trabajo
+  return cutSignature(tab, customPaper) !== cutSignature(stored, null);
+}
+
+/** Nombre de corte propio de un trabajo: "<base>-<fecha y hora>". */
+export function ownCutId(base, d = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const stamp = `${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}`
+    + `${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+  const limpio = String(base || '').replace(/[^A-Za-z0-9_-]/g, '').replace(/-\d{12}$/, '');
+  return limpio ? `${limpio}-${stamp}` : stamp;
+}
+
+/** Lo que una COPIA de plantilla (Duplicar, Adaptar a otra hoja) no hereda. */
+export function stripCutIdentity(tpl) {
+  const { cutId: _c, cutIdManual: _m, corteDelPdf: _p, ...resto } = tpl || {};
+  return resto;
+}
+
+// ---------------------------------------------------------------------------
+// Hojas de un acomodo automático (Auto-acomodar / "Cantidad por foto") con corte.
+//
+// Con corte, lo ideal es GRILLA ÚNICA: todas las hojas con los casilleros de la
+// más llena (los sobrantes quedan como huecos), así el mismo corte sirve para
+// todas. Pero eso SOLO vale si todos los casilleros miden lo mismo: con fotos
+// de proporciones mezcladas (alto fijo, anchos distintos) cada foto caía en el
+// casillero de otra (auditoría G7.2). En ese caso cada hoja conserva sus
+// casilleros y lleva su propio corte (cortesPorPagina, ver regenerateGridCuts).
+//
+//   packPages: [[{x,y,w,h}, …] por hoja]   seq: índice de imagen por casillero,
+//   en el orden de packPages aplanado.
+//   → { pages, cellMapping, numPages, perPage, uniforme }
+// ---------------------------------------------------------------------------
+export function buildCutPages(packPages, seq) {
+  const todas = packPages.flat();
+  const ref = todas[0];
+  const uniforme = !!ref && todas.every((c) => Math.abs(c.w - ref.w) < 0.05 && Math.abs(c.h - ref.h) < 0.05);
+  if (!uniforme) {
+    let cid = 0;
+    const pages = packPages.map((pg) => ({ celdas: pg.map((c) => ({ id: cid++, x: c.x, y: c.y, w: c.w, h: c.h })) }));
+    const perPage = Math.max(1, ...packPages.map((pg) => pg.length));
+    return { pages, cellMapping: seq.slice(0, cid), numPages: pages.length, perPage, uniforme: false };
+  }
+  let baseGeom = packPages[0] ?? [];
+  for (const pg of packPages) if (pg.length > baseGeom.length) baseGeom = pg;
+  baseGeom = baseGeom.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h }));
+  const perPage = Math.max(1, baseGeom.length);
+  const numPages = Math.max(1, Math.ceil(seq.length / perPage));
+  const pages = [];
+  let cid = 0;
+  for (let p = 0; p < numPages; p++) {
+    pages.push({ celdas: baseGeom.map((c) => ({ id: cid++, x: c.x, y: c.y, w: c.w, h: c.h })) });
+  }
+  const cellMapping = [];
+  for (let p = 0; p < numPages; p++) {
+    for (let i = 0; i < perPage; i++) {
+      const g = p * perPage + i;
+      cellMapping.push(g < seq.length ? seq[g] : -1);
+    }
+  }
+  return { pages, cellMapping, numPages, perPage, uniforme: true };
+}
+
+// ---------------------------------------------------------------------------
+// Corte para un papel distinto ("Tamaño de hoja" / customPaper).
+// SOLO si las marcas las dibuja la app (sin PDF de fondo): las marcas van al
+// borde del papel real, así que el corte va con ese tamaño y corrido por el
+// mismo centrado. Con marcas DENTRO del PDF se mueven con el diseño → el corte
+// no se toca. Lo usan la impresión a mano y los pedidos de fotos de la web
+// (antes el corte base del pedido no se corría: G3.2).
+// ---------------------------------------------------------------------------
+export function cutForPaper(tpl, cortes, customPaper = null) {
+  const tW = tpl.pageWidthMm;
+  const tH = tpl.pageHeightMm;
+  if (tpl.pdfBase64) return { cortes, pageWidthMm: tW, pageHeightMm: tH };
+  const cW = customPaper?.widthMm ?? tW;
+  const cH = customPaper?.heightMm ?? tH;
+  if (!(cW > 0) || !(cH > 0) || (Math.abs(cW - tW) < 0.001 && Math.abs(cH - tH) < 0.001)) {
+    return { cortes, pageWidthMm: tW, pageHeightMm: tH };
+  }
+  const dx = (cW - tW) / 2;
+  const dy = (cH - tH) / 2;
+  const shifted = (cortes || []).map((poly) => poly.map(([x, y]) => [x + dx, y + dy]));
+  return { cortes: shifted, pageWidthMm: cW, pageHeightMm: cH };
+}

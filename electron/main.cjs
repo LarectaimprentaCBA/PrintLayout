@@ -23,11 +23,12 @@ const supabase = require('./intake/supabase.cjs');
 const qrCutServer = require('./qrcut/server.cjs');
 const { crearEnsureBaseCut } = require('./qrcut/baseCut.cjs');
 const qrCutRelay = require('./qrcut/relay.cjs');
-const { writePdfSilent, dobblePdfFileName, saveRotuloPdf } = require('./intake/save-pdf.cjs');
+const { writePdfSilent, saveDobblePdf, saveRotuloPdf } = require('./intake/save-pdf.cjs');
 const { saveTarjetasPdf } = require('./intake/tarjetas.cjs');
 const colorStore = require('./color/store.cjs');
 const colorPrinters = require('./color/printers.cjs');
 const colorSync = require('./color/sync.cjs');
+const colorSincronizar = require('./color/sincronizar.cjs');
 const { ColorApplier } = require('./color/apply.cjs');
 const printCore = require('./print-core.cjs');
 const { buscarPrintHelper, MSG_SIN_HELPER } = require('./helper-path.cjs');
@@ -926,6 +927,28 @@ ipcMain.handle('pdf:render-regions', async (_evt, payload) => {
   } catch (err) {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     return { ok: false, error: err.message };
+  }
+});
+
+// PDF "armado" (hoja de Corel o Canva con varias tarjetas): dónde está cada
+// pieza, para traerlas sueltas a la hoja en blanco. Solo lee: no dibuja nada
+// (las imágenes las dibuja el renderer con pdf.js).
+ipcMain.handle('pdf:split-pieces', async (_evt, payload) => {
+  const bytes = payload?.bytes ?? payload;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'printlayout-piezas-'));
+  const tmpPdf = path.join(tmpDir, 'source.pdf');
+  try {
+    fs.writeFileSync(tmpPdf, Buffer.from(bytes));
+    const { stdout } = await runPython('split_pdf_pieces.py', { args: [tmpPdf] });
+    try {
+      return JSON.parse(stdout.trim());
+    } catch (e) {
+      return { ok: false, error: `Salida inválida del lector de piezas: ${e.message}` };
+    }
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 });
 
@@ -2038,14 +2061,10 @@ ipcMain.handle('color:delete', async (_evt, id) => {
 ipcMain.handle('color:set-active', async (_evt, payload) => {
   const { id, active } = payload || {};
   try {
-    const r = colorStore.setActive(id, active);
-    // Si la calibración está compartida y hay token, propagar el estado activo/inactivo.
-    const cal = colorStore.get(id);
-    if (r.ok && cal && cal.sharedAt && colorSync.hasToken()) {
-      colorSync.push(cal).then((pr) => {
-        if (pr.ok) colorStore.markShared(id, pr.updatedAt, pr.hash);
-      }).catch(() => {});
-    }
+    // Activa/desactiva y, si está compartida, sube el cambio en segundo plano — junto
+    // con el apagado de las otras de la misma impresora (ver color/sincronizar.cjs).
+    const { r, subida } = await colorSincronizar.cambiarActiva({ store: colorStore, sync: colorSync, id, active });
+    subida.catch(() => {});
     return r;
   } catch (err) { return { ok: false, error: err.message }; }
 });
@@ -2263,56 +2282,18 @@ ipcMain.handle('color:perfiles-info', () => {
   try { return { ok: true, dir: perfilesDir(), index: leerPerfilesIndex() }; } catch (err) { return { ok: false, error: err.message }; }
 });
 
-// Baja las calibraciones compartidas. Gana la más nueva (updatedAt) por impresora; la
-// anterior local se guarda como backup. Propaga borrados (si el manifest tiene ≥1 entrada).
+// Baja las calibraciones compartidas (la lógica está en color/sincronizar.cjs). La
+// anterior local se guarda como backup, se propagan borrados y al final queda UNA
+// activa por impresora (la más nueva), igual en todas las PC.
 ipcMain.handle('color:sync-pull', async () => {
   try {
-    const rm = await colorSync.getRemote();
-    const remote = rm.calibraciones;
-    const local = colorStore.list();
-    const localById = new Map(local.map((c) => [c.id, c]));
-    let added = 0, updated = 0, removed = 0;
-    // ids que entraron o cambiaron: el renderer les regenera el .icc.
-    const idsTocados = [];
-    for (const entry of remote) {
-      const loc = localById.get(entry.id);
-      if (loc && loc.sharedHash === entry.hash) continue; // sin cambios
-      if (loc && loc.updatedAt && entry.updatedAt && new Date(loc.updatedAt) > new Date(entry.updatedAt)) continue; // local más nuevo gana
-      const full = await colorSync.pull(entry.id);
-      if (!full) continue;
-      if (loc) colorStore.addBackup(loc);
-      colorStore.save({
-        id: full.id,
-        engineVersion: full.engineVersion || 1,
-        correctPrinter: { ip: full.correctIp || '' },
-        referencePrinter: { ip: full.referenceIp || '' },
-        paperName: full.paperName || '',
-        lutSize: full.lutSize || 17,
-        lut: full.lut || [],
-        results: full.results || null,
-        active: !!full.active,
-        origen: full.origen || null,
-        archivoOrigen: full.archivoOrigen || null,
-        createdAt: full.createdAt,
-        updatedAt: full.updatedAt || entry.updatedAt,
-        sharedAt: entry.updatedAt,
-        sharedHash: entry.hash,
-      });
-      if (loc) updated++; else added++;
-      idsTocados.push(full.id);
+    const { added, updated, removed, idsTocados, desactivadas } = await colorSincronizar.pullCalibraciones({
+      store: colorStore, sync: colorSync, borrarPerfil: borrarPerfilDe,
+    });
+    if (added || updated || removed || desactivadas.length) {
+      appendDebugLog(`[color] sync-pull: ${added} nuevas, ${updated} actualizadas, ${removed} borradas`
+        + (desactivadas.length ? `, apagadas por haber otra más nueva en la misma impresora: ${desactivadas.join(', ')}` : ''));
     }
-    // Propagar borrados: local compartida cuyo id ya no está en el manifest. SOLO si el
-    // manifest EXISTE (aunque esté vacío). Si no existe (404) o hubo error de red (que
-    // lanza y cae al catch), NO se borra nada.
-    if (rm.exists) {
-      const remoteIds = new Set(remote.map((e) => e.id));
-      for (const c of colorStore.list()) {
-        if (c.sharedAt && !remoteIds.has(c.id)) {
-          colorStore.addBackup(c); colorStore.remove(c.id); borrarPerfilDe(c.id); removed++;
-        }
-      }
-    }
-    if (added || updated || removed) appendDebugLog(`[color] sync-pull: ${added} nuevas, ${updated} actualizadas, ${removed} borradas`);
     return { ok: true, added, updated, removed, idsTocados };
   } catch (err) { return { ok: false, error: err.message, added: 0, updated: 0, removed: 0, idsTocados: [] }; }
 });
@@ -2437,7 +2418,7 @@ ipcMain.handle('intake:order-built', (_evt, payload) => intakeService.orderBuilt
 ipcMain.handle('intake:dobble-order-built', (_evt, payload) => intakeService.dobbleOrderBuilt(payload));
 ipcMain.handle('intake:rotulo-order-built', (_evt, payload) => intakeService.rotuloOrderBuilt(payload));
 // Tarjetas (tabla `pedidos`): confirmación del armado, guardado silencioso del
-// PDF ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR].pdf") y recursos de la web
+// PDF ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR] (pedido <id>).pdf") y recursos de la web
 // (fuentes, fondos, plantillas) con caché.
 ipcMain.handle('intake:tarjeta-order-built', (_evt, payload) => intakeService.tarjetaOrderBuilt(payload));
 // Panel de Pedidos: lista de pedidos con error, "Ya lo resolví a mano" y el
@@ -2448,17 +2429,17 @@ ipcMain.handle('intake:tarjetas-ya-impresas', () => intakeService.tarjetasYaImpr
 ipcMain.handle('intake:marcar-tarjetas-ya-impresas', (_evt, pedidos) => intakeService.marcarTarjetasYaImpresas(pedidos));
 ipcMain.handle('intake:volver-a-armar', (_evt, payload) => intakeService.volverAArmar(payload));
 ipcMain.handle('intake:tarjetas-armadas', (_evt, payload) => intakeService.tarjetasArmadas(payload || {}));
-ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }) => (
-  saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes)
+ipcMain.handle('intake:save-tarjetas-pdf', (_evt, { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes, pedidoId }) => (
+  saveTarjetasPdf(dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes, pedidoId)
 ));
 ipcMain.handle('intake:tarjetas-asset', (_evt, rel) => intakeService.tarjetasAsset(rel));
 ipcMain.handle('intake:fuente-foto', (_evt, id) => intakeService.fuenteFoto(id));
 // Guardado SILENCIOSO del PDF de un pedido de rótulos (sin diálogo): lo deja
-// directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre>.pdf".
+// directo en la carpeta configurada, nombrado "PR-<presupuesto> - <nombre> (pedido <id>).pdf".
 // Si falla devuelve también `code` (motivo fijo: PDF_INCOMPLETO, PDF_INVALIDO…),
 // que la pantalla usa para no repetir la notificación por un número que cambia.
-ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes, cantidad }) => (
-  saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad)
+ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre, bytes, cantidad, pedidoId }) => (
+  saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad, pedidoId)
 ));
 // Elegir el PDF ya armado de un mazo de catálogo (mapa mazo_id → PDF).
 ipcMain.handle('dobble:choose-pdf', async () => {
@@ -2476,22 +2457,12 @@ ipcMain.handle('dobble:choose-pdf', async () => {
   }
 });
 // Guardado SILENCIOSO del PDF Dobble (sin diálogo): el exportador automático lo
-// deja directo en la carpeta configurada, nombrado "PR-<presupuesto> - <mazo>.pdf".
-ipcMain.handle('dobble:save-pdf-silent', (_evt, { dir, numeroPresupuesto, nombreMazo, bytes }) => {
-  try {
-    if (!dir) return { ok: false, error: 'Falta la carpeta de salida.' };
-    const fileName = dobblePdfFileName(numeroPresupuesto, nombreMazo);
-    const filePath = path.join(dir, fileName);
-    writePdfSilent(filePath, bytes);
-    // Tamaño real en disco: el renderer lo usa para verificar que el PDF quedó
-    // guardado y pesa > 0 antes de dar el pedido por procesado.
-    let size = 0;
-    try { size = fs.statSync(filePath).size; } catch (_) { /* best-effort */ }
-    return { ok: true, path: filePath, fileName, size };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
-});
+// deja directo en la carpeta configurada, nombrado
+// "PR-<presupuesto> - <mazo> (pedido <id>).pdf". Devuelve también el tamaño real
+// en disco (`size`), con el que la pantalla verifica el PDF antes de darlo por hecho.
+ipcMain.handle('dobble:save-pdf-silent', (_evt, { dir, numeroPresupuesto, nombreMazo, bytes, pedidoId }) => (
+  saveDobblePdf(dir, numeroPresupuesto, nombreMazo, bytes, pedidoId)
+));
 // PDF listo para imprimir de un pedido de fotos: guardado SILENCIOSO al path
 // que arma el renderer (junto al .pljob). Reusa writePdfSilent (crea la carpeta).
 ipcMain.handle('intake:save-photo-pdf', (_evt, { filePath, bytes }) => {

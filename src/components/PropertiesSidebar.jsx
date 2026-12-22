@@ -128,6 +128,7 @@ export default function PropertiesSidebar({
   onSetTagBackLayout,
   labelTextPanel = null,
   onUpdateTemporal,
+  onRestorePdfCut,
   currentPage,
   onEditStickerCuts,
   onPasteImage,
@@ -829,7 +830,8 @@ export default function PropertiesSidebar({
             <div className="flex items-center justify-between">
               <dt className="text-ink-400">Margen marcas</dt>
               <dd className="flex items-center gap-2">
-                {isStickerSheet(template) ? (
+                {/* Stickers y rótulos: las marcas están donde las dibujó la plancha. */}
+                {isStickerSheet(template) || template.rotulos ? (
                   <span>{template.markMarginMm ?? 10} mm</span>
                 ) : template.temporal && onUpdateTemporal ? (
                   <NumberMmInput
@@ -852,7 +854,19 @@ export default function PropertiesSidebar({
                 )}
               </dd>
             </div>
-            {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && !isStickerSheet(template) && (
+            {template.corteDelPdf && onRestorePdfCut && (
+              <div className="space-y-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5">
+                <div className="text-[10px] text-amber-200">El corte ya no es el del PDF (quedó guardado).</div>
+                <button
+                  type="button"
+                  onClick={onRestorePdfCut}
+                  className="w-full rounded border border-amber-500/60 px-1.5 py-0.5 text-[10px] text-amber-100 hover:bg-amber-500/20"
+                >
+                  Volver al corte del PDF
+                </button>
+              </div>
+            )}
+            {template.temporal && onUpdateTemporal && !template.dobble && !isTagSheet(template) && !isStickerSheet(template) && !template.rotulos && (
               <>
                 <div className="flex items-center justify-between">
                   <dt className="text-ink-400">Margen corte</dt>

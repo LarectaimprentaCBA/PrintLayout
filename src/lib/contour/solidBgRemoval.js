@@ -9,13 +9,22 @@
 //
 // Portado tal cual desde printlayout-contour-lab (modo Stickers).
 
+// Debajo de esto un píxel cuenta como "nada" (transparente). Mismo corte que el
+// flood-fill usa para "ya transparente".
+const ALPHA_VACIO = 16
+// Un píxel del borde con menos alpha que esto NO vota el color de fondo: un PNG
+// transparente guarda RGB 0,0,0 en lo vacío y eso se leía como "fondo negro".
+const ALPHA_VOTA = 128
+
 /**
  * Color modal (más frecuente) del anillo de borde, vía histograma grueso
  * (16 niveles por canal). Modal > promedio: robusto a un píxel raro del borde.
+ * Solo votan los píxeles (casi) opacos: lo transparente no tiene color.
  */
 export function detectBorderColor(data, w, h) {
   const bins = new Map()
   const add = (i) => {
+    if (data[i + 3] < ALPHA_VOTA) return
     const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4)
     const e = bins.get(key)
     if (e) { e.c++; e.r += data[i]; e.g += data[i + 1]; e.b += data[i + 2] }
@@ -31,8 +40,26 @@ export function detectBorderColor(data, w, h) {
 }
 
 /**
+ * ¿La imagen ya trae su fondo transparente? (PNG de Canva/Corel exportado sin
+ * fondo). Se mira el anillo de borde: una imagen opaca (JPG, PNG con fondo) no
+ * tiene NINGÚN píxel vacío ahí. Con un mínimo para no reaccionar a una mota.
+ */
+export function hasRealTransparency(data, w, h) {
+  let vacios = 0, total = 0
+  const mira = (px) => { total++; if (data[px * 4 + 3] < ALPHA_VACIO) vacios++ }
+  for (let x = 0; x < w; x++) { mira(x); mira((h - 1) * w + x) }
+  for (let y = 0; y < h; y++) { mira(y * w); mira(y * w + (w - 1)) }
+  return vacios >= Math.max(4, Math.ceil(total * 0.005))
+}
+
+/**
  * Núcleo PURO (sin canvas, testeable en Node): vuelve transparente el fondo
- * sólido de un buffer RGBA, in place. Devuelve el color de fondo usado.
+ * sólido de un buffer RGBA, in place. Devuelve el color de fondo usado (null si
+ * la imagen ya venía transparente y se usó su alpha como silueta).
+ *
+ * Si la imagen YA trae transparencia (y no se forzó un bgColor), la silueta es
+ * su alpha: no se saca nada por color. Antes el vacío (RGB 0,0,0) se tomaba como
+ * "fondo negro" y el flood-fill se comía el contorno negro del dibujo.
  */
 export function applySolidBgRemoval(data, w, h, {
   tolerance = 32,
@@ -42,12 +69,16 @@ export function applySolidBgRemoval(data, w, h, {
   minHoleFraction = 0.0005,
   minHoleSize = 64,
 } = {}) {
-  const bg = bgColor || detectBorderColor(data, w, h)
+  // Modo alpha: solo es "fondo" lo que ya es transparente (el resto del proceso
+  // queda igual: el flood y los huecos solo tocan píxeles vacíos, sin defringe).
+  const porAlpha = !bgColor && hasRealTransparency(data, w, h)
+  const bg = porAlpha ? null : (bgColor || detectBorderColor(data, w, h))
   const tol2 = tolerance * tolerance
 
   const isBg = (px) => {
     const i = px * 4
-    if (data[i + 3] < 16) return true // ya transparente
+    if (data[i + 3] < ALPHA_VACIO) return true // ya transparente
+    if (porAlpha) return false
     const dr = data[i] - bg.r, dg = data[i + 1] - bg.g, db = data[i + 2] - bg.b
     return dr * dr + dg * dg + db * db <= tol2
   }
@@ -92,7 +123,7 @@ export function applySolidBgRemoval(data, w, h, {
   }
 
   // (3) Defringe: matar el halo de color del fondo en los bordes (antialias).
-  if (defringe) {
+  if (defringe && !porAlpha) {
     const alpha0 = new Uint8ClampedArray(w * h)
     for (let p = 0; p < w * h; p++) alpha0[p] = data[p * 4 + 3]
     const tol2b = (tolerance * 1.5) * (tolerance * 1.5)

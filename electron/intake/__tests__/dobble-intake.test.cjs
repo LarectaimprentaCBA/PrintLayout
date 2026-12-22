@@ -6,7 +6,7 @@
 //                 el renderer arma → al confirmar se marca procesado + limpia.
 //   B) 'catalogo' (mazo nuestro): NO baja nada ni pasa por el renderer; copia el
 //                 PDF ya armado (mapa mazo_id→PDF) a la carpeta como
-//                 "PR-<presupuesto> - <mazo>.pdf" y marca procesado.
+//                 "PR-<presupuesto> - <mazo> (pedido <id>).pdf" y marca procesado.
 // Además: guardado SILENCIOSO (writePdfSilent, sin diálogo) + nombre correcto.
 //
 // Correr:  npm run test:dobble-intake
@@ -186,7 +186,7 @@ async function main() {
 
   await service.pollNow();
 
-  const dest = path.join(OUT, 'PR-777 - Mundialista.pdf');
+  const dest = path.join(OUT, 'PR-777 - Mundialista (pedido uuid-cat-1).pdf');
   ok(fs.existsSync(dest), 'copió el PDF del catálogo a la carpeta con el nombre correcto');
   ok(fs.readFileSync(dest).toString().includes('mundialista ya armado'), 'el PDF copiado es el del catálogo (contenido)');
   ok(Date.now() - fs.statSync(dest).mtimeMs < 60000, 'la copia queda con fecha ACTUAL (no la vieja del fuente)');
@@ -197,12 +197,20 @@ async function main() {
   ok(newReady.length === 0, 'NO emitió order-ready para el catálogo (no pasa por el renderer)');
   ok(calls.mark.length === markBefore2 + 1, 'marcó exactamente 1 (el de catálogo)');
 
+  // OTRO pedido de catálogo del mismo presupuesto y el mismo mazo: su propio PDF
+  // (antes daba el mismo nombre y pisaba el del primero: se imprimía uno solo).
+  pending = [{ ...CATALOGO, id: 'uuid-cat-1b' }];
+  await service.pollNow();
+  ok(fs.existsSync(path.join(OUT, 'PR-777 - Mundialista (pedido uuid-cat-1b).pdf')) && fs.existsSync(dest),
+    'dos pedidos de catálogo con el mismo presupuesto y mazo → dos PDF');
+  ok(calls.mark.includes('uuid-cat-1b'), 'el segundo también se marcó procesado');
+
   // Catálogo sin PDF mapeado → NO marca (se reintenta).
   const CAT_SINMAPA = { ...CATALOGO, id: 'uuid-cat-2', numero_presupuesto: '778', mazo_id: 99 };
   pending = [CAT_SINMAPA];
   const markBefore3 = calls.mark.length;
   await service.pollNow();
-  ok(!fs.existsSync(path.join(OUT, 'PR-778 - Mundialista.pdf')), 'sin PDF mapeado no copia nada');
+  ok(!fs.readdirSync(OUT).some((f) => f.startsWith('PR-778')), 'sin PDF mapeado no copia nada');
   ok(calls.mark.length === markBefore3, 'sin PDF mapeado NO marca procesado (se reintenta)');
 
   // ============ FASE C: config del ESPEJO/ROTACIÓN del dorso ============

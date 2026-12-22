@@ -13,6 +13,7 @@ import { mergeContours, intersectPolys, CLIPPER_SCALE } from './contour/offset.j
 import { cellShapePoly } from './grid.js'
 import { fixedShapeCortes, isFixedShape } from './contour/fixedShape.js'
 import { cellNeedsRotation } from './templates.js'
+import { huella } from './pdfRegion.js'
 
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -150,6 +151,20 @@ export function contoursToPixelPolys(contours, imgW, imgH, { offsetPx = 0, inclu
   return merged.map(poly => closePoly(poly.map(p => [p.X / CLIPPER_SCALE, p.Y / CLIPPER_SCALE])))
 }
 
+/**
+ * Contornos de una imagen girada 90° en sentido horario: (x, y) → (1 − y, x) en
+ * fracciones, y el ancho/alto se intercambian. Misma convención que
+ * rotateImageDataUrl90CW (la esquina de arriba a la izquierda pasa arriba a la derecha).
+ */
+export function rotateContours90CW(sc) {
+  return {
+    ...sc,
+    maskedW: sc.maskedH,
+    maskedH: sc.maskedW,
+    contours: (sc.contours || []).map((c) => ({ ...c, points: c.points.map(([fx, fy]) => [1 - fy, fx]) })),
+  }
+}
+
 function closePoly(poly) {
   if (poly.length < 2) return poly
   const a = poly[0]
@@ -263,12 +278,17 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
     // trazado = instantáneo). detectHoles SÍ entra: cambia la máscara. En cacheOnly
     // NO se traza: si no hay sc, se saltea.
     const traceKey = `${engine}:${tolerance}:${threshold}:${turdsize}:${alphamax}:${opttolerance}:${detectHoles ? 'H' : 'B'}:${dimDe.get(imgId)}`
-    const cached = cache ? cache.get(imgId) : null
+    // Huella del CONTENIDO de la imagen: editarla (recortar, girar, cambiarle el
+    // fondo) deja el mismo id. Sin esto se reusaba el trazado de la imagen vieja,
+    // incluso con "Recalcular" (auditoría G2.1).
+    const contentKey = huella(image.dataUrl)
+    const cached0 = cache ? cache.get(imgId) : null
+    const cached = cached0 && (cached0.contentKey ?? null) === contentKey ? cached0 : null
     let sc
     if (cached && cached.traceKey === traceKey) {
       sc = cached.sc
     } else if (cacheOnly) {
-      sc = cached?.sc // usa lo último trazado, sin re-trazar
+      sc = cached?.sc // usa lo último trazado de ESTA imagen, sin re-trazar
     } else {
       try {
         const blob = await dataUrlToBlob(image.dataUrl)
@@ -276,7 +296,7 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
           engine, tolerance, threshold, turdsize, alphamax, opttolerance, detectHoles,
           maxDim: dimDe.get(imgId),
         })
-        if (cache) cache.set(imgId, { sc, traceKey })
+        if (cache) cache.set(imgId, { sc, traceKey, contentKey })
       } catch (e) {
         console.error('Contorno falló en celda', i, e)
         continue
@@ -293,7 +313,11 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
     // celda en el origen, y para cada celda solo TRASLADA por (cell.x, cell.y).
     // El merge+RDP (lo caro) corre una sola vez aunque la hoja tenga 15 iguales.
     const cw = Math.round(cell.w * 100), ch = Math.round(cell.h * 100)
-    const mapKey = `${imgId}:${cw}:${ch}:${bleedMm}:${includeHoles}:${smoothMm}:${clipShape}:${clipMarginMm}:${clipCornerRadiusMm}`
+    // Casillero de orientación opuesta (medidas mezcladas): la foto se imprime
+    // GIRADA 90° (horario, como rotateImageDataUrl90CW del PDF) → el contorno
+    // también. Antes iba sin girar y el corte no coincidía (auditoría G2.4).
+    const rotada = cellNeedsRotation(cell, image, mixedOrientations)
+    const mapKey = `${imgId}:${contentKey}:${rotada ? 'R' : ''}:${cw}:${ch}:${bleedMm}:${includeHoles}:${smoothMm}:${clipShape}:${clipMarginMm}:${clipCornerRadiusMm}`
     let base = mapCache.get(mapKey)
     if (!base) {
       // La celda se normaliza al origen para poder reusar el cálculo en todas las
@@ -302,7 +326,8 @@ export async function contourCutsByAssignments(assignments, cells, imageMap, {
         { x: 0, y: 0, w: cell.w, h: cell.h },
         { shape: clipShape, cutMarginMm: clipMarginMm, cornerRadiusMm: clipCornerRadiusMm },
       )
-      base = contoursToCellCortes(sc.contours, { x: 0, y: 0, w: cell.w, h: cell.h }, sc.maskedW, sc.maskedH, { bleedMm, includeHoles, smoothMm, clipPoly })
+      const g = rotada ? rotateContours90CW(sc) : sc
+      base = contoursToCellCortes(g.contours, { x: 0, y: 0, w: cell.w, h: cell.h }, g.maskedW, g.maskedH, { bleedMm, includeHoles, smoothMm, clipPoly })
       mapCache.set(mapKey, base)
     }
     for (const poly of base) cortes.push(poly.map(([x, y]) => [x + cell.x, y + cell.y]))

@@ -242,6 +242,56 @@ export async function renderPdfRegion(bytes, pageIndex, region, opts = {}) {
   }
 }
 
+// Lo mismo que renderPdfRegion pero para VARIAS partes, abriendo el PDF una
+// sola vez (las piezas de una hoja armada: 25 tarjetas = 25 partes).
+//   partes: [{ pageIndex, region }]   → para cada una, en orden, alguna de:
+//   { blob (PNG), w, h, dpi, widthMm, heightMm }  o null si no se pudo.
+export async function renderPdfRegions(bytes, partes, opts = {}) {
+  const { maxPx = 3000, maxDpi = 400 } = opts;
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const PT_TO_MM = 25.4 / 72;
+  const out = [];
+  try {
+    const paginas = new Map();
+    for (const { pageIndex, region } of partes) {
+      try {
+        if (!(pageIndex >= 1) || pageIndex > doc.numPages) { out.push(null); continue; }
+        if (!paginas.has(pageIndex)) paginas.set(pageIndex, await doc.getPage(pageIndex));
+        const page = paginas.get(pageIndex);
+        const vp1 = page.getViewport({ scale: 1 });
+        const t = regionRenderSize(vp1.width, vp1.height, region, { maxPx, maxDpi });
+        if (!t) { out.push(null); continue; }
+        const scale = t.dpi / 72;
+        const viewport = page.getViewport({
+          scale,
+          offsetX: -region.x * vp1.width * scale,
+          offsetY: -region.y * vp1.height * scale,
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = t.w;
+        canvas.height = t.h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        canvas.width = 0; // suelta la memoria del lienzo enseguida
+        out.push(blob ? {
+          blob, w: t.w, h: t.h, dpi: t.dpi,
+          widthMm: vp1.width * region.w * PT_TO_MM,
+          heightMm: vp1.height * region.h * PT_TO_MM,
+        } : null);
+      } catch (err) {
+        console.warn('No se pudo dibujar una pieza del PDF:', err);
+        out.push(null);
+      }
+    }
+    return out;
+  } finally {
+    doc.destroy();
+  }
+}
+
 // Renderiza el fondo de la hoja `pageIndex` (pagina 1 de SU pdfBase64) a JPEG.
 // En plantillas multi-hoja (combo pages=[A,A,B]) cada hoja tiene su propio
 // fondo: la hoja 3 (B) muestra sus instrucciones/QR, no el de A. `pageBackground`

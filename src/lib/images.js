@@ -2,7 +2,8 @@ import { detectFaces } from './faceDetection.js';
 import { readImageDpi } from './imageMetadata.js';
 import { prepareIncomingImageFiles } from './heic.js';
 import { reportImportSkips } from './importReport.js';
-import { rasterizePdfPagesAt } from './pdfPreview.js';
+import { rasterizePdfPagesAt, renderPdfRegions } from './pdfPreview.js';
+import { pieceRegion, pieceName } from './pdfPieces.js';
 import { registerPdfSource } from './pdfRegion.js';
 import { crearExtractorPaginas, adjuntarPaginaPdf } from './pdfPaginaSuelta.js';
 
@@ -198,19 +199,21 @@ export async function readAnyFileToImage(file) {
 // opts.pdfRealSize: cada pagina de PDF queda con su MEDIDA REAL en mm (la de la
 // pagina), aunque por dentro se guarde con menos pixeles. Lo usa la hoja en
 // blanco, donde las cosas caen a tamano real.
+// opts.pdfPages: solo esas páginas (1, 2, …) de los PDF; [] = ninguna.
 export async function readFilesToImages(fileList, opts = {}) {
-  const { pdfRealSize = false } = opts;
+  const { pdfRealSize = false, pdfPages = null } = opts;
   const files = Array.from(fileList || []);
   const out = [];
   const skipped = [];
   for (const file of files) {
     try {
       if (isPdfFile(file)) {
+        if (Array.isArray(pdfPages) && !pdfPages.length) continue;
         const bytes = new Uint8Array(await file.arrayBuffer());
         const pages = await rasterizePdfPagesAt(bytes, {
           dpi: 300,
           format: 'image/png',
-          pageIndices: null, // todas
+          pageIndices: Array.isArray(pdfPages) ? pdfPages : null, // null = todas
           as: 'arraybuffer',
         });
         const baseName = (file.name || 'pdf').replace(/\.pdf$/i, '');
@@ -241,6 +244,41 @@ export async function readFilesToImages(fileList, opts = {}) {
     }
   }
   reportImportSkips(skipped);
+  return out;
+}
+
+// PDF "armado" (varias tarjetas en una hoja, de Corel o Canva): cada pieza como
+// una imagen aparte, con su medida real en mm. `paginas` sale de
+// python/split_pdf_pieces.py (ver pdfPieces.js). Las piezas se dibujan desde el
+// PDF con pdf.js (lo que se ve en ese recuadro: la foto con sus textos).
+// → [{ pageIndex, index, image }] (las que no se pudieron dibujar no están).
+export async function readPdfPiecesToImages(fileName, bytes, paginas) {
+  const baseName = (fileName || 'pdf').replace(/\.pdf$/i, '');
+  const varias = paginas.length > 1;
+  const partes = [];
+  for (const pg of paginas) {
+    pg.pieces.forEach((p, index) => partes.push({ pageIndex: pg.pageIndex, index, region: pieceRegion(p), mm: p.mm }));
+  }
+  const dibujos = await renderPdfRegions(bytes, partes);
+  const out = [];
+  let fallidas = 0;
+  for (let k = 0; k < partes.length; k++) {
+    const parte = partes[k];
+    const d = dibujos[k];
+    if (!d?.blob) { fallidas++; continue; }
+    try {
+      const nombre = pieceName(baseName, parte.pageIndex, parte.index, varias);
+      const png = new File([d.blob], `${nombre}.png`, { type: 'image/png' });
+      const image = await readImageFile(png, { physicalSizeMmOverride: { w: parte.mm.w, h: parte.mm.h } });
+      // Si después se recorta, la zona se vuelve a dibujar desde el PDF.
+      registerPdfSource(image.dataUrl, { bytes, pageIndex: parte.pageIndex, region: parte.region });
+      out.push({ pageIndex: parte.pageIndex, index: parte.index, image });
+    } catch (err) {
+      fallidas++;
+      console.error('No se pudo cargar una pieza del PDF:', err);
+    }
+  }
+  if (fallidas) reportImportSkips([{ name: fileName, reason: `${fallidas} pieza${fallidas > 1 ? 's' : ''} no se pudo dibujar` }]);
   return out;
 }
 

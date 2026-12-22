@@ -92,9 +92,9 @@ contextBridge.exposeInMainWorld('printlayout', {
   dobble: {
     importRecipe: () => ipcRenderer.invoke('dobble:import-recipe'),
     // Guardado silencioso del PDF final (sin diálogo) para el exportador
-    // automático. El main arma el nombre "PR-<presupuesto> - <mazo>.pdf".
-    saveSilent: (dir, numeroPresupuesto, nombreMazo, bytes) =>
-      ipcRenderer.invoke('dobble:save-pdf-silent', { dir, numeroPresupuesto, nombreMazo, bytes }),
+    // automático. El main arma el nombre "PR-<presupuesto> - <mazo> (pedido <id>).pdf".
+    saveSilent: (dir, numeroPresupuesto, nombreMazo, bytes, pedidoId) =>
+      ipcRenderer.invoke('dobble:save-pdf-silent', { dir, numeroPresupuesto, nombreMazo, bytes, pedidoId }),
     // Elegir el PDF ya armado de un mazo de catálogo (mapa mazo_id → PDF).
     choosePdf: () => ipcRenderer.invoke('dobble:choose-pdf'),
   },
@@ -127,6 +127,8 @@ contextBridge.exposeInMainWorld('printlayout', {
       ipcRenderer.invoke('print:printer-config-info', { deviceName }),
     extractImages: (bytes) => ipcRenderer.invoke('pdf:extract-images', { bytes }),
     renderRegions: (bytes, dpi) => ipcRenderer.invoke('pdf:render-regions', { bytes, dpi }),
+    // Dónde está cada pieza de un PDF armado (tarjetas de Corel/Canva).
+    splitPieces: (bytes) => ipcRenderer.invoke('pdf:split-pieces', { bytes }),
     readExtractedImage: (filePath) =>
       ipcRenderer.invoke('pdf:read-extracted-image', { path: filePath }),
     cleanupExtracted: (tmpDir) =>
@@ -180,8 +182,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     rotuloOrderBuilt: (payload) => ipcRenderer.invoke('intake:rotulo-order-built', payload),
     // Tarjetas (tabla pedidos): confirmar armado, guardar el PDF, recursos de la web.
     tarjetaOrderBuilt: (payload) => ipcRenderer.invoke('intake:tarjeta-order-built', payload),
-    saveTarjetasPdf: (dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes) =>
-      ipcRenderer.invoke('intake:save-tarjetas-pdf', { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes }),
+    saveTarjetasPdf: (dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes, pedidoId) =>
+      ipcRenderer.invoke('intake:save-tarjetas-pdf', { dir, numeroPresupuesto, cantidad, papelNombre, laminado, bytes, pedidoId }),
     tarjetasAsset: (rel) => ipcRenderer.invoke('intake:tarjetas-asset', rel),
     // Letra del texto debajo de la foto: { ok, bytes, familia } | { ok: false, code, error }.
     fuenteFoto: (id) => ipcRenderer.invoke('intake:fuente-foto', id),
@@ -200,9 +202,9 @@ contextBridge.exposeInMainWorld('printlayout', {
       return () => ipcRenderer.removeListener('intake:order-failed', handler);
     },
     // Guarda silencioso el PDF de un pedido de rótulos. El main arma el nombre
-    // "PR-<presupuesto> - <nombre>.pdf".
-    saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1) =>
-      ipcRenderer.invoke('intake:save-rotulo-pdf', { dir, numeroPresupuesto, nombre, bytes, cantidad }),
+    // "PR-<presupuesto> - <nombre> (pedido <id>).pdf".
+    saveRotuloPdf: (dir, numeroPresupuesto, nombre, bytes, cantidad = 1, pedidoId) =>
+      ipcRenderer.invoke('intake:save-rotulo-pdf', { dir, numeroPresupuesto, nombre, bytes, cantidad, pedidoId }),
     // Guarda silencioso el PDF listo-para-imprimir de un pedido de fotos.
     savePhotoPdf: (filePath, bytes) =>
       ipcRenderer.invoke('intake:save-photo-pdf', { filePath, bytes }),

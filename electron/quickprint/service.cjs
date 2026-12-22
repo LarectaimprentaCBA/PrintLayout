@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 
 const printCore = require('../print-core.cjs');
 const qrcutConfig = require('../qrcut/config-store.cjs');
+const { ordenarCopias } = require('./orden-copias.cjs');
 
 const PHOTO_EXTS = ['.jpg', '.jpeg', '.png', '.heic', '.heif'];
 
@@ -467,28 +468,8 @@ function photosCancel(id) {
 // siempre y lo resuelve el driver con COPIES. false = todas las copias de cada
 // hoja juntas (1,1,1… y después 2,2,2…); eso lo armamos NOSOTROS repitiendo las
 // hojas y mandando COPIES=1, porque cada driver intercala a su manera y así sale
-// igual en todas las máquinas.
-/**
- * Decide en qué orden salen las hojas y cuántas copias le pedimos al driver.
- *
- * Intercalado (lo de siempre): el driver repite el documento entero, así que le
- * mandamos las hojas una vez y COPIES=N.
- * Sin intercalar: repetimos cada hoja N veces y le pedimos UNA copia. Lo
- * armamos nosotros porque cada driver intercala a su manera; así sale igual en
- * todas las máquinas. Las hojas repetidas apuntan al MISMO PNG, de modo que no
- * se rasteriza ni se corrige el color de más (ver `corregidas` en print-core).
- *
- * @returns {{paginas:number[], copias:number}}
- */
-function ordenarCopias(paginas, copies, collate) {
-  const n = Math.max(1, Math.floor(Number(copies) || 1));
-  if (collate === false && n > 1) {
-    const out = [];
-    for (const p of paginas) for (let i = 0; i < n; i++) out.push(p);
-    return { paginas: out, copias: 1 };
-  }
-  return { paginas: paginas.slice(), copias: n };
-}
+// igual en todas las máquinas. Con doble faz se repite el PAR de páginas (frente
+// y dorso), no cada página: ver orden-copias.cjs.
 
 async function printPdf({ path: pdfPath, pages, dpi, sizeMode, scalePct, orientation, deviceName, copies, docName, collate, colorCalId, noColorCorrection }) {
   if (!pdfPath || !allowedPaths.has(pdfPath)) return { ok: false, error: 'Archivo no permitido.' };
@@ -500,9 +481,9 @@ async function printPdf({ path: pdfPath, pages, dpi, sizeMode, scalePct, orienta
     : (count ? Array.from({ length: count }, (_, i) => i + 1) : null);
   if (!wanted || !wanted.length) return { ok: false, error: 'No se pudo determinar las páginas del PDF.' };
 
-  const orden = ordenarCopias(wanted, copies, collate);
+  // La doble faz sale del DEVMODE guardado (el mismo que usa la impresión).
+  const orden = ordenarCopias(wanted, copies, collate, info.duplex === true);
   wanted = orden.paginas;
-  const copiasAlDriver = orden.copias;
 
   const first = Math.min(...wanted), last = Math.max(...wanted);
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'printlayout-gs-'));
@@ -514,10 +495,12 @@ async function printPdf({ path: pdfPath, pages, dpi, sizeMode, scalePct, orienta
     const { printWmm, printHmm } = info;
     const sheetLandscape = printWmm > printHmm;
 
-    const jobPages = [];
-    for (const pnum of wanted) {
+    // Tamaño/rotación de cada página, calculado una vez aunque se repita.
+    const medidas = new Map();
+    const hojaDe = (pnum) => {
+      if (medidas.has(pnum)) return medidas.get(pnum);
       const r = byPage.get(pnum);
-      if (!r) continue;
+      if (!r) { medidas.set(pnum, null); return null; }
       const dim = pngSizePx(r.path);
       const d = dpi || 240;
       const nativeWmm = dim.w / d * 25.4;
@@ -536,22 +519,42 @@ async function printPdf({ path: pdfPath, pages, dpi, sizeMode, scalePct, orienta
       else if (sizeMode === 'fitlarge') { const f = Math.min(printWmm / ewMm, printHmm / ehMm, 1); twMm = ewMm * f; thMm = ehMm * f; }
       else { const f = Math.min(printWmm / ewMm, printHmm / ehMm); twMm = ewMm * f; thMm = ehMm * f; } // 'fit'
 
-      jobPages.push({ path: r.path, wMm: twMm * scale, hMm: thMm * scale, rot });
-    }
-    if (!jobPages.length) return { ok: false, error: 'No se pudo preparar ninguna página.' };
+      const hoja = { path: r.path, wMm: twMm * scale, hMm: thMm * scale, rot };
+      medidas.set(pnum, hoja);
+      return hoja;
+    };
 
+    const trabajos = orden.trabajos
+      .map((t) => ({ pages: t.paginas.map(hojaDe).filter(Boolean), copias: t.copias }))
+      .filter((t) => t.pages.length);
+    if (!trabajos.length) return { ok: false, error: 'No se pudo preparar ninguna página.' };
+
+    // Casi siempre es UN trabajo. Dos solo con doble faz + hoja por hoja +
+    // cantidad impar: el segundo es la última página sola (ver orden-copias.cjs).
     // WIDTH_MM/HEIGHT_MM global = fallback; cada página lleva su PAGE_MM real.
-    // OJO: `return await` es OBLIGATORIO — sin await, el finally borraría la
-    // carpeta de PNG ANTES de que la impresión los lea (ENOENT).
-    return await printCore.runPrintJob({
-      pages: jobPages,
-      pageWidthMm: info.paperWmm, pageHeightMm: info.paperHmm,
-      deviceName, copies: copiasAlDriver, showDialog: false, docName: withMachine(docName),
-      colorCalId, noColorCorrection,
-      helperExe: deps.resolvePrintHelper(),
-      savedDevmodePath: deviceName ? deps.devmodeFilePath(deviceName) : null,
-      appendDebugLog: deps.appendDebugLog,
-    });
+    // OJO: el await es OBLIGATORIO — sin await, el finally borraría la carpeta
+    // de PNG ANTES de que la impresión los lea (ENOENT).
+    let res = null;
+    let colorFallo = null; // si algún trabajo salió sin corrección, que se avise
+    for (let k = 0; k < trabajos.length; k++) {
+      res = await printCore.runPrintJob({
+        pages: trabajos[k].pages,
+        pageWidthMm: info.paperWmm, pageHeightMm: info.paperHmm,
+        deviceName, copies: trabajos[k].copias, showDialog: false, docName: withMachine(docName),
+        colorCalId, noColorCorrection,
+        helperExe: deps.resolvePrintHelper(),
+        savedDevmodePath: deviceName ? deps.devmodeFilePath(deviceName) : null,
+        appendDebugLog: deps.appendDebugLog,
+      });
+      if (!res || !res.ok) {
+        if (k === 0) return res;
+        // Lo anterior YA está en la impresora: decir qué faltó.
+        const motivo = res && res.canceled ? 'se canceló' : ((res && res.error) || 'error desconocido');
+        return { ok: false, error: `Se mandaron las hojas de frente y dorso; la última página (sola) no se mandó: ${motivo}` };
+      }
+      if (!colorFallo && res.color && res.color.state === 'fallo') colorFallo = res.color;
+    }
+    return colorFallo ? { ...res, color: colorFallo } : res;
   } finally {
     try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
   }

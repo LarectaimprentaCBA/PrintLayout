@@ -35,7 +35,7 @@ import ColorCalModal from './components/ColorCalModal.jsx';
 import ImageEditorModal from './components/ImageEditorModal.jsx';
 import ImageCropModal from './components/ImageCropModal.jsx';
 import { setFileSizeMm } from './lib/packFiles.js';
-import { registerPdfSource, setFilePdfSource } from './lib/pdfRegion.js';
+import { registerPdfSource, setFilePdfSource, huella } from './lib/pdfRegion.js';
 import SaveTemplateModal from './components/SaveTemplateModal.jsx';
 import PublishMazoModal from './components/PublishMazoModal.jsx';
 import MazosPublicadosModal from './components/MazosPublicadosModal.jsx';
@@ -53,6 +53,7 @@ import { repeatPdfPage } from './rotulos/repeatPages.js';
 import { createRotuloIntakeHandler } from './rotulos/intakeOrder.js';
 import { createTarjetasIntakeHandler } from './tarjetas/intakeTarjetas.js';
 import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js';
+import { regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper } from './lib/cutRegen.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
 import { useTemplates } from './hooks/useTemplates.js';
@@ -61,7 +62,8 @@ import { useJobs } from './hooks/useJobs.js';
 import { useTabs } from './hooks/useTabs.js';
 import { BUILTIN_PAPER_PRESETS } from './lib/grid.js';
 import { useLayoutEditor } from './hooks/useLayoutEditor.js';
-import { readImageFiles, readImageFile, readFilesToImages } from './lib/images.js';
+import { readImageFiles, readImageFile, readFilesToImages, readPdfPiecesToImages } from './lib/images.js';
+import { piecesWorthAsking, placePieces, wholePages } from './lib/pdfPieces.js';
 import FreeSheet from './components/FreeSheet.jsx';
 import StickerPdfModal from './components/StickerPdfModal.jsx';
 import { copyImage, clipboardImage, bakedImage } from './lib/imageClipboard.js';
@@ -112,7 +114,7 @@ import {
   buildCriterioCustomValue,
   CRITERIO_CUSTOM_KEY,
 } from './intake/catalog.js';
-import { rasterizePdfPages, renderPdfBytesToImages } from './lib/pdfPreview.js';
+import { rasterizePdfPages, renderPdfBytesToImages, rasterizePdfPagesAt } from './lib/pdfPreview.js';
 import { facesBoundingBox } from './lib/faceDetection.js';
 import { cropImageDataUrl } from './lib/imageCrop.js';
 import { rotateImageDataUrl90CW, rotateFaces90CW } from './lib/imageRotate.js';
@@ -160,32 +162,25 @@ function templateHasPdfBackground(tpl) {
 function plotterMarkType(tpl) {
   return (templateHasPdfBackground(tpl) || tpl?.rotulos) ? PLT_MARK_L : PLT_MARK_CIRCULO;
 }
-
-// Reconstruye las páginas de un acomodo con GRILLA ÚNICA: toma la geometría de
-// la hoja más llena (una hoja completa) y la repite en todas las hojas, así
-// TODAS quedan alineadas (mismo corte) y los sobrantes de la última quedan como
-// HUECOS en vez de re-centrarse (que dejaba las fotos "fuera de la grilla").
-// `packPages` = [[{x,y,w,h}...]...] (salida del packer). `seq` = valores de slot
-// (índices) en orden de colocación. Devuelve { pages, cellMapping, numPages, perPage }.
-function buildUniformCutPages(packPages, seq) {
-  let baseGeom = packPages[0] ?? [];
-  for (const pg of packPages) if (pg.length > baseGeom.length) baseGeom = pg;
-  baseGeom = baseGeom.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h }));
-  const perPage = Math.max(1, baseGeom.length);
-  const numPages = Math.max(1, Math.ceil(seq.length / perPage));
-  const pages = [];
-  let cid = 0;
-  for (let p = 0; p < numPages; p++) {
-    pages.push({ celdas: baseGeom.map((c) => ({ id: cid++, x: c.x, y: c.y, w: c.w, h: c.h })) });
-  }
-  const cellMapping = [];
-  for (let p = 0; p < numPages; p++) {
-    for (let i = 0; i < perPage; i++) {
-      const g = p * perPage + i;
-      cellMapping.push(g < seq.length ? seq[g] : -1);
-    }
-  }
-  return { pages, cellMapping, numPages, perPage };
+// Campos que cambian el corte de una hoja (Forma, Margen corte/marcas, Agujero,
+// Corte lineal / continuo).
+const CUT_KEYS = ['cutShape', 'cutMarginMm', 'markMarginMm', 'cornerRadiusMm', 'troquel',
+  'linearCut', 'serpentineCut', 'linearOvercutMm'];
+// Lo que se guarda del corte ORIGINAL de una plantilla de PDF para poder volver.
+const PDF_CUT_KEYS = ['cortes', 'cortesPorPagina', 'cutShape', 'cutMarginMm', 'cornerRadiusMm',
+  'troquel', 'linearCut', 'serpentineCut', 'linearOvercutMm', 'contourClipShape'];
+// "Medidas" del administrador: solo para grillas (una hoja de casilleros
+// iguales). Tags, medidas múltiples, stickers, rótulos, Dobble, hoja en blanco
+// y PDF tienen otra forma de armarse: editarlas como grilla las rompía.
+function geometryEditable(t) {
+  if (!t || t.pdfBase64 || isTagSheet(t) || isStickerSheet(t) || t.rotulos || t.dobble || t.freeSheet) return false;
+  if (Array.isArray(t.pages) && t.pages.length > 0) return false;
+  if ((t.celdas ?? []).some((c) => c.shape)) return false;
+  return true;
+}
+// ¿El corte de esta hoja vino dibujado en el PDF de la plantilla?
+function cutComesFromPdf(tpl) {
+  return templateHasPdfBackground(tpl) && !isStickerSheet(tpl) && !isTagSheet(tpl) && !tpl?.rotulos;
 }
 
 export default function App() {
@@ -929,6 +924,7 @@ export default function App() {
     if (nextFondo?.color) fondo.color = nextFondo.color;
     if (nextFondo?.imagen) fondo.imagen = nextFondo.imagen;
     const fondoOut = Object.keys(fondo).length ? fondo : undefined;
+    const tabDelCambio = activeTabIdRef.current;
     setDobbleBusy(true);
     try {
       const { spec, error } = await buildDobbleJob(receta, {
@@ -939,6 +935,12 @@ export default function App() {
         dpi: tpl.dobble.dpi,
       });
       if (!spec) { setToast({ kind: 'error', text: error || 'No se pudo aplicar el fondo.' }); return; }
+      // Rehacer las cartas tarda: si mientras tanto se cambió de pestaña, NO se
+      // vuelca en la que quedó abierta (pisaba otro trabajo).
+      if (activeTabIdRef.current !== tabDelCambio) {
+        setToast({ kind: 'error', text: 'Cambiaste de pestaña mientras se rehacían las cartas: el fondo no se aplicó. Volvé a la pestaña del mazo y elegilo de nuevo.' });
+        return;
+      }
       updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true } });
       layout.loadFromJob({
         images: spec.images,
@@ -988,6 +990,7 @@ export default function App() {
     // El render de la carta lee el fondo de opts.fondo/fondoImagen (no del
     // template), así que lo reinyectamos para no perder el fondo de carta.
     const fondoActual = tpl.dobbleFondo || {};
+    const tabDelCambio = activeTabIdRef.current;
     setDobbleBusy(true);
     try {
       const { spec, error } = await buildDobbleJob(receta, {
@@ -999,6 +1002,10 @@ export default function App() {
         dpi: tpl.dobble.dpi,
       });
       if (!spec) { setToast({ kind: 'error', text: error || 'No se pudo aplicar la caja.' }); return; }
+      if (activeTabIdRef.current !== tabDelCambio) {
+        setToast({ kind: 'error', text: 'Cambiaste de pestaña mientras se rehacían las cartas: la caja no se aplicó. Volvé a la pestaña del mazo y elegila de nuevo.' });
+        return;
+      }
       updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true } });
       layout.loadFromJob({
         images: spec.images,
@@ -1141,97 +1148,114 @@ export default function App() {
     setPdfUpload({ file });
   };
 
-  // Construye el payload de un job a partir del estado actual.
-  const buildJobPayload = (name, existingId = null) => {
-    if (!selected) return null;
+  // Arma lo que se guarda de la pestaña `tabId` (por defecto la que está en
+  // pantalla). Una pestaña que NO es la activa se arma con SU trabajo (el que
+  // el editor tiene en memoria, o el del disco si no se abrió en esta sesión):
+  // antes se armaba siempre con lo de la pantalla, y "Guardar y cerrar" sobre
+  // otra pestaña escribía el trabajo equivocado en su archivo.
+  // → { payload, tab } o null (con aviso) si no hay nada que guardar.
+  const buildJobPayloadFor = async (tabId, name, existingId = null) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab?.template) {
+      setToast({ kind: 'error', text: 'No hay plantilla activa para guardar.' });
+      return null;
+    }
+    let work = layout.workOf(tab.template.id);
+    if (!work) {
+      try {
+        const disco = await window.printlayout?.workStates?.load?.(tab.template.id);
+        work = disco && Array.isArray(disco.images)
+          ? disco
+          : { images: [], assignmentsFront: [], assignmentsBack: [], minPages: 1 };
+      } catch (err) {
+        setToast({ kind: 'error', text: `No se pudo leer el trabajo de "${tab.name || 'la pestaña'}": ${err?.message || err}` });
+        return null;
+      }
+    }
     return {
-      id: existingId || undefined,
-      name,
-      template: { ...selected },
-      images: layout.images,
-      assignmentsFront: layout.assignmentsFront,
-      assignmentsBack: layout.assignmentsBack,
-      minPages: layout.minPages,
+      tab,
+      payload: {
+        id: existingId || undefined,
+        name,
+        template: { ...tab.template },
+        images: work.images || [],
+        assignmentsFront: work.assignmentsFront || [],
+        assignmentsBack: work.assignmentsBack || [],
+        minPages: work.minPages ?? 1,
+      },
     };
   };
 
-  const persistJob = async (name, { reuseId }) => {
-    const targetTabId = activeTabId;
-    const payload = buildJobPayload(name, reuseId ? currentJobId : null);
-    if (!payload) {
-      setToast({ kind: 'error', text: 'No hay plantilla activa para guardar.' });
-      return;
-    }
-    const r = await saveJobToDisk(payload);
+  // Las tres formas de guardar devuelven true si quedó guardado.
+  const persistJob = async (name, { reuseId, tabId = activeTabId }) => {
+    const tabAntes = tabs.find((t) => t.id === tabId);
+    const armado = await buildJobPayloadFor(tabId, name, reuseId ? (tabAntes?.jobId ?? null) : null);
+    if (!armado) return false;
+    const r = await saveJobToDisk(armado.payload);
     if (!r?.ok) {
       setToast({
         kind: 'error',
         text: `No se pudo guardar el trabajo: ${r?.error ?? 'error'}`,
       });
-      return;
+      return false;
     }
-    updateTab(targetTabId, {
+    updateTab(tabId, {
       jobId: r.job.id,
       name: r.job.name,
       isDirty: false,
     });
-    lastMutationTickRef.current = layout.mutationTick;
+    if (tabId === activeTabId) lastMutationTickRef.current = layout.mutationTick;
     setToast({
       kind: 'success',
-      text: reuseId && currentJobId
+      text: reuseId && tabAntes?.jobId
         ? `Trabajo "${r.job.name}" actualizado.`
         : `Trabajo "${r.job.name}" guardado.`,
     });
+    return true;
   };
 
   // Reescribe el job en el path que ya tiene la tab (tras un Save As previo).
-  const persistJobToPath = async (filePath, name) => {
-    const targetTabId = activeTabId;
-    dbg(`[save] persistJobToPath tab=${targetTabId} tpl=${selected?.id ?? '-'} path="${filePath}" images=${layout.images.length}`);
-    const payload = buildJobPayload(name);
-    if (!payload) {
-      setToast({ kind: 'error', text: 'No hay plantilla activa para guardar.' });
-      return;
-    }
-    const r = await window.printlayout.jobs.saveToPath(filePath, payload);
+  const persistJobToPath = async (filePath, name, { tabId = activeTabId } = {}) => {
+    const armado = await buildJobPayloadFor(tabId, name);
+    if (!armado) return false;
+    dbg(`[save] persistJobToPath tab=${tabId} tpl=${armado.tab.template?.id ?? '-'} path="${filePath}" images=${armado.payload.images.length}`);
+    const r = await window.printlayout.jobs.saveToPath(filePath, armado.payload);
     if (!r?.ok) {
       setToast({
         kind: 'error',
         text: `No se pudo guardar: ${r?.error ?? 'error'}`,
       });
-      return;
+      return false;
     }
-    updateTab(targetTabId, { isDirty: false });
-    lastMutationTickRef.current = layout.mutationTick;
+    updateTab(tabId, { isDirty: false });
+    if (tabId === activeTabId) lastMutationTickRef.current = layout.mutationTick;
     setToast({ kind: 'success', text: `Guardado en ${r.path}`, path: r.path });
+    return true;
   };
 
   // Abre el file picker y guarda al path elegido. Recibe defaultName para
   // pre-poblar el dialog. Si el usuario cancela, devuelve sin tocar nada.
-  const persistJobAs = async (defaultName, { closeAfterId } = {}) => {
-    const targetTabId = activeTabId;
-    const payload = buildJobPayload(defaultName);
-    if (!payload) {
-      setToast({ kind: 'error', text: 'No hay plantilla activa para guardar.' });
-      return;
-    }
-    const r = await window.printlayout.jobs.saveAs(payload, defaultName);
-    if (r?.canceled) return;
+  const persistJobAs = async (defaultName, { closeAfterId, tabId = activeTabId } = {}) => {
+    const armado = await buildJobPayloadFor(tabId, defaultName);
+    if (!armado) return false;
+    const r = await window.printlayout.jobs.saveAs(armado.payload, defaultName);
+    if (r?.canceled) return false;
     if (!r?.ok) {
       setToast({ kind: 'error', text: `No se pudo guardar: ${r?.error ?? 'error'}` });
-      return;
+      return false;
     }
     // Nombre = basename del path sin extension.
     const baseName = r.path.replace(/^.*[\\/]/, '').replace(/\.(pljob|json)$/i, '');
-    updateTab(targetTabId, {
+    updateTab(tabId, {
       jobPath: r.path,
       jobId: null,
       name: baseName,
       isDirty: false,
     });
-    lastMutationTickRef.current = layout.mutationTick;
+    if (tabId === activeTabId) lastMutationTickRef.current = layout.mutationTick;
     setToast({ kind: 'success', text: `Guardado en ${r.path}`, path: r.path });
     if (closeAfterId) closeTab(closeAfterId);
+    return true;
   };
 
   const handleSaveJobShortcut = () => {
@@ -1249,9 +1273,11 @@ export default function App() {
     }
   };
 
-  const handleSaveJobAs = () => {
-    if (!selected) return;
-    persistJobAs(currentJobName || 'Sin titulo');
+  // "Guardar como": de la pestaña activa o de la que se eligió con clic derecho.
+  const handleSaveJobAs = (tabId = activeTabId) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab?.template) return;
+    persistJobAs(tab.name || 'Sin titulo', { tabId });
   };
 
   const submitSaveJob = async ({ name }) => {
@@ -1259,8 +1285,8 @@ export default function App() {
     const closeAfterId = saveJobModal?.closeAfterId;
     setSaveJobModal(null);
     // Save As: siempre crea nuevo (no reusa id). "Guardar" comun reusa si hay.
-    await persistJob(name, { reuseId: !isSaveAs });
-    if (closeAfterId) closeTab(closeAfterId);
+    const ok = await persistJob(name, { reuseId: !isSaveAs });
+    if (ok && closeAfterId) closeTab(closeAfterId);
   };
 
   const performOpenJob = async (jobId) => {
@@ -1428,19 +1454,17 @@ export default function App() {
     if (action === 'discard') {
       closeTab(ctx.id);
     } else if (action === 'save') {
-      // Switchear a la tab (si no es la activa) para que save use su contexto.
-      if (ctx.id !== activeTabId) switchTab(ctx.id);
+      // Se guarda el trabajo DE ESA pestaña (aunque no sea la que está en
+      // pantalla) y se cierra solo si quedó guardado.
       const tab = tabs.find((t) => t.id === ctx.id);
       if (!tab) return;
       if (tab.jobPath) {
-        await persistJobToPath(tab.jobPath, tab.name || 'Sin titulo');
-        closeTab(ctx.id);
+        if (await persistJobToPath(tab.jobPath, tab.name || 'Sin titulo', { tabId: ctx.id })) closeTab(ctx.id);
       } else if (tab.jobId) {
-        await persistJob(tab.name || 'Sin titulo', { reuseId: true });
-        closeTab(ctx.id);
+        if (await persistJob(tab.name || 'Sin titulo', { reuseId: true, tabId: ctx.id })) closeTab(ctx.id);
       } else {
         // Sin path ni id legacy: file picker, cerrar despues.
-        persistJobAs(tab.name || 'Sin titulo', { closeAfterId: ctx.id });
+        persistJobAs(tab.name || 'Sin titulo', { closeAfterId: ctx.id, tabId: ctx.id });
       }
     }
   };
@@ -1455,8 +1479,46 @@ export default function App() {
   // cutMarginMm + markMarginMm + cutShape. Si markMarginMm <= 0 sin cortes.
   const handleUpdateTemporalTemplate = (updates) => {
     if (!activeTab?.template) return;
+    const t0 = activeTab.template;
+    const tocaCorte = Object.keys(updates || {}).some((k) => CUT_KEYS.includes(k));
+    // En una plantilla de PDF, "Margen marcas" solo dice dónde buscar las marcas
+    // que trae el PDF: se corrige sin rehacer el corte (es el del PDF).
+    const soloMargenMarcas = Object.keys(updates || {}).every((k) => k === 'markMarginMm');
+    if (tocaCorte && soloMargenMarcas && cutComesFromPdf(t0) && !t0.corteDelPdf && t0.cutShape !== 'contour') {
+      const v = Number(updates.markMarginMm);
+      if (!(v > 0)) {
+        setToast({ kind: 'error', text: 'Las marcas de esta plantilla vienen en el PDF: el margen no puede ser 0.' });
+        return;
+      }
+      updateActiveTab((tab) => (tab.template ? { template: { ...tab.template, markMarginMm: v } } : {}));
+      return;
+    }
+    if (tocaCorte) {
+      // Rótulos y planchas fijas (tarjetas-web…): su corte es el de la plancha y
+      // su .plt lo usan TODOS los trabajos. Cambiarlo acá pisaba ese archivo y
+      // el plotter cortaba mal las planchas de los demás.
+      if (t0.rotulos || esCorteReservado(t0.cutId)) {
+        setToast({ kind: 'error', text: 'Esta hoja usa el corte fijo de su plancha: no se puede cambiar acá.' });
+        return;
+      }
+      // Plantilla de PDF: el corte viene DIBUJADO en el PDF. Tocar Forma o Margen
+      // lo reemplaza por uno armado desde los casilleros → se avisa la primera
+      // vez y se guarda el del PDF para poder volver ("Volver al corte del PDF").
+      if (cutComesFromPdf(t0) && !t0.corteDelPdf && t0.cutShape !== 'contour'
+        && !window.confirm(
+          'El corte de esta plantilla viene dibujado en el PDF.\n\n'
+          + 'Si cambiás la forma o el margen, se reemplaza por un corte armado desde los casilleros. '
+          + 'Vale solo para este trabajo: la plantilla queda igual y podés volver con "Volver al corte del PDF".\n\n'
+          + '¿Cambiar el corte?',
+        )) return;
+    }
     updateActiveTab((tab) => {
       const next = { ...tab.template, ...updates };
+      if (tocaCorte && cutComesFromPdf(tab.template) && !tab.template.corteDelPdf) {
+        const guardado = { cutId: tab.template.cutId };
+        for (const k of PDF_CUT_KEYS) guardado[k] = tab.template[k];
+        next.corteDelPdf = guardado;
+      }
       // Al pasar a "Contorno" desde una forma no rectangular, arrancamos con el
       // límite puesto en ESA forma: si venías de Círculo, el contorno sale redondo
       // (antes salía el rectángulo de la foto y había que arreglarlo a mano).
@@ -1482,54 +1544,31 @@ export default function App() {
         next.cortes = buildTagCuts(next.tags.cortesBase, next.tags.hole);
         return { template: next };
       }
-      const cutM = next.cutMarginMm ?? 0;
-      const markM = next.markMarginMm ?? 0;
-      const shape = next.cutShape ?? 'rect';
       // Radio de las puntas redondeadas (solo forma 'rounded'). Si eligen
       // redondeado y todavía no hay radio, arranca en 3 mm y se persiste.
-      if (shape === 'rounded' && !(Number(next.cornerRadiusMm) > 0)) {
+      if ((next.cutShape ?? 'rect') === 'rounded' && !(Number(next.cornerRadiusMm) > 0)) {
         next.cornerRadiusMm = 3;
       }
-      const cornerR = Number(next.cornerRadiusMm) || 0;
-      const celdas = next.celdas ?? [];
-      // Si las celdas tienen forma propia (medidas múltiples: rect + círculo
-      // mezclados), el corte se regenera POR CELDA respetando cada forma.
-      const perCellShapes = celdas.some((c) => c.shape);
-      const troquelOn = next.troquel && next.troquel.enabled && (Number(next.troquel.diameterMm) > 0);
-      const linearOn = next.linearCut === true;
-      const serpentineOn = next.serpentineCut === true && shape === 'circle' && !perCellShapes;
-      if (markM <= 0) {
-        next.cortes = [];
-      } else if (serpentineOn) {
-        // Corte continuo de círculos pegados: dos ondas por fila. La pieza recién
-        // se suelta con la SEGUNDA onda, así que los agujeros del troquel van
-        // antes de las dos (si no, se cortarían con la pieza ya libre).
-        const agujeros = troquelOn
-          ? celdas.map((c) => troquelCutForCell(c, {
-            diameterMm: next.troquel.diameterMm,
-            fromTopMm: next.troquel.fromTopMm,
-            dxMm: next.troquel.dxMm,
-          })).filter(Boolean)
-          : [];
-        next.cortes = [...agujeros, ...cellsToSerpentineCircleCuts(celdas, { cutMarginMm: cutM })];
-      } else if (linearOn) {
-        // Corte lineal (guillotina): líneas completas de lado a lado, piezas
-        // pegadas, perímetro corrido hacia afuera. Solo para grillas regulares
-        // de fondo liso. Ignora troquel/forma (es otro modo de corte).
-        next.cortes = cellsToLinearCuts(celdas, { overcutMm: next.linearOvercutMm ?? 1 });
-      } else if (troquelOn) {
-        // Troquel interno activo: por cada celda, primero el agujero y después el
-        // corte externo (orden que necesita el plotter: cortar el ojal con la
-        // pieza aún sujeta, y recién después liberarla con el contorno).
-        next.cortes = generateCutsWithTroquel(celdas, {
-          cutShape: shape, cutMarginMm: cutM, cornerRadiusMm: cornerR,
-          troquel: next.troquel, perCellShapes,
-        });
-      } else {
-        next.cortes = perCellShapes
-          ? generateCutsPerCell(celdas, { cutMarginMm: cutM })
-          : generateCuts(celdas, { cutShape: shape, cutMarginMm: cutM, cornerRadiusMm: cornerR });
-      }
+      // Corte desde los casilleros. En plantillas de VARIAS hojas distintas
+      // (medidas múltiples) rehace también el corte de cada hoja: antes quedaba
+      // el viejo y era el que se imprimía y cortaba (ver src/lib/cutRegen.js).
+      const r = regenerateGridCuts(next);
+      next.cortes = r.cortes;
+      next.cortesPorPagina = r.cortesPorPagina;
+      return { template: next };
+    });
+  };
+
+  // "Volver al corte del PDF": deshace los cambios de Forma/Margen en una
+  // plantilla de PDF y vuelve a su corte original (y a su nombre de corte).
+  const handleRestorePdfCut = () => {
+    updateActiveTab((tab) => {
+      const t = tab.template;
+      if (!t?.corteDelPdf) return {};
+      const { corteDelPdf, ...rest } = t;
+      const next = { ...rest };
+      for (const k of PDF_CUT_KEYS) next[k] = corteDelPdf[k];
+      if (corteDelPdf.cutId) { next.cutId = corteDelPdf.cutId; next.cutIdManual = false; }
       return { template: next };
     });
   };
@@ -1567,6 +1606,14 @@ export default function App() {
     return { cutId: `${base}-${cutIdSuffix(myId)}`, collided: true };
   }, [templates]);
 
+  // Plantilla recién creada en la lista (Duplicar, Adaptar): su nombre de corte
+  // propio, derivado de SU nombre.
+  const sealCutId = async (saved) => {
+    if (!saved || !hasCuts(saved) || isTagSheet(saved) || saved.cutId) return saved;
+    const r = deriveCutId({ name: saved.name, sourceTemplateId: saved.id });
+    return update({ ...saved, cutId: r.cutId });
+  };
+
   // Nombre de corte por defecto UNA vez, cuando la hoja tiene cortes y todavía no
   // tiene nombre. Para plantillas GUARDADAS se deriva del nombre (estable → un
   // solo QR/.plt por plantilla, no uno por impresión); para cortes sueltos /
@@ -1592,6 +1639,35 @@ export default function App() {
       ? { template: { ...tab.template, cutId: def } }
       : {}));
   }, [qrConfig, selected, updateActiveTab, deriveCutId]);
+
+  // Nombre de corte COMPARTIDO por los trabajos de una plantilla guardada, solo
+  // mientras el corte sea el MISMO. Si en esta pestaña el corte cambia (otra
+  // forma o margen, contorno según las fotos, otra hoja), escribir su .plt con
+  // el nombre compartido pisaba el corte de los otros trabajos y el plotter los
+  // cortaba mal. Desde ese momento la pestaña lleva su propio nombre de corte.
+  const cutIdMustSplit = (t) => {
+    if (!t || !isSavedTemplate(t) || isTagSheet(t) || t.rotulos || !hasCuts(t)) return false;
+    if (templatesLoading) return false;
+    const stored = templates.find((x) => x.id === t.sourceTemplateId);
+    if (!stored) return false;
+    const compartido = stored.cutId || deriveCutId(t).cutId;
+    return needsOwnCutId(t, stored, compartido, activeTab?.customPaper ?? null);
+  };
+  useEffect(() => {
+    if (!qrConfig || !cutIdMustSplit(selected)) return;
+    const viejo = selected.cutId;
+    const nuevo = ownCutId(viejo);
+    updateActiveTab((tab) => (tab.template && tab.template.cutId === viejo
+      ? { template: { ...tab.template, cutId: nuevo, cutIdManual: false } }
+      : {}));
+    if (selected.cutShape !== 'contour') {
+      setToast({
+        kind: 'info',
+        text: `Este trabajo ya no corta igual que su plantilla: su QR pasa a "${nuevo}" para no pisar el corte de los otros trabajos.`,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, templates, templatesLoading, qrConfig, activeTab?.customPaper]);
 
   const handlePatchActiveTemplate = (updates) => {
     if (!activeTab?.template) return;
@@ -1682,10 +1758,13 @@ export default function App() {
         ...rest
       } = scaled;
       const nueva = {
-        ...rest,
+        // Otra hoja = otro corte: NO hereda el nombre de corte de la original (si
+        // lo heredaba, imprimir una pisaba el .plt de la otra).
+        ...stripCutIdentity(rest),
         name: `${selected.name} (${Math.round(newWmm)}×${Math.round(newHmm)})`,
       };
-      const saved = await update(nueva);
+      let saved = await update(nueva);
+      saved = await sealCutId(saved);
       setAdaptSheetOpen(false);
       openInTab(saved, { name: saved.name, forceNew: true });
       setToast({ kind: 'success', text: `Plantilla adaptada creada: ${saved.name}. Hacé una hoja de prueba antes de una tirada.` });
@@ -1968,17 +2047,86 @@ export default function App() {
 
   // Lee los archivos (fotos, HEIC, PDF) y los suma a las imágenes del trabajo
   // SIN ponerlos en casilleros ni girarlos: la hoja en blanco los ubica sola.
+  // Un PDF "armado" (varias tarjetas en una hoja, de Corel o Canva) puede entrar
+  // con cada pieza suelta, en su lugar: se pregunta (ver pdfPieces.js).
   const handleFreeSheetAddFiles = async (files) => {
     try {
-      const loaded = await readFilesToImages(files, { pdfRealSize: true });
+      const loaded = [];
+      const separadas = []; // [{ pagina, ids: [imageId por pieza] }]
+      for (const file of Array.from(files || [])) {
+        const piezas = await piezasDePdf(file);
+        if (piezas === 'cancelar') continue;
+        if (piezas) {
+          const hechas = await readPdfPiecesToImages(file.name, piezas.bytes, piezas.paginas);
+          for (const pagina of piezas.paginas) {
+            const ids = pagina.pieces.map((_, index) => hechas.find((h) => h.pageIndex === pagina.pageIndex && h.index === index)?.image.id ?? null);
+            separadas.push({ pagina, ids });
+          }
+          loaded.push(...hechas.map((h) => h.image));
+          // Las páginas que no se separan (un dorso liso, una vacía) entran enteras.
+          const enteras = wholePages(piezas.pageCount, piezas.leidas);
+          if (enteras.length) loaded.push(...await readFilesToImages([file], { pdfRealSize: true, pdfPages: enteras }));
+          continue;
+        }
+        loaded.push(...await readFilesToImages([file], { pdfRealSize: true }));
+      }
       if (!loaded.length) return [];
       layout.addToPool(loaded);
+      // Dónde cae cada pieza (depende del papel de la hoja: lo pide la hoja).
+      if (separadas.length) {
+        // placePieces devuelve las piezas en el mismo orden (página por página).
+        const ids = separadas.flatMap((s) => s.ids);
+        loaded.lugares = (paper) => {
+          const lugares = new Map();
+          placePieces(paper, separadas.map((s) => s.pagina)).forEach((l, k) => {
+            if (ids[k]) lugares.set(ids[k], { x: l.x, y: l.y, w: l.w, h: l.h });
+          });
+          return lugares;
+        };
+      }
       return loaded;
     } catch (err) {
       console.error(err);
       setToast({ kind: 'error', text: `No se pudieron cargar las imágenes: ${err.message}` });
       return [];
     }
+  };
+
+  // ¿El PDF trae varias piezas y el usuario las quiere separadas?
+  //   → { bytes, paginas } (separar) | null (como siempre) | 'cancelar'
+  const [piezasPregunta, setPiezasPregunta] = useState(null);
+  const piezasDePdf = async (file) => {
+    const esPdf = (file?.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(file?.name || '');
+    if (!esPdf || !window.printlayout?.pdf?.splitPieces) return null;
+    let bytes;
+    let vale = null;
+    let pageCount = 0;
+    let leidas = [];
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+      const res = await window.printlayout.pdf.splitPieces(bytes);
+      if (!res?.ok) { console.warn('No se pudieron buscar las piezas del PDF:', res?.error); return null; }
+      vale = piecesWorthAsking(res.pages);
+      pageCount = res.pageCount ?? res.pages?.length ?? 0;
+      leidas = res.pages || [];
+    } catch (err) {
+      console.warn('No se pudieron buscar las piezas del PDF:', err);
+      return null;
+    }
+    if (!vale) return null;
+    let vista = null;
+    try {
+      const primera = vale.paginas[0];
+      const [pg] = await rasterizePdfPagesAt(bytes, { dpi: 30, format: 'image/jpeg', pageIndices: [primera.pageIndex], as: 'dataurl' });
+      vista = pg?.dataUrl ? { dataUrl: pg.dataUrl, pagina: primera } : null;
+    } catch { /* sin vista previa */ }
+    const eleccion = await new Promise((resolve) => setPiezasPregunta({ nombre: file.name, ...vale, vista, resolve }));
+    if (eleccion === 'separar') return { bytes, paginas: vale.paginas, pageCount, leidas };
+    return eleccion === 'cancelar' ? 'cancelar' : null;
+  };
+  const responderPiezas = (valor) => {
+    piezasPregunta?.resolve(valor);
+    setPiezasPregunta(null);
   };
 
   const handleCreateGrid = ({
@@ -2793,14 +2941,15 @@ export default function App() {
       let outPageCount = pageCount;
       if (markMarginMm > 0) {
         const packPages = pages.map((pg) => pg.celdas ?? []);
-        const norm = buildUniformCutPages(packPages, cellMapping);
+        const norm = buildCutPages(packPages, cellMapping);
         outPages = norm.pages;
         outCellMapping = norm.cellMapping;
         outPageCount = norm.numPages;
       }
-      const cortes = markMarginMm > 0
-        ? generateCuts(outPages[0]?.celdas ?? [], { cutShape, cutMarginMm })
-        : [];
+      // Mismo corte en todas las hojas (grilla única) o uno por hoja si los
+      // casilleros son de medidas distintas (ver buildCutPages).
+      const corte = regenerateGridCuts({ celdas: outPages[0]?.celdas ?? [], pages: outPages, cutShape, cutMarginMm, markMarginMm });
+      const cortes = corte.cortes;
       const tpl = {
         name,
         pdfBase64: null,
@@ -2814,6 +2963,7 @@ export default function App() {
         pages: outPages,
         celdasDorso: [],
         cortes,
+        cortesPorPagina: corte.cortesPorPagina,
         cutMarginMm,
         markMarginMm,
         cutShape,
@@ -2997,8 +3147,10 @@ export default function App() {
       return false;
     }
 
-    // Secuencia de imágenes en orden de colocación (agrupadas: 15 de A, luego B…).
-    const seqImgIds = pack.cells.map((c) => expanded[c.imageIndex]._imgId);
+    // Secuencia de imágenes HOJA POR HOJA, en el mismo orden que los casilleros
+    // de pack.pages (pack.cells va en orden de colocación, que con hojas que se
+    // llenan salteado no coincide: la foto caía en el casillero de otra).
+    const seqImgIds = pack.pages.flat().map((c) => expanded[c.imageIndex]._imgId);
 
     // Imágenes únicas usadas (en orden de primera aparición) + índice para el mapeo.
     const imgById = new Map(imgs.map((i) => [i.id, i]));
@@ -3009,17 +3161,17 @@ export default function App() {
     }
     const usedImages = usedOrder.map((id) => imgById.get(id));
 
-    // GRILLA ÚNICA para todas las hojas (sobrantes = huecos, todas alineadas).
+    // GRILLA ÚNICA para todas las hojas (sobrantes = huecos, todas alineadas)
+    // si los casilleros miden lo mismo; si no, cada hoja con los suyos.
     const seq = seqImgIds.map((id) => remap.get(id));
-    const { pages, cellMapping, numPages, perPage } = buildUniformCutPages(pack.pages, seq);
+    const { pages, cellMapping, numPages, perPage } = buildCutPages(pack.pages, seq);
 
-    // Hereda el corte del template original (mismo corte en todas las hojas).
+    // Hereda el corte del template original.
     const markMarginMm = selected.markMarginMm ?? 0;
     const cutMarginMm = selected.cutMarginMm ?? 0;
-    const cutShape = selected.cutShape ?? 'rect';
-    const cortes = markMarginMm > 0
-      ? generateCuts(pages[0]?.celdas ?? [], { cutShape, cutMarginMm })
-      : [];
+    const cutShape = selected.cutShape === 'contour' ? 'rect' : (selected.cutShape ?? 'rect');
+    const corte = regenerateGridCuts({ celdas: pages[0]?.celdas ?? [], pages, cutShape, cutMarginMm, markMarginMm });
+    const cortes = corte.cortes;
     const placed = seqImgIds.length;
     const name = `Por cantidad (${placed} copias · ${numPages} hoja${numPages === 1 ? '' : 's'})`;
     const tpl = {
@@ -3032,9 +3184,10 @@ export default function App() {
       pages,
       celdasDorso: [],
       cortes,
+      cortesPorPagina: corte.cortesPorPagina,
       cutMarginMm,
       markMarginMm,
-      cutShape,
+      cutShape: selected.cutShape ?? 'rect',
       doubleSided: false,
       singlePage: true,
       conQr: selected.conQr ?? false,
@@ -3060,6 +3213,24 @@ export default function App() {
   //  - MAPEO (barato: solo offset + filtrar huecos): sangría y huecos →
   //    se aplican AL INSTANTE (re-mapean sobre lo ya trazado, cacheOnly).
   const contourAssignSig = (layout.assignmentsFront || []).join(',');
+  // Huella del CONTENIDO de cada imagen asignada: editar una imagen (recortar,
+  // girar, quitar fondo) deja el mismo id, así que la firma de arriba no cambia y
+  // el contorno quedaba el de la imagen vieja (auditoría G2.1).
+  const contourContentSig = (() => {
+    if (selected?.cutShape !== 'contour') return '';
+    const vistos = new Set();
+    const partes = [];
+    for (const id of layout.assignmentsFront || []) {
+      if (!id || vistos.has(id)) continue;
+      vistos.add(id);
+      const im = layout.imageMap.get(id);
+      // Imagen todavía sin cargar (pestaña a medio abrir): sin firma, así no
+      // dispara un recálculo con la hoja incompleta.
+      if (!im?.dataUrl) return null;
+      partes.push(`${id}@${huella(im.dataUrl) ?? ''}`);
+    }
+    return partes.join('|');
+  })();
   const pickByImage = (byImg, keys) => {
     if (!byImg) return null;
     const out = {};
@@ -3174,15 +3345,24 @@ export default function App() {
       // asignaciones y guardamos `cortesPorPagina`, así cada hoja lleva su propio
       // corte y su propio QR (base, base-h2, base-h3…). La paginación es la MISMA
       // que usa la impresión: ceil(asignaciones / celdas-por-hoja).
+      // Plantillas con hojas DISTINTAS (medidas múltiples, `pages`): cada hoja
+      // con SUS casilleros y su tramo de asignaciones. Antes se usaban los de la
+      // hoja 1 para todas y el contorno de la hoja 2 caía corrido (G2.3).
+      const hojas = Array.isArray(selected.pages) && selected.pages.length > 0
+        ? selected.pages.map((pg) => pg?.celdas ?? [])
+        : null;
       const perPage = Math.max(1, cells.length);
-      const numPages = Math.max(1, Math.ceil(assignments.length / perPage));
+      const numPages = hojas ? hojas.length : Math.max(1, Math.ceil(assignments.length / perPage));
       const cortesPorPagina = [];
       const stats = { missing: 0 };
       const mixedOrientations = hasMixedOrientations(selected);
+      let desde = 0;
       for (let p = 0; p < numPages; p++) {
-        const pageAssign = assignments.slice(p * perPage, (p + 1) * perPage);
+        const pageCells = hojas ? hojas[p] : cells;
+        const pageAssign = assignments.slice(desde, desde + pageCells.length);
+        desde += pageCells.length;
         // eslint-disable-next-line no-await-in-loop
-        const pc = await contourCutsByAssignments(pageAssign, cells, layout.imageMap, {
+        const pc = await contourCutsByAssignments(pageAssign, pageCells, layout.imageMap, {
           params,
           paramsByImage: selected.contourByImage || null,
           cache: contourCacheRef.current,
@@ -3234,6 +3414,7 @@ export default function App() {
             ...base,
             contourAppliedTraceSig: contourTraceSig,
             contourAppliedAssignSig: contourAssignSig,
+            contourAppliedContentSig: contourContentSig ?? undefined,
             contourAppliedMapSig: contourMapSig,
           },
       );
@@ -3243,7 +3424,7 @@ export default function App() {
       if (!cacheOnly) setContourComputing(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, layout.assignmentsFront, layout.imageMap, contourTraceSig, contourAssignSig, contourMapSig]);
+  }, [selected, layout.assignmentsFront, layout.imageMap, contourTraceSig, contourAssignSig, contourContentSig, contourMapSig]);
 
   computeContourRef.current = computeContourNow;
 
@@ -3261,12 +3442,16 @@ export default function App() {
     // aplicada que dejó de coincidir (el usuario cambió imágenes ESTA sesión).
     // Si ya hay corte y no hay firma previa (plantilla vieja recién cargada), NO
     // re-trazamos: respetamos el corte guardado (evita que "cambie solo" al abrir).
+    // Igual si se EDITÓ una imagen asignada (misma id, otro contenido). Solo con
+    // firma de contenido guardada: los trabajos de antes no se recalculan solos.
     const needTrace = !(selected.cortes?.length)
       || (selected.contourAppliedAssignSig != null
-        && selected.contourAppliedAssignSig !== contourAssignSig);
+        && selected.contourAppliedAssignSig !== contourAssignSig)
+      || (selected.contourAppliedContentSig != null && contourContentSig != null
+        && selected.contourAppliedContentSig !== contourContentSig);
     if (needTrace) computeContourNow(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, selected?.cutShape, contourAssignSig, contourTabSwitched]);
+  }, [selected?.id, selected?.cutShape, contourAssignSig, contourContentSig, contourTabSwitched]);
 
   // Instantáneo (cacheOnly): sangría/huecos/suavizado → re-mapea sobre lo ya
   // trazado. SOLO cuando esos parámetros cambiaron DE VERDAD (mover un slider),
@@ -3409,11 +3594,14 @@ export default function App() {
         // grillas custom (planchaId=null) no llevan QR automático.
         if (spec.planchaId) {
           try {
+            // Con "Tamaño de hoja" fijado en la plantilla, el PDF sale en ese papel
+            // y las marcas en su borde → el corte base va corrido igual (G3.2).
+            const hoja = cutForPaper(spec.template, spec.template.cortes, spec.template.customPaper);
             await window.printlayout.qrcut.ensureBaseCut({
               planchaId: spec.planchaId,
-              cortes: spec.template.cortes,
-              pageWidthMm: spec.template.pageWidthMm,
-              pageHeightMm: spec.template.pageHeightMm,
+              cortes: hoja.cortes,
+              pageWidthMm: hoja.pageWidthMm,
+              pageHeightMm: hoja.pageHeightMm,
               markMarginMm: spec.template.markMarginMm ?? 10,
               markType: plotterMarkType(spec.template),
               bladeOffsetMm,
@@ -3651,9 +3839,10 @@ export default function App() {
         : await buildPdf(spec.template, spec.assignmentsFront, imageMap);
 
       // 4) Guardar SOLO en la carpeta (sin diálogo). El main arma el nombre
-      //    "PR-<presupuesto> - <nombre del mazo>.pdf".
+      //    "PR-<presupuesto> - <nombre del mazo> (pedido <id>).pdf": con el id,
+      //    otro pedido del mismo presupuesto y mazo no pisa este PDF.
       const saved = await window.printlayout.dobble.saveSilent(
-        outDir, order.numero_presupuesto, order.nombre_mazo, bytes,
+        outDir, order.numero_presupuesto, order.nombre_mazo, bytes, id,
       );
       if (!saved?.ok) throw new Error(saved?.error || 'No se pudo guardar el PDF.');
       const fileName = saved.fileName || 'PDF';
@@ -4021,14 +4210,28 @@ export default function App() {
   // posible para dar un punto de partida; el preview en vivo permite ajustar.
   const gridParamsForEdit = (t) => {
     const round = (n) => Math.round((Number(n) || 0) * 10) / 10;
-    if (t?.gridParams) return t.gridParams;
+    // El editor de medidas solo conoce Rect y Círculo: redondeado y contorno se
+    // editan como Rect y al guardar conservan su forma (ver submitEditGeometry).
+    const formaEditor = (f) => (f === 'circle' ? 'circle' : 'rect');
+    if (t?.gridParams) {
+      // Margen/forma ACTUALES de la plantilla (se pueden haber cambiado después
+      // en una pestaña y guardado); los gridParams guardados quedaban viejos.
+      return {
+        ...t.gridParams,
+        cutMargin: t.cutMarginMm ?? t.gridParams.cutMargin ?? 0,
+        markMargin: t.markMarginMm ?? t.gridParams.markMargin ?? 10,
+        cutShape: formaEditor(t.cutShape ?? t.gridParams.cutShape),
+        linearCut: t.linearCut ?? t.gridParams.linearCut,
+        serpentineCut: t.serpentineCut ?? t.gridParams.serpentineCut,
+      };
+    }
     const cells = Array.isArray(t?.celdas) ? t.celdas : [];
     if (cells.length === 0) {
       return {
         paperW: t?.pageWidthMm, paperH: t?.pageHeightMm,
         cellW: 50, cellH: 50, margin: 0, spacingX: 0, spacingY: 0,
         cutMargin: t?.cutMarginMm || 0, markMargin: t?.markMarginMm ?? 10,
-        cutShape: t?.cutShape || 'rect', diameter: 0, rotateMode: 'auto',
+        cutShape: formaEditor(t?.cutShape), diameter: 0, rotateMode: 'auto',
       };
     }
     const xs = cells.map((c) => Number(c.x));
@@ -4047,7 +4250,7 @@ export default function App() {
       margin: Math.max(0, Math.min(round(Math.min(...xs)), round(Math.min(...ys)))),
       spacingX: Math.max(0, spacingX), spacingY: Math.max(0, spacingY),
       cutMargin: t?.cutMarginMm || 0, markMargin: t?.markMarginMm ?? 10,
-      cutShape: t?.cutShape || 'rect',
+      cutShape: formaEditor(t?.cutShape),
       diameter: isCircle ? cellW : 0,
       rotateMode: 'auto',
     };
@@ -4120,7 +4323,10 @@ export default function App() {
         sharedAt: _sa, sharedHash: _sh, createdAt: _ca, updatedAt: _ua,
         ...rest
       } = template;
-      const saved = await update({ ...rest, name: `${template.name} (copia)` });
+      // Tampoco hereda el nombre de corte: la copia tiene el suyo (si no, cambiar
+      // el corte de la copia pisaba el .plt de la original).
+      let saved = await update({ ...stripCutIdentity(rest), name: `${template.name} (copia)` });
+      saved = await sealCutId(saved);
       setToast({ kind: 'success', text: `Se creó "${saved.name}".` });
     } catch (err) {
       setToast({ kind: 'error', text: `No se pudo duplicar: ${err.message}` });
@@ -4134,6 +4340,10 @@ export default function App() {
     }
     if (template.pdfBase64) {
       setToast({ kind: 'error', text: 'Las plantillas de PDF se editan subiendo el PDF de nuevo, no acá.' });
+      return;
+    }
+    if (!geometryEditable(template)) {
+      setToast({ kind: 'error', text: 'Esta plantilla no es una grilla: sus medidas no se editan desde acá.' });
       return;
     }
     // Cerramos "Administrar plantillas" ANTES de abrir el editor de medidas. Si
@@ -4154,21 +4364,35 @@ export default function App() {
     const base = editGeometryTemplate;
     setEditGeometryTemplate(null);
     if (!base) return;
-    const cortes = markMarginMm > 0
-      ? cutsForGridMode(cells, { cutShape, cutMarginMm, linearCut, serpentineCut })
-      : [];
+    // Rect elegido sobre una plantilla redondeada o de contorno: el editor no
+    // conoce esas formas, se conservan (con su radio). Agujero, radio y forma
+    // por celda se respetan al rehacer el corte (antes se perdían).
+    const forma = (cutShape === 'rect' && (base.cutShape === 'rounded' || base.cutShape === 'contour'))
+      ? base.cutShape
+      : cutShape;
+    const nueva = {
+      ...base,
+      pageWidthMm: paperWidthMm,
+      pageHeightMm: paperHeightMm,
+      pageCount: 1,
+      celdas: cells,
+      celdasDorso: [],
+      pages: undefined,
+      cutMarginMm,
+      markMarginMm,
+      cutShape: forma,
+      linearCut,
+      serpentineCut,
+    };
+    const r = regenerateGridCuts({ ...nueva, cutShape: forma === 'contour' ? 'rect' : forma });
     try {
       await update({
-        ...base,
-        pageWidthMm: paperWidthMm,
-        pageHeightMm: paperHeightMm,
-        pageCount: 1,
-        celdas: cells,
-        celdasDorso: [],
-        cortes,
+        ...nueva,
+        cortes: r.cortes,
+        cortesPorPagina: undefined,
         cutMarginMm,
         markMarginMm,
-        cutShape,
+        cutShape: forma,
         doubleSided,
         conQr,
         linearCut,
@@ -4836,23 +5060,7 @@ export default function App() {
   // relación corte↔marcas NO cambia. Ahí el corte NO se toca (cambiar la Hoja
   // solo centra el diseño para el registro doble faz). Tocarlo desfasa el corte.
   // Sin customPaper = sin cambios en ambos casos.
-  const cutForSheet = (cortes) => {
-    const tW = selected.pageWidthMm;
-    const tH = selected.pageHeightMm;
-    // Marcas embebidas en el PDF de fondo → corte intacto (registro óptico).
-    if (selected.pdfBase64) {
-      return { cortes, pageWidthMm: tW, pageHeightMm: tH };
-    }
-    const cW = customPaper?.widthMm ?? tW;
-    const cH = customPaper?.heightMm ?? tH;
-    if (!(cW > 0) || !(cH > 0) || (Math.abs(cW - tW) < 0.001 && Math.abs(cH - tH) < 0.001)) {
-      return { cortes, pageWidthMm: tW, pageHeightMm: tH };
-    }
-    const dx = (cW - tW) / 2;
-    const dy = (cH - tH) / 2;
-    const shifted = (cortes || []).map((poly) => poly.map(([x, y]) => [x + dx, y + dy]));
-    return { cortes: shifted, pageWidthMm: cW, pageHeightMm: cH };
-  };
+  const cutForSheet = (cortes) => cutForPaper(selected, cortes, customPaper);
 
   const saveCutToQrFolder = async () => {
     try {
@@ -4861,6 +5069,7 @@ export default function App() {
       if (!dir) return { ok: false, error: 'no hay carpeta de cortes configurada' };
       const sep = dir.includes('\\') || !dir.includes('/') ? '\\' : '/';
       const base = dir.replace(/[\\/]+$/, '');
+      if (cutIdMustSplit(selected)) return { ok: false, error: 'el nombre de corte se está actualizando, probá de nuevo' };
       const nPages = cutPageCount(selected);
       let saved = 0;
       let bytes = 0;
@@ -4870,6 +5079,24 @@ export default function App() {
         if (!cortes || cortes.length === 0) continue;
         const id = cutIdForPage(selected, p);
         if (!id) continue;
+        // Plancha fija (rótulos, tarjetas-web): su .plt es el MISMO para todos
+        // los trabajos. Se asegura (sin correr por otro papel, y solo si cambió)
+        // en vez de reescribirlo con lo de esta pestaña.
+        if (esCorteReservado(id)) {
+          // eslint-disable-next-line no-await-in-loop
+          const rb = await window.printlayout.qrcut.ensureBaseCut({
+            planchaId: id,
+            cortes,
+            pageWidthMm: selected.pageWidthMm,
+            pageHeightMm: selected.pageHeightMm,
+            markMarginMm: selected.markMarginMm ?? 10,
+            markType: plotterMarkType(selected),
+            bladeOffsetMm,
+          });
+          if (!rb?.ok) return { ok: false, error: rb?.error ?? 'desconocido', saved };
+          saved++;
+          continue;
+        }
         const outPath = `${base}${sep}${id}.plt`;
         const sheet = cutForSheet(cortes);
         const result = await window.printlayout.plotter.exportCut({
@@ -4906,8 +5133,14 @@ export default function App() {
     const id = selected.cutId;
     const conQr = selected.conQr ?? true;
     if (!id || !conQr || !qrConfig || !hasCuts(selected)) return;
-    // PDF de stickers: cada hoja tiene su corte → se miran todas.
-    const sig = JSON.stringify(isStickerSheet(selected) ? (selected.cortesPorPagina || []) : (selected.cortes || []))
+    // Planchas fijas (rótulos, tarjetas-web): su .plt no se reescribe solo.
+    if (esCorteReservado(id) || selected.rotulos) return;
+    // El corte cambió y la pestaña está por pasar a su nombre propio: NO
+    // escribir el corte nuevo con el nombre compartido.
+    if (cutIdMustSplit(selected)) return;
+    // Se miran también los cortes de cada hoja (stickers, medidas múltiples).
+    const sig = JSON.stringify(selected.cortes || [])
+      + JSON.stringify(selected.cortesPorPagina || null)
       + (selected.perforaciones ? JSON.stringify(selected.perforaciones) : '');
     const seen = cutSyncSeenRef.current;
     if (seen[id] === undefined) { seen[id] = sig; return; } // primer valor: no reescribir
@@ -5439,7 +5672,7 @@ export default function App() {
           jobDirty={isDirty}
           canSaveJob={!!selected}
           onSaveJob={handleSaveJobShortcut}
-          onSaveJobAs={handleSaveJobAs}
+          onSaveJobAs={() => handleSaveJobAs()}
           onOpenJob={handleOpenJobsList}
           onOpenTemplates={() => setTemplatesManagerOpen(true)}
           onOpenRotulos={() => setRotulosOpen(true)}
@@ -5466,17 +5699,7 @@ export default function App() {
           onRename={(id, name) => updateTab(id, { name })}
           onNew={() => setNewTabModalOpen(true)}
           onReorder={reorderTab}
-          onSaveAs={(id) => {
-            // Si la tab clickeada no es la activa, la activamos y disparamos
-            // saveAs en el proximo tick (asi handleSaveJobAs lee el contexto
-            // ya switcheado).
-            if (id !== activeTabId) {
-              switchTab(id);
-              setTimeout(() => handleSaveJobAs(), 0);
-            } else {
-              handleSaveJobAs();
-            }
-          }}
+          onSaveAs={(id) => handleSaveJobAs(id)}
           onCloseOthers={(keepId) => {
             const ids = tabs.filter((t) => t.id !== keepId).map((t) => t.id);
             ids.forEach((id) => requestCloseTab(id));
@@ -5594,6 +5817,7 @@ export default function App() {
             onChangeBorderLine={(v) => handlePatchActiveTemplate({ cellBorderLineMm: v })}
             onChangeBorderColor={(v) => handlePatchActiveTemplate({ cellBorderColor: v })}
             onUpdateTemporal={handleUpdateTemporalTemplate}
+            onRestorePdfCut={handleRestorePdfCut}
             currentPage={currentPage}
             onPasteImage={pasteFromButton}
             onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : undefined}
@@ -5717,6 +5941,7 @@ export default function App() {
           canShare={canShare}
           onSaveDetails={handleSaveTemplateDetails}
           onDuplicate={handleDuplicateTemplate}
+          canEditGeometry={geometryEditable}
           onDelete={handleDelete}
           onDeleteShared={handleDeleteShared}
           onToggleOficial={handleToggleOficial}
@@ -6040,6 +6265,37 @@ export default function App() {
           }}
           onCancel={() => setExportMarksPrompt(false)}
         />
+
+        <ConfirmModal
+          open={!!piezasPregunta}
+          title="Este PDF trae varias piezas"
+          message={piezasPregunta ? `"${piezasPregunta.nombre}" tiene ${piezasPregunta.total} piezas${piezasPregunta.paginas.length > 1 ? ` en ${piezasPregunta.paginas.length} páginas` : ''}. ¿Las traigo separadas, cada una en su lugar y a su medida, o la página entera como una sola imagen?` : ''}
+          cancelLabel="No traer"
+          actions={[
+            { label: 'Página entera', value: 'entera', variant: 'default' },
+            { label: `Separadas (${piezasPregunta?.total ?? 0})`, value: 'separar', variant: 'primary' },
+          ]}
+          onAction={responderPiezas}
+          onCancel={() => responderPiezas('cancelar')}
+        >
+          {piezasPregunta?.vista && (
+            <div data-piezas-vista="" className="flex flex-col items-center gap-1">
+              <div className="relative inline-block border border-ink-700 bg-white">
+                <img src={piezasPregunta.vista.dataUrl} alt="" className="block max-h-72 max-w-full" draggable={false} />
+                {piezasPregunta.vista.pagina.pieces.map((p, i) => (
+                  <div
+                    key={i}
+                    className="pointer-events-none absolute border-2 border-red-500"
+                    style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%`, width: `${p.w * 100}%`, height: `${p.h * 100}%` }}
+                  />
+                ))}
+              </div>
+              <p className="text-[11px] text-ink-400">
+                En rojo, cada pieza{piezasPregunta.paginas.length > 1 ? ` (se ve la página ${piezasPregunta.vista.pagina.pageIndex})` : ''}.
+              </p>
+            </div>
+          )}
+        </ConfirmModal>
 
         <SaveJobModal
           open={!!saveJobModal}

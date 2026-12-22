@@ -238,7 +238,7 @@ async function main() {
   pend.dobble = [];
 
   // C3) busca2 de catálogo (se copia el PDF y se marca en el main)
-  const destCat = path.join(SALIDA_DOBBLE, savePdf.dobblePdfFileName('Dc-cat', 'Mundial'));
+  const destCat = path.join(SALIDA_DOBBLE, savePdf.dobblePdfFileName('Dc-cat', 'Mundial', 'c-cat'));
   pend.dobble = [{ id: 'c-cat', numero_presupuesto: 'Dc-cat', origen: 'catalogo', mazo_id: 'm1', nombre_mazo: 'Mundial' }];
   fallaMarca.dobble = 1;
   await service.pollCycle();

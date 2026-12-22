@@ -211,8 +211,8 @@ async function main() {
   const toasts = []; const notifs = []; const guardados = [];
   let fabricar = async () => uno;
   // Lo mismo que hace main.cjs con 'intake:save-rotulo-pdf'.
-  const saveRotuloPdf = async (dir, numero, nombre, bytes, cantidad) => {
-    const filePath = path.join(dir, rotuloPdfFileName(numero, nombre, cantidad));
+  const saveRotuloPdf = async (dir, numero, nombre, bytes, cantidad, pedidoId) => {
+    const filePath = path.join(dir, rotuloPdfFileName(numero, nombre, cantidad, pedidoId));
     writePdfSilent(filePath, bytes);
     guardados.push(filePath);
     return { ok: true, path: filePath, fileName: path.basename(filePath) };
@@ -278,7 +278,7 @@ async function main() {
   await service.pollNow(); await correrEventos('e2e-2pag');
   ok(marcados.includes('e2e-2pag'), 'corregido el problema: se marca procesado');
   const okFile = guardados.find((f) => /PR-801/.test(f));
-  ok(okFile && path.basename(okFile) === 'PR-801 - Juan Pérez x3.pdf', `archivo: ${okFile && path.basename(okFile)}`);
+  ok(okFile && path.basename(okFile) === 'PR-801 - Juan Pérez x3 (pedido e2e-2pag).pdf', `archivo: ${okFile && path.basename(okFile)}`);
   ok(okFile && (await PDFDocument.load(fs.readFileSync(okFile))).getPageCount() === 3, 'el PDF guardado tiene 3 páginas');
   ok(notifs.some((n) => n.title === 'Pedido de rótulos procesado' && /PR-801 · 3 planchas/.test(n.body)), 'notificación de procesado con "3 planchas"');
 

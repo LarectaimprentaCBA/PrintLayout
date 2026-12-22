@@ -137,8 +137,10 @@ export function createRotuloIntakeHandler(deps) {
       const bytes = await deps.repeatPdfPage(await deps.buildPdf(spec), cantidad);
       const planchas = cantidad > 1 ? ` · ${cantidad} planchas` : '';
 
+      // Con el id del pedido: otro pedido del mismo presupuesto y nombre no pisa
+      // este PDF (el main lo pone en el nombre del archivo).
       const saved = await deps.intake.saveRotuloPdf(
-        outDir, order.numero_presupuesto, order.nombre, bytes, cantidad,
+        outDir, order.numero_presupuesto, order.nombre, bytes, cantidad, id,
       );
       if (!saved?.ok) throw fallo(saved?.code || 'GUARDAR', saved?.error || 'No se pudo guardar el PDF.');
       const fileName = saved.fileName || 'PDF';

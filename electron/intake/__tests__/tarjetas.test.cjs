@@ -256,6 +256,8 @@ async function main() {
   ok(T.tarjetasPdfFileName('1954', 100, 'Ilustracion', false) === 'PR-1954 - Tarjetas 100u Ilustracion.pdf', 'nombre: PR-1954 - Tarjetas 100u Ilustracion.pdf');
   ok(T.tarjetasPdfFileName('1960', 300, 'Laminado brillo', true) === 'PR-1960 - Tarjetas 300u Laminado brillo - LAMINAR.pdf', 'nombre laminado: … - LAMINAR.pdf');
   ok(T.tarjetasPdfFileName('7', 50, 'A/B: c', false) === 'PR-7 - Tarjetas 50u A_B_ c.pdf', 'caracteres prohibidos de Windows → _');
+  ok(T.tarjetasPdfFileName('1960', 300, 'Laminado brillo', true, 2002) === 'PR-1960 - Tarjetas 300u Laminado brillo - LAMINAR (pedido 2002).pdf', 'con el id del pedido: … - LAMINAR (pedido 2002).pdf');
+  ok(T.tarjetasPdfFileName('1954', 100, 'Ilustracion', false, 'a') !== T.tarjetasPdfFileName('1954', 100, 'Ilustracion', false, 'b'), 'mismo presupuesto, cantidad y papel pero otro pedido → otro nombre');
 
   // =====================================================================
   console.log('\n2) Celda con página PDF (cuentas)');
@@ -363,6 +365,7 @@ async function main() {
   pending = [
     { ...base, id: 1954, numero_presupuesto: '1954', cantidad: 100, papel_id: 'ilustracion', producto_crm: CRM['ilustracion'] ?? null, template_id: 'diseno-propio', diseno_propio: true, diseno_path: 'disenos/d-ok.png', diseno_size: { bleed: 2, width: 85, height: 50 } },
     { ...base, id: 2001, numero_presupuesto: '2001', cantidad: 50, papel_id: 'obra', producto_crm: CRM['obra'] ?? null, template_id: 'corporativo-geometrico', logo_path: 'l-1.jpg', values: { name: 'Juan Logo', role: 'Gerente' } },
+    { ...base, id: 2004, numero_presupuesto: '2001', cantidad: 50, papel_id: 'obra', producto_crm: CRM['obra'] ?? null, template_id: 'corporativo-geometrico', values: { name: 'Otra persona', role: 'Ventas' } },
     { ...base, id: 2002, numero_presupuesto: '2002', cantidad: 300, papel_id: 'laminado-brillo', producto_crm: CRM['laminado-brillo'] ?? null, template_id: 'floral-marina-centrada', values: { name: 'María Flores' } },
     { ...base, id: 2003, numero_presupuesto: '2003', cantidad: 100, papel_id: 'laminado-mate', producto_crm: CRM['laminado-mate'] ?? null, template_id: 'corporativo-geometrico', values: { name: 'Mate' } },
     { ...base, id: 2010, numero_presupuesto: '2010', cantidad: 100, papel_id: 'obra', producto_crm: CRM['obra'] ?? null, template_id: 'diseno-propio', diseno_propio: true, diseno_path: 'disenos/d-ok.png', diseno_size: { bleed: 2, width: 90, height: 55 } },
@@ -375,21 +378,29 @@ async function main() {
   await correrListos();
 
   // 1954: diseño propio, 100 u.
-  ok(resultados.get('1954')?.ok && fs.existsSync(archivo('PR-1954 - Tarjetas 100u Ilustracion.pdf')), 'PR-1954 (diseño propio, 100 u.) → "PR-1954 - Tarjetas 100u Ilustracion.pdf"');
-  const a1954 = await analizarPdf(fs.readFileSync(archivo('PR-1954 - Tarjetas 100u Ilustracion.pdf')));
+  ok(resultados.get('1954')?.ok && fs.existsSync(archivo('PR-1954 - Tarjetas 100u Ilustracion (pedido 1954).pdf')), 'PR-1954 (diseño propio, 100 u.) → "PR-1954 - Tarjetas 100u Ilustracion (pedido 1954).pdf"');
+  const a1954 = await analizarPdf(fs.readFileSync(archivo('PR-1954 - Tarjetas 100u Ilustracion (pedido 1954).pdf')));
   ok(a1954.nPaginas === 4 && a1954.imagenes === 1, `100 u. → 4 hojas, el PNG del cliente incrustado una vez (${a1954.nPaginas} hojas, ${a1954.imagenes} imagen)`);
   ok(a1954.paginas.every((p) => p.dibujos.length === 25), 'la última hoja también sale completa (25)');
   // 2001: plantilla + logo, 50 u.
-  ok(resultados.get('2001')?.ok && fs.existsSync(archivo('PR-2001 - Tarjetas 50u Obra.pdf')), 'PR-2001 (plantilla + logo, 50 u.) armado');
-  const a2001 = await analizarPdf(fs.readFileSync(archivo('PR-2001 - Tarjetas 50u Obra.pdf')));
+  ok(resultados.get('2001')?.ok && fs.existsSync(archivo('PR-2001 - Tarjetas 50u Obra (pedido 2001).pdf')), 'PR-2001 (plantilla + logo, 50 u.) armado');
+  const a2001 = await analizarPdf(fs.readFileSync(archivo('PR-2001 - Tarjetas 50u Obra (pedido 2001).pdf')));
   ok(a2001.nPaginas === 2 && a2001.imagenes === 2, `50 u. → 2 hojas, fondo y logo una sola vez cada uno (${a2001.nPaginas}, ${a2001.imagenes})`);
+  // 2004: OTRO pedido del mismo presupuesto (2001), misma cantidad y papel. Antes
+  // daba el mismo nombre y pisaba el PDF de 2001 sin avisar.
+  const n2004 = 'PR-2001 - Tarjetas 50u Obra (pedido 2004).pdf';
+  ok(resultados.get('2004')?.ok && fs.existsSync(archivo(n2004)), `otro pedido del mismo presupuesto → su propio PDF "${n2004}"`);
+  ok(fs.readdirSync(OUT).filter((f) => f.startsWith('PR-2001 - ')).length === 2, 'quedan los DOS PDF del presupuesto 2001 (ninguno pisó al otro)');
+  const a2004 = await analizarPdf(fs.readFileSync(archivo(n2004)));
+  const a2001bis = await analizarPdf(fs.readFileSync(archivo('PR-2001 - Tarjetas 50u Obra (pedido 2001).pdf')));
+  ok(a2004.imagenes === 1 && a2001bis.imagenes === 2, `cada PDF es el de su pedido (2001 con fondo + logo: ${a2001bis.imagenes} imágenes; 2004 sin logo: ${a2004.imagenes})`);
   // 2002: 300 u., laminado brillo, con fondo de imagen.
-  const n2002 = 'PR-2002 - Tarjetas 300u Laminado brillo - LAMINAR.pdf';
+  const n2002 = 'PR-2002 - Tarjetas 300u Laminado brillo - LAMINAR (pedido 2002).pdf';
   ok(resultados.get('2002')?.ok && fs.existsSync(archivo(n2002)), `PR-2002 (300 u., laminado brillo) → "${n2002}"`);
   const a2002 = await analizarPdf(fs.readFileSync(archivo(n2002)));
   ok(a2002.nPaginas === 12, `300 u. → 12 hojas (${a2002.nPaginas})`);
-  ok(fs.existsSync(archivo('PR-2003 - Tarjetas 100u Laminado mate - LAMINAR.pdf')), 'laminado mate → también "- LAMINAR"');
-  ok(['1954', '2001', '2002', '2003'].every((id) => marcados.includes(id)), 'los cuatro armados quedaron marcados procesados');
+  ok(fs.existsSync(archivo('PR-2003 - Tarjetas 100u Laminado mate - LAMINAR (pedido 2003).pdf')), 'laminado mate → también "- LAMINAR"');
+  ok(['1954', '2001', '2004', '2002', '2003'].every((id) => marcados.includes(id)), 'los cinco armados quedaron marcados procesados');
   ok(notifs.some((n) => n.title === 'Pedido de tarjetas listo' && /LAMINAR/.test(n.body) && /2002/.test(n.body)), 'el aviso del laminado dice "LAMINAR antes de cortar"');
   ok(baseCuts.length >= 1 && baseCuts.every((b) => b.planchaId === 'tarjetas-web' && b.cortes.length === 25 && b.markType === 5), 'deja el corte base tarjetas-web (25 rectángulos, marcas círculo)');
 
@@ -445,7 +456,7 @@ async function main() {
   await service.pollNow();
   await correrListos();
   ok(resultados.get('2030')?.armado === true && resultados.get('2030').code === 'MARCAR_FALLO', 'PDF armado pero la web no deja marcar → MARCAR_FALLO');
-  ok(fs.existsSync(archivo('PR-2030 - Tarjetas 25u Obra.pdf')), 'el PDF quedó en la carpeta');
+  ok(fs.existsSync(archivo('PR-2030 - Tarjetas 25u Obra (pedido 2030).pdf')), 'el PDF quedó en la carpeta');
   const enDisco = JSON.parse(fs.readFileSync(path.join(TMP, 'intake-sin-marcar.json'), 'utf8'));
   ok(enDisco.some((s) => s.cola === 'tarjetas' && s.id === '2030'), 'queda anotado en disco como "armado sin marcar" (sobrevive un reinicio)');
   adelanto += 60 * 60 * 1000;
@@ -538,7 +549,7 @@ async function main() {
   // El pedido armado usó la altura propia de la plancha.
   const qrUsado = ultimoArmado && ultimoArmado[3] && ultimoArmado[3].qr;
   ok(qrUsado && qrUsado.sizeMm === 7.75 && qrUsado.bottomMm === 8.375 && qrUsado.centered === true, `el PDF del pedido lleva el QR a la altura de la plancha (${JSON.stringify(qrUsado)})`);
-  const aQr = await analizarPdf(fs.readFileSync(archivo('PR-2040 - Tarjetas 25u Obra.pdf')));
+  const aQr = await analizarPdf(fs.readFileSync(archivo('PR-2040 - Tarjetas 25u Obra (pedido 2040).pdf')));
   // pdf-lib dibuja el rectángulo como: 1 0 0 1 x y cm (+ giros nulos)  0 0 m  0 h l  w h l  w 0 l  h f
   const blancos = [...aQr.paginas[0].src.matchAll(/1 1 1 rg\s+[^]*?1 0 0 1 ([-\d.]+) ([-\d.]+) cm\s+(?:1 0 0 1 0 0 cm\s+)*0 0 m\s+0 ([-\d.]+) l\s+([-\d.]+) [-\d.]+ l/g)]
     .map((m) => [Number(m[1]), Number(m[2]), Number(m[4]), Number(m[3])]);
@@ -572,7 +583,7 @@ async function main() {
   const pedidoBase = { numero_presupuesto: '7001', cantidad: 25, hojas: 1, papel: { nombre: 'Obra', laminado: false }, template_id: 'corporativo-geometrico', values: { name: 'Corte' } };
   const rc1 = await mk(async () => ({ ok: false, error: 'No hay carpeta de cortes configurada.' }))({ ...pedidoBase, id: 'c1' });
   ok(rc1.ok === false && rc1.code === 'CORTE' && confirm2.at(-1).ok === false && /\[CORTE\]/.test(confirm2.at(-1).error), `ensureBaseCut {ok:false} → CORTE, confirmación ok:false (${confirm2.at(-1).error})`);
-  ok(!fs.existsSync(archivo('PR-7001 - Tarjetas 25u Obra.pdf')), 'y no deja el PDF');
+  ok(!fs.readdirSync(OUT).some((f) => f.startsWith('PR-7001')), 'y no deja el PDF');
   const rc2 = await mk(async () => { throw new Error('python no anda'); })({ ...pedidoBase, id: 'c2' });
   ok(rc2.code === 'CORTE', 'ensureBaseCut que tira error → CORTE');
   const rc3 = await mk(async () => undefined)({ ...pedidoBase, id: 'c3' });

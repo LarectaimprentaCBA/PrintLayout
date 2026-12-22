@@ -6,6 +6,12 @@ import {
 } from '../lib/templates.js';
 import { distributeEvenly } from '../lib/grid.js';
 import { dbg } from '../lib/debugLog.js';
+import {
+  decideAutosave,
+  isValidDiskState,
+  shouldRestoreFromMemory,
+  workStateHasContent,
+} from '../lib/workStateGuard.js';
 
 // Limite del stack de undo/redo. 50 pasos cubre uso normal sin inflar memoria.
 // Como las imagenes se referencian (no se copian), el costo extra real son
@@ -67,10 +73,21 @@ export function useLayoutEditor(template, face = 'front') {
   // de "tiene trabajo" en la sidebar de plantillas, incluso para plantillas
   // que todavia no abrimos en esta sesion.
   const diskTemplatesRef = useRef(new Set());
-  // Id de la plantilla cuyo trabajo se está leyendo del disco AHORA (o null).
-  const diskLoadPendingRef = useRef(null);
+  // Lectura del disco por plantilla: templateId → { status, token }. status =
+  // 'pending' (leyendo) | 'loaded' | 'failed' (ver lib/workStateGuard.js).
+  // Mientras no esté 'loaded', lo que hay en memoria NO es el trabajo real y el
+  // auto-guardado no puede borrarlo ni pisarlo (auditoría G4.3). token = qué
+  // lectura es la vigente (una más nueva o un "Empezar de cero" la invalida).
+  const diskLoadRef = useRef(new Map());
+  const diskLoadSeqRef = useRef(0);
+  // Sube cuando termina una lectura sin traer nada: re-dispara el auto-guardado
+  // por si el usuario cargó trabajo mientras se leía (antes se salteó).
+  const [diskLoadTick, setDiskLoadTick] = useState(0);
   // Timer del debounce de auto-save al disco.
   const saveTimerRef = useRef(null);
+  // Guardado pendiente del debounce: { tplId, run }. Se ejecuta ya mismo si se
+  // cambia a otra plantilla o se cierra la app antes de los 800 ms.
+  const pendingSaveRef = useRef(null);
 
   // Undo/redo: stack de snapshots compartidos por referencia con el estado
   // actual. No copiamos las imagenes; cuando una imagen sale del historial
@@ -120,7 +137,9 @@ export function useLayoutEditor(template, face = 'front') {
     }
 
     const saved = templateStatesRef.current.get(newTplId);
-    if (saved) {
+    // Si la lectura del disco había fallado y en memoria quedó el vacío "de
+    // paso", no se restaura ese vacío: se vuelve a intentar leer (abajo).
+    if (shouldRestoreFromMemory({ inMemory: saved, loadStatus: diskLoadRef.current.get(newTplId)?.status })) {
       dbg(`[layout] RESTORE Map[${newTplId}] → images=${saved.images.length} front=${saved.assignmentsFront.length} (front!=null=${saved.assignmentsFront.filter((x) => x != null).length})`);
       setImages(saved.images);
       setAssignmentsFront(saved.assignmentsFront);
@@ -151,42 +170,64 @@ export function useLayoutEditor(template, face = 'front') {
     historyIndexRef.current = 0;
     bumpHistoryTick();
 
-    // Async load del disco. Si encuentra estado y todavia estamos en esta
-    // plantilla, lo aplicamos como nuevo snapshot inicial.
-    let cancelled = false;
+    // Async load del disco. Si encuentra estado lo aplicamos como nuevo
+    // snapshot inicial: en pantalla si seguimos en esta plantilla, o en el Map
+    // si ya se cambió a otra (antes se descartaba y al volver quedaba el vacío
+    // de paso, que el auto-guardado tomaba por "lo vaciaron" y BORRABA el
+    // trabajo del disco: auditoría G4.3).
     const api = typeof window !== 'undefined' ? window.printlayout?.workStates : null;
     if (api?.load) {
       // Mientras se lee del disco, el estado en pantalla está vacío "de paso":
-      // el auto-guardado NO tiene que tomarlo por "el usuario lo vació" y borrar
-      // el archivo (pasaba si la lectura tardaba más que el debounce).
-      diskLoadPendingRef.current = newTplId;
-      const finLectura = () => { if (diskLoadPendingRef.current === newTplId) diskLoadPendingRef.current = null; };
+      // el auto-guardado NO lo guarda ni borra el archivo hasta que termine.
+      const token = ++diskLoadSeqRef.current;
+      diskLoadRef.current.set(newTplId, { status: 'pending', token });
+      const vigente = () => diskLoadRef.current.get(newTplId)?.token === token;
+      const marcar = (status) => diskLoadRef.current.set(newTplId, { status, token });
       api.load(newTplId).then((disk) => {
-        finLectura();
-        if (cancelled || !disk) return;
-        if (lastTemplateIdRef.current !== newTplId) return;
-        // Sanity check: que tenga la forma esperada.
-        if (!Array.isArray(disk.images) || !Array.isArray(disk.assignmentsFront)) return;
-        dbg(`[layout] disk-load aplica → tpl=${newTplId} images=${disk.images.length} front=${disk.assignmentsFront.filter((x) => x != null).length}`);
-        skipNextSnapshotRef.current = true;
-        setImages(disk.images);
-        setAssignmentsFront(disk.assignmentsFront);
-        setAssignmentsBack(disk.assignmentsBack || []);
-        setMinPagesState(disk.minPages ?? 1);
-        historyRef.current = [{
+        if (!vigente()) return; // otra lectura más nueva, o "Empezar de cero"
+        // Algo que no tiene forma de trabajo NO es "no hay nada": se trata
+        // como lectura fallida (no se borra ni se pisa sin apartarlo).
+        if (disk && !isValidDiskState(disk)) {
+          console.warn(`[work-states] ${newTplId}: lo guardado no tiene la forma esperada`);
+          marcar('failed');
+          if (lastTemplateIdRef.current === newTplId) setDiskLoadTick((t) => t + 1);
+          return;
+        }
+        marcar('loaded');
+        if (!disk) {
+          // No había nada: si mientras tanto se cargó trabajo, guardarlo ahora.
+          if (lastTemplateIdRef.current === newTplId) setDiskLoadTick((t) => t + 1);
+          return;
+        }
+        const snap = {
           images: disk.images,
           assignmentsFront: disk.assignmentsFront,
           assignmentsBack: disk.assignmentsBack || [],
           minPages: disk.minPages ?? 1,
-        }];
+        };
+        if (lastTemplateIdRef.current !== newTplId) {
+          dbg(`[layout] disk-load → Map (pestaña no activa) tpl=${newTplId} images=${snap.images.length}`);
+          templateStatesRef.current.set(newTplId, { ...snap, history: [snap], historyIndex: 0 });
+          bumpHistoryTick();
+          return;
+        }
+        dbg(`[layout] disk-load aplica → tpl=${newTplId} images=${disk.images.length} front=${disk.assignmentsFront.filter((x) => x != null).length}`);
+        skipNextSnapshotRef.current = true;
+        setImages(snap.images);
+        setAssignmentsFront(snap.assignmentsFront);
+        setAssignmentsBack(snap.assignmentsBack);
+        setMinPagesState(snap.minPages);
+        historyRef.current = [snap];
         historyIndexRef.current = 0;
         bumpHistoryTick();
       }).catch((err) => {
-        finLectura();
+        if (!vigente()) return;
+        marcar('failed');
         console.warn('[work-states] load fallo:', err);
+        if (lastTemplateIdRef.current === newTplId) setDiskLoadTick((t) => t + 1);
       });
     }
-    return () => { cancelled = true; };
+    return undefined;
   }, [template?.id, totalCellsCount, bumpHistoryTick]);
 
   // Mount: cargar lista de plantillas con trabajo persistido en disco.
@@ -212,6 +253,12 @@ export function useLayoutEditor(template, face = 'front') {
     if (!lastTemplateIdRef.current) return undefined;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const tplId = lastTemplateIdRef.current;
+    // Si quedó pendiente el guardado de OTRA plantilla (se cambió de pestaña
+    // antes de los 800 ms), se hace ya: antes el timer se pisaba y ese último
+    // cambio quedaba solo en memoria.
+    const anterior = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    if (anterior && anterior.tplId !== tplId) anterior.run();
     // Capturamos snapshot del state actual para el closure.
     const payload = {
       images,
@@ -219,24 +266,24 @@ export function useLayoutEditor(template, face = 'front') {
       assignmentsBack,
       minPages,
     };
-    saveTimerRef.current = setTimeout(() => {
+    const run = () => {
       const api = typeof window !== 'undefined' ? window.printlayout?.workStates : null;
       if (!api?.save) return;
       // Si el estado esta totalmente vacio, no creamos archivo (mantenemos
       // la sidebar limpia). resetCurrentTemplateWork hace el delete explicito.
-      const hasImages = payload.images.length > 0;
-      const hasAssignments =
-        payload.assignmentsFront.some((x) => x !== null) ||
-        payload.assignmentsBack.some((x) => x !== null);
-      if (!hasImages && !hasAssignments) {
-        // Vacío porque todavía se está leyendo del disco: no borrar nada.
-        if (diskLoadPendingRef.current === tplId) return;
-        if (diskTemplatesRef.current.has(tplId)) {
-          dbg(`[ws] DELETE ${tplId} (estado vacío) ← ¡OJO borra trabajo en disco!`);
-          api.delete(tplId).catch(() => {});
-          diskTemplatesRef.current.delete(tplId);
-          bumpHistoryTick();
-        }
+      // Mientras la lectura del disco no terminó bien, NO se borra ni se pisa
+      // (ver decideAutosave en lib/workStateGuard.js).
+      const accion = decideAutosave({
+        loadStatus: diskLoadRef.current.get(tplId)?.status,
+        hasContent: workStateHasContent(payload),
+        onDisk: diskTemplatesRef.current.has(tplId),
+      });
+      if (accion === 'skip') return;
+      if (accion === 'delete') {
+        dbg(`[ws] DELETE ${tplId} (estado vacío) ← ¡OJO borra trabajo en disco!`);
+        api.delete(tplId).catch(() => {});
+        diskTemplatesRef.current.delete(tplId);
+        bumpHistoryTick();
         return;
       }
       dbg(`[ws] save ${tplId} images=${payload.images.length} front=${payload.assignmentsFront.filter((x) => x != null).length} minPages=${payload.minPages}`);
@@ -246,9 +293,32 @@ export function useLayoutEditor(template, face = 'front') {
           bumpHistoryTick();
         }
       }).catch((err) => console.warn('[work-states] save fallo:', err));
+    };
+    const pendiente = { tplId, run };
+    pendingSaveRef.current = pendiente;
+    saveTimerRef.current = setTimeout(() => {
+      if (pendingSaveRef.current === pendiente) pendingSaveRef.current = null;
+      saveTimerRef.current = null;
+      run();
     }, SAVE_DEBOUNCE_MS);
     return undefined; // intentionally NO cancel: dejar fire al desmontar
-  }, [images, assignmentsFront, assignmentsBack, minPages, bumpHistoryTick]);
+  }, [images, assignmentsFront, assignmentsBack, minPages, diskLoadTick, bumpHistoryTick]);
+
+  // Al cerrar la app (Salir / instalar update) el renderer se descarga y el
+  // timer de 800 ms no llega a correr: el último cambio se guarda en el
+  // momento. NO se cancela el cierre (no se toca returnValue).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.addEventListener) return undefined;
+    const alCerrar = () => {
+      const p = pendingSaveRef.current;
+      if (!p) return;
+      pendingSaveRef.current = null;
+      if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+      p.run();
+    };
+    window.addEventListener('beforeunload', alCerrar);
+    return () => window.removeEventListener('beforeunload', alCerrar);
+  }, []);
 
   // Snapshot effect: empuja al historial cuando cambia el estado por accion
   // del usuario, y SIEMPRE refresca el Map persistente con el estado actual
@@ -323,6 +393,9 @@ export function useLayoutEditor(template, face = 'front') {
         api.delete(tplId).catch(() => {});
       }
       diskTemplatesRef.current.delete(tplId);
+      // Una lectura del disco en curso ya no vale (traería lo que se acaba de
+      // borrar); desde acá la plantilla cuenta como leída y vacía.
+      diskLoadRef.current.set(tplId, { status: 'loaded', token: ++diskLoadSeqRef.current });
     }
     // Cancelar cualquier save pendiente del debounce — sino podria re-crear
     // el archivo justo despues del delete.
@@ -330,6 +403,7 @@ export function useLayoutEditor(template, face = 'front') {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    pendingSaveRef.current = null;
     const emptyFront = totalCellsCount > 0 ? Array(totalCellsCount).fill(null) : [];
     const emptyBack = totalCellsCount > 0 ? Array(totalCellsCount).fill(null) : [];
     skipNextSnapshotRef.current = true;
@@ -347,6 +421,24 @@ export function useLayoutEditor(template, face = 'front') {
     historyIndexRef.current = 0;
     bumpHistoryTick();
   }, [totalCellsCount, bumpHistoryTick]);
+
+  // El trabajo de CUALQUIER plantilla abierta (la de la pantalla o la de otra
+  // pestaña), para guardar una pestaña que no es la activa. null = esa
+  // plantilla no se abrió en esta sesión (hay que leerla del disco).
+  const workOf = useCallback((tplId) => {
+    if (!tplId) return null;
+    // Todavía se está leyendo del disco (o la lectura falló): lo que hay en
+    // memoria está vacío "de paso", no es el trabajo → que lo lea del disco.
+    const st = diskLoadRef.current.get(tplId)?.status;
+    if (st === 'pending' || st === 'failed') return null;
+    if (tplId === lastTemplateIdRef.current) {
+      return { images, assignmentsFront, assignmentsBack, minPages };
+    }
+    const s = templateStatesRef.current.get(tplId);
+    return s ? {
+      images: s.images, assignmentsFront: s.assignmentsFront, assignmentsBack: s.assignmentsBack, minPages: s.minPages,
+    } : null;
+  }, [images, assignmentsFront, assignmentsBack, minPages]);
 
   const canUndo = historyIndexRef.current > 0;
   const canRedo = historyIndexRef.current < historyRef.current.length - 1;
@@ -599,17 +691,19 @@ export function useLayoutEditor(template, face = 'front') {
       if (newImages.length === 0 || cellMapping.length === 0) return;
       if (totalCellsCount === 0) return;
       setImages((prev) => [...prev, ...newImages]);
-      applyMutation((arr) => {
-        const next = arr.slice();
-        while (next.length < cellMapping.length) next.push(null);
-        for (let i = 0; i < cellMapping.length; i++) {
-          const img = newImages[cellMapping[i]];
-          if (img) next[i] = img.id;
-        }
-        return next;
-      });
+      // Es el acomodo COMPLETO de una plantilla recién armada: los huecos quedan
+      // VACÍOS. No se parte de lo que hay en memoria: en el render del cambio de
+      // pestaña los refs todavía tienen las asignaciones de la pestaña anterior,
+      // y sus fotos aparecían en los huecos (auditoría G4.2).
+      let front = cellMapping.map((m) => newImages[m]?.id ?? null);
+      let back = Array(front.length).fill(null);
+      [front, back] = matchLength(front, back, front.length);
+      assignmentsFrontRef.current = front;
+      assignmentsBackRef.current = back;
+      setAssignmentsFront(front);
+      setAssignmentsBack(back);
     },
-    [applyMutation, totalCellsCount],
+    [matchLength, totalCellsCount],
   );
 
   const addImageToCell = useCallback(
@@ -997,6 +1091,7 @@ export function useLayoutEditor(template, face = 'front') {
     canRedo,
     resetCurrentTemplateWork,
     templatesWithWork,
+    workOf,
     mutationTick,
     loadFromJob,
   };

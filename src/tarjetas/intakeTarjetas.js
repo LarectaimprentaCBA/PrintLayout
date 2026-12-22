@@ -8,7 +8,7 @@
 //      (ceil(cantidad / 25)): UN PDF con todas, cada hoja con sus marcas y el QR
 //      del plotter (el mismo corte base para todas);
 //   3) deja el corte base tarjetas-web.plt en la carpeta del server QR;
-//   4) guarda el PDF sin diálogo ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR].pdf");
+//   4) guarda el PDF sin diálogo ("PR-<n> - Tarjetas <cant>u <papel>[ - LAMINAR] (pedido <id>).pdf");
 //   5) confirma al main → recién ahí se marca procesado_printlayout.
 // Si algo falla, confirma ok:false (el main NO lo marca y reintenta con backoff)
 // y avisa con un código fijo de motivo (una notificación por pedido y motivo).
@@ -113,9 +113,10 @@ export function createTarjetasIntakeHandler(deps) {
         throw fallo('CORTE', `no se pudo dejar el corte base del plotter (${corte?.error || 'sin respuesta'})`);
       }
 
-      // 4) Guardar.
+      // 4) Guardar. Con el id del pedido: otro pedido del mismo presupuesto,
+      // cantidad y papel no pisa este PDF (el main lo pone en el nombre).
       const papel = order.papel || {};
-      const saved = await deps.intake.saveTarjetasPdf(outDir, order.numero_presupuesto, order.cantidad, papel.nombre, !!papel.laminado, bytes);
+      const saved = await deps.intake.saveTarjetasPdf(outDir, order.numero_presupuesto, order.cantidad, papel.nombre, !!papel.laminado, bytes, id);
       if (!saved?.ok) throw fallo(saved?.code || 'GUARDAR', saved?.error || 'No se pudo guardar el PDF.');
       const fileName = saved.fileName || 'PDF';
 

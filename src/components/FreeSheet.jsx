@@ -401,9 +401,14 @@ export default function FreeSheet({
       const nuevas = (await onAddFiles(lista)) || [];
       if (!nuevas.length) return;
       const hoja = alDia.current;
+      // Piezas de un PDF armado: cada una en su lugar (ver pdfPieces.js).
+      const lugares = typeof nuevas.lugares === 'function' ? nuevas.lugares(hoja.paper) : null;
+      const sueltas = nuevas.filter((img) => !lugares?.has(img.id)).length;
       const agregados = nuevas.map((img, i) => {
+        const pieza = lugares?.get(img.id);
+        if (pieza) return { id: nuevoId(), imageId: img.id, x: pieza.x, y: pieza.y, w: pieza.w, h: pieza.h, rot: 0 };
         // Suelta con el mouse: queda centrada donde se soltó.
-        const lugar = placeNew(hoja.paper, img, hoja.items.length + i, { punto: nuevas.length === 1 ? puntoMm : null });
+        const lugar = placeNew(hoja.paper, img, hoja.items.length + i, { punto: sueltas === 1 ? puntoMm : null });
         return { id: nuevoId(), imageId: img.id, x: lugar.x, y: lugar.y, w: lugar.w, h: lugar.h, rot: 0 };
       });
       onDocChange?.({ paper: hoja.paper, items: [...hoja.items, ...agregados] });

@@ -1,6 +1,6 @@
 {
   "name": "printlayout",
-  "version": "0.1.242",
+  "version": "0.1.243",
   "description": "PrintLayout — herramienta de imposición de fotos, tarjetas y stickers para impresión y corte. Desarrollada por La Recta Imprenta (Córdoba, AR) para uso interno.",
   "type": "module",
   "main": "electron/main.cjs",
@@ -76,7 +76,17 @@
     "test:pdf-vectores": "node src/lib/__tests__/pdfVectores.test.mjs",
     "test:foto-con-marco": "node src/lib/__tests__/photoFrame.test.mjs",
     "test:texto-foto": "node src/lib/__tests__/fotoTexto.test.mjs",
-    "vendor-motor-tarjetas": "node ../TarjetasApp/scripts/copiar-motor.mjs src/vendor/tarjetas-motor"
+    "test:piezas-pdf": "node src/lib/__tests__/pdfPieces.test.mjs && node electron/__tests__/piezasPdf.test.cjs",
+    "vendor-motor-tarjetas": "node ../TarjetasApp/scripts/copiar-motor.mjs src/vendor/tarjetas-motor",
+    "test:fondo-transparente": "node src/lib/__tests__/solidBgTransparent.test.mjs",
+    "test:pdf-ilegible": "node src/lib/__tests__/pdfIlegible.test.mjs",
+    "test:quickprint-doble-faz": "node electron/quickprint/__tests__/ordenCopiasDobleFaz.test.cjs",
+    "test:una-calibracion-activa": "electron electron/color/__tests__/unaActiva.test.cjs",
+    "test:trabajo-pestanas": "node electron/__tests__/workStatesStore.test.cjs && node src/lib/__tests__/workStateAutosave.test.mjs",
+    "test:nombres-pedidos": "node electron/intake/__tests__/nombres-pedidos.test.cjs",
+    "test:corte-hoja": "node src/lib/__tests__/cutRegen.test.mjs",
+    "test:auto-acomodo-huecos": "node src/lib/__tests__/autoAcomodoHuecos.test.mjs",
+    "test:contorno-editada": "node src/lib/__tests__/contourEditada.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.1.0",
