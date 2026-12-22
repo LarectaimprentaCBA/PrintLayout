@@ -88,4 +88,34 @@ function instaladorLanzado(updater) {
   return !(updater && updater.quitAndInstallCalled === false);
 }
 
-module.exports = { trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado, VACIAR_JS };
+// Cuando quitAndInstall() no puede lanzar el instalador, electron-updater
+// además emite su 'error' ("No update filepath provided, can't quit and
+// install") y la pantalla mostraba un SEGUNDO cartel, engañoso: "No se pudo
+// buscar actualizaciones: …" (no estaba buscando nada). El aviso que vale es el
+// que ya da "Reiniciar e instalar". Para eso el main llama quitAndInstall por
+// acá (marca que se está instalando mientras dura la llamada) y en su 'error'
+// pregunta errorUpdaterVisible: los de la instalación quedan solo en el log.
+//   estado: objeto del main, { instalando } (lo maneja esta función)
+function quitAndInstallSinCartel(updater, estado) {
+  estado.instalando = true;
+  try {
+    updater.quitAndInstall();
+  } finally {
+    estado.instalando = false;
+  }
+  return instaladorLanzado(updater);
+}
+
+// ¿Este 'error' del updater va a la pantalla como "No se pudo buscar
+// actualizaciones"? No si salió de la instalación (mientras se llamaba a
+// quitAndInstall, o el mensaje de "no hay instalador"), que ya se avisa aparte.
+function errorUpdaterVisible(err, estado) {
+  if (estado && estado.instalando) return false;
+  const msg = String((err && err.message) || err || '');
+  return !/No update filepath provided/i.test(msg);
+}
+
+module.exports = {
+  trabajosEnCurso, cartelEnCurso, pedirGuardadoYEsperar, estadoActualizacion, instaladorLanzado, VACIAR_JS,
+  quitAndInstallSinCartel, errorUpdaterVisible,
+};

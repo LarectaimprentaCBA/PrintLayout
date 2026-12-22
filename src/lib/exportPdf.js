@@ -1231,15 +1231,20 @@ export async function printLayoutPdf(template, assignments, imageMap, options) {
   // corte del plotter (que va a mm exactos) aunque la impresora saque un poco
   // más chico. 1 = sin ajuste. Escala uniforme → preserva el aspecto y el centro.
   const printScale = Number(options?.printScale) > 0 ? Number(options.printScale) : 1;
-  const paperWidthMm = (options?.paperWidthMm ?? template.pageWidthMm) * printScale;
-  const paperHeightMm = (options?.paperHeightMm ?? template.pageHeightMm) * printScale;
+  const paperWidthMm = options?.paperWidthMm ?? template.pageWidthMm;
+  const paperHeightMm = options?.paperHeightMm ?? template.pageHeightMm;
   const result = await window.printlayout.pdf.print({
     defaultName: safePdfName(template, options),
     // Nombre del trabajo en la cola de la impresora (ej. "PC 1 - Grilla rápida").
     docName: options?.docName,
     images,
-    pageWidthMm: paperWidthMm,
-    pageHeightMm: paperHeightMm,
+    // Tamaño del DIBUJO (con el ajuste %) y, aparte, la hoja REAL: con esa el
+    // helper elige el papel del driver (A4, SRA3...) si la impresora no tiene
+    // preferencias guardadas, en vez de pedir uno a medida agrandado (m3.8).
+    pageWidthMm: paperWidthMm * printScale,
+    pageHeightMm: paperHeightMm * printScale,
+    paperWidthMm,
+    paperHeightMm,
     deviceName: options?.deviceName,
     copies: options?.copies,
     // false = hoja por hoja (las N copias de cada hoja juntas). Sin dato = juegos.

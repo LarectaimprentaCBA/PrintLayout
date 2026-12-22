@@ -43,6 +43,26 @@ app.whenReady().then(async () => {
   check('el main lo detecta como "no se lanzó"', instaladorLanzado(autoUpdater) === false);
   check('(avisa un error, que el main traduce)', errores.length >= 1, JSON.stringify(errores));
 
+  // Lo que veía la persona: además del aviso de "Reiniciar e instalar", ese
+  // 'error' llegaba a la pantalla como "No se pudo buscar actualizaciones: No
+  // update filepath…". Con el mismo manejador que el main, ya no.
+  console.log('\n2) Ese error NO sale como segundo cartel ("No se pudo buscar actualizaciones")');
+  const { quitAndInstallSinCartel, errorUpdaterVisible } = require('../salida.cjs');
+  const estado = { instalando: false };
+  const carteles = [];
+  autoUpdater.on('error', (e) => { if (errorUpdaterVisible(e, estado)) carteles.push(String(e && e.message || e)); });
+  const antes = errores.length;
+  const lanzado = quitAndInstallSinCartel(autoUpdater, estado);
+  await new Promise((r) => setTimeout(r, 300));
+  check('devuelve "no se lanzó"', lanzado === false);
+  check('la librería volvió a avisar su error', errores.length > antes, `${antes} -> ${errores.length}`);
+  check('pero no llega a la pantalla', carteles.length === 0, JSON.stringify(carteles));
+  check('y la marca de "instalando" quedó apagada', estado.instalando === false);
+  check('la app sigue abierta', !seCerro);
+  // Un error de verdad al BUSCAR (red, servidor) se sigue mostrando.
+  autoUpdater.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'));
+  check('un error de red al buscar sí se muestra', carteles.length === 1 && /INTERNET/.test(carteles[0]), JSON.stringify(carteles));
+
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* nada */ }
   console.log(`\nactualizarSinDescarga: ${pass} OK, ${fail} fallas`);
   app.exit(fail ? 1 : 0);
