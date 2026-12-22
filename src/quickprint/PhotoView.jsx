@@ -131,6 +131,10 @@ export default function PhotoView({ files, deviceName, pageInfo, busy, setBusy, 
       const res = await window.printlayout.quickprint.photosPrint(sessionId, {
         pageWidthMm: printWmm,
         pageHeightMm: printHmm,
+        // La hoja entera de la impresora: con eso se pide su papel (A4...) y no
+        // uno a medida del área imprimible (M8.6).
+        paperWidthMm: pageInfo?.paperWmm > 0 ? pageInfo.paperWmm : undefined,
+        paperHeightMm: pageInfo?.paperHmm > 0 ? pageInfo.paperHmm : undefined,
         deviceName,
         copies: 1,
         order: plan.orden,

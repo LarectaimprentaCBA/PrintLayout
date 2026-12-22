@@ -186,7 +186,8 @@ ok(pagesToRender([7], 3).length === 0, 'ninguna válida: nada');
   };
   globalThis.document = { createElement: () => lienzo() };
   let enviadas = null;
-  globalThis.window = { requestAnimationFrame: (f) => setTimeout(f, 0), cancelAnimationFrame: (h) => clearTimeout(h), printlayout: { pdf: { print: async (o) => { enviadas = o.images; return { ok: true }; } } } };
+  let pedido = null;
+  globalThis.window = { requestAnimationFrame: (f) => setTimeout(f, 0), cancelAnimationFrame: (h) => clearTimeout(h), printlayout: { pdf: { print: async (o) => { enviadas = o.images; pedido = o; return { ok: true }; } } } };
   // Grilla de 3 hojas (3 celdas de 1 por hoja).
   const tres = { name: 'tres', pageWidthMm: 50, pageHeightMm: 50, singlePage: true, celdas: [{ id: 1, x: 5, y: 5, w: 10, h: 10 }] };
   const asign = [null, null, null]; // hojas vacías: alcanza para contar cuántas se dibujan
@@ -203,6 +204,14 @@ ok(pagesToRender([7], 3).length === 0, 'ninguna válida: nada');
   ok(lienzos === 3 && enviadas.length === 3, `"Todas": las 3 (${lienzos})`);
   const malo = await printLayoutPdf(tres, asign, new Map([['p', imgP]]), { ...opts, pages: [8], printDpi: 10 });
   ok(malo && malo.ok === false && /válidas/.test(malo.error), 'hoja que no existe: el mismo aviso de siempre');
+  // Ajuste de tamaño (%): agranda el DIBUJO, pero la hoja real viaja aparte y sin
+  // agrandar, para que el helper pida el papel del driver (A4, SRA3...) y no uno
+  // a medida (auditoría m3.8 / M8.6).
+  await printLayoutPdf(tres, asign, new Map([['p', imgP]]), { ...opts, pages: [0], printDpi: 10, printScale: 1.004 });
+  ok(Math.abs(pedido.pageWidthMm - 50.2) < 1e-9 && Math.abs(pedido.pageHeightMm - 50.2) < 1e-9, `dibujo con el ajuste: ${pedido.pageWidthMm}x${pedido.pageHeightMm}`);
+  ok(pedido.paperWidthMm === 50 && pedido.paperHeightMm === 50, `hoja real sin el ajuste: ${pedido.paperWidthMm}x${pedido.paperHeightMm}`);
+  await printLayoutPdf(tres, asign, new Map([['p', imgP]]), { ...opts, pages: [0], printDpi: 10, printScale: 1.004, paperWidthMm: 210, paperHeightMm: 297 });
+  ok(pedido.paperWidthMm === 210 && pedido.paperHeightMm === 297 && Math.abs(pedido.pageWidthMm - 210.84) < 1e-9, `"Tamaño de hoja": la hoja real es la elegida (${pedido.paperWidthMm}x${pedido.paperHeightMm}, dibujo ${pedido.pageWidthMm})`);
   delete globalThis.document;
   delete globalThis.window;
 }

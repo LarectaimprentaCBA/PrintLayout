@@ -84,20 +84,63 @@ function ordenarHojasDobleFaz(orden) {
   return trabajos;
 }
 
+// Revisa que cada lugar del orden apunte a una hoja que existe. Antes los
+// índices malos se descartaban callados: se imprimían hojas de menos y, en doble
+// faz, podía quedar la misma hoja de los dos lados. Ahora es un error claro y no
+// se imprime nada (es un error de armado, no algo que la persona pueda arreglar).
+function validarOrden(hojas, orden) {
+  for (let k = 0; k < orden.length; k++) {
+    const i = orden[k];
+    if (!Number.isInteger(i) || i < 0 || i >= hojas.length || !hojas[i]) {
+      throw new Error(`No se imprimió nada: el lugar ${k + 1} pide la hoja ${Number(i) + 1 || String(i)}, `
+        + `pero se armaron ${hojas.length}. Cerrá esta ventana y volvé a mandar las fotos.`);
+    }
+  }
+}
+
+/**
+ * En qué orden salen las hojas de fotos y cuántas copias le pedimos al driver.
+ *
+ * `orden` dice qué hoja de las agregadas va en cada lugar: así una hoja que se
+ * repite se arma UNA vez. Y si la tanda entera es la MISMA hoja, no le mandamos
+ * N hojas iguales: le mandamos una y COPIES=N, que es lo que la impresora hace
+ * rápido (y de paso se corrige el color una sola vez).
+ * Tira error si el orden pide una hoja que no existe.
+ *
+ * @returns {{paths:string[], copias:number}}
+ */
+function ordenarHojas(paths, orden, copies) {
+  const n = Math.max(1, Math.floor(Number(copies) || 1));
+  const hojas = Array.isArray(paths) ? paths : [];
+  let lista;
+  if (Array.isArray(orden) && orden.length) {
+    validarOrden(hojas, orden);
+    lista = orden.map((i) => hojas[i]);
+  } else {
+    lista = hojas.slice();
+  }
+  if (!lista.length) return { paths: [], copias: n };
+  const todasIguales = lista.every((p) => p === lista[0]);
+  if (todasIguales && lista.length > 1) return { paths: [lista[0]], copias: n * lista.length };
+  return { paths: lista, copias: n };
+}
+
 // Los trabajos de un pedido de fotos en doble faz, con las rutas de las hojas.
 // null = no hay la misma hoja dos veces seguidas: se manda como siempre.
 //   paths: las hojas distintas armadas; order: cuál va en cada lugar; copies: del pedido
+// Tira error si el orden pide una hoja que no existe.
 function trabajosFotosDobleFaz(paths, order, copies) {
   const hojas = Array.isArray(paths) ? paths : [];
   const orden = (Array.isArray(order) && order.length) ? order : hojas.map((_, i) => i);
+  validarOrden(hojas, orden);
   const n = Math.max(1, Math.floor(Number(copies) || 1));
   const conCopias = [];
   for (let c = 0; c < n; c++) conCopias.push(...orden);
   if (!conCopias.some((x, i) => i > 0 && x === conCopias[i - 1])) return null;
   const trabajos = ordenarHojasDobleFaz(conCopias)
-    .map((t) => ({ paths: t.orden.map((i) => hojas[i]).filter(Boolean), copias: t.copias }))
+    .map((t) => ({ paths: t.orden.map((i) => hojas[i]), copias: t.copias }))
     .filter((t) => t.paths.length);
   return trabajos.length ? trabajos : null;
 }
 
-module.exports = { ordenarCopias, ordenarHojasDobleFaz, trabajosFotosDobleFaz };
+module.exports = { ordenarCopias, ordenarHojasDobleFaz, trabajosFotosDobleFaz, ordenarHojas };

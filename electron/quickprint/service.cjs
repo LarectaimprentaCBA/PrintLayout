@@ -17,7 +17,8 @@ const { spawn } = require('node:child_process');
 
 const printCore = require('../print-core.cjs');
 const qrcutConfig = require('../qrcut/config-store.cjs');
-const { ordenarCopias, trabajosFotosDobleFaz } = require('./orden-copias.cjs');
+const { ordenarCopias, trabajosFotosDobleFaz, ordenarHojas } = require('./orden-copias.cjs');
+const { topeGsMs, conTope, duracionTexto, avisoTopeRasterizar, TOPE_CONTAR_MS } = require('./gs-tope.cjs');
 
 const PHOTO_EXTS = ['.jpg', '.jpeg', '.png', '.heic', '.heif'];
 
@@ -305,9 +306,14 @@ function getPdfPageCount(inPath) {
     let proc;
     try { proc = spawn(gs, args, { windowsHide: true }); }
     catch (_) { return resolve(0); }
+    const tope = conTope(proc, TOPE_CONTAR_MS, () => log(`Ghostscript no terminó de contar las páginas en ${duracionTexto(TOPE_CONTAR_MS)}: se cortó (pid ${proc.pid})`));
     proc.stdout.on('data', (d) => { out += d.toString('utf-8'); });
-    proc.on('error', () => resolve(0));
-    proc.on('close', () => { const m = out.match(/\d+/); resolve(m ? parseInt(m[0], 10) : 0); });
+    proc.on('error', () => { tope.listo(); resolve(0); });
+    proc.on('close', () => {
+      tope.listo();
+      if (tope.vencido()) return resolve(0);
+      const m = out.match(/\d+/); resolve(m ? parseInt(m[0], 10) : 0);
+    });
   });
 }
 
@@ -332,9 +338,15 @@ function rasterizeRange(inPath, outDir, dpi, first, last) {
     let proc;
     try { proc = spawn(gs, args, { windowsHide: true }); }
     catch (e) { return resolve({ ok: false, error: e.message, pages: [] }); }
+    // Tope proporcional a las páginas de ESTE proceso: si se cuelga, se corta
+    // solo él (su PID) y se avisa, en vez de quedar "Preparando…" para siempre.
+    const topeMs = topeGsMs(last - first + 1);
+    const tope = conTope(proc, topeMs, () => log(`Ghostscript pasó ${duracionTexto(topeMs)} con las páginas ${first}-${last}: se cortó (pid ${proc.pid})`));
     proc.stderr.on('data', (d) => { err += d.toString('utf-8'); });
-    proc.on('error', (e) => resolve({ ok: false, error: e.message, pages: [] }));
+    proc.on('error', (e) => { tope.listo(); resolve({ ok: false, error: e.message, pages: [] }); });
     proc.on('close', (code) => {
+      tope.listo();
+      if (tope.vencido()) return resolve({ ok: false, error: avisoTopeRasterizar(first, last, topeMs), pages: [], timedOut: true });
       if (code !== 0) return resolve({ ok: false, error: `Ghostscript salió con código ${code}: ${err.slice(0, 300)}`, pages: [] });
       const pages = [];
       for (let n = first; n <= last; n++) {
@@ -414,26 +426,7 @@ function photosAdd(id, buffer) {
   return { ok: true, index: s.paths.length - 1 };
 }
 
-/**
- * En qué orden salen las hojas y cuántas copias le pedimos al driver.
- *
- * `orden` dice qué hoja de las agregadas va en cada lugar: así una hoja que se
- * repite se arma UNA vez. Y si la tanda entera es la MISMA hoja, no le mandamos
- * N hojas iguales: le mandamos una y COPIES=N, que es lo que la impresora hace
- * rápido (y de paso se corrige el color una sola vez).
- *
- * @returns {{paths:string[], copias:number}}
- */
-function ordenarHojas(paths, orden, copies) {
-  const n = Math.max(1, Math.floor(Number(copies) || 1));
-  const lista = (Array.isArray(orden) && orden.length)
-    ? orden.map((i) => paths[i]).filter(Boolean)
-    : paths.slice();
-  if (!lista.length) return { paths: [], copias: n };
-  const todasIguales = lista.every((p) => p === lista[0]);
-  if (todasIguales && lista.length > 1) return { paths: [lista[0]], copias: n * lista.length };
-  return { paths: lista, copias: n };
-}
+// ordenarHojas (en qué orden salen las hojas de fotos) vive en orden-copias.cjs.
 
 // Si la impresora está en doble faz, los trabajos con las hojas de fotos ya
 // emparejadas (null = simple faz o no se pudo saber: como siempre).
@@ -447,16 +440,17 @@ async function planDobleFazFotos(paths, order, copies, deviceName) {
   return trabajosFotosDobleFaz(paths, order, copies);
 }
 
-async function photosPrint(id, { pageWidthMm, pageHeightMm, deviceName, copies, docName, order, colorCalId, noColorCorrection }) {
+async function photosPrint(id, { pageWidthMm, pageHeightMm, paperWidthMm, paperHeightMm, deviceName, copies, docName, order, colorCalId, noColorCorrection }) {
   const s = photoSessions.get(id);
   if (!s || !s.paths.length) return { ok: false, error: 'no hay hojas para imprimir' };
   const scale = getPrintScale();
-  const plan = ordenarHojas(s.paths, order, copies);
-  if (!plan.paths.length) return { ok: false, error: 'no hay hojas para imprimir' };
   const mandar = (paths, copias) => printCore.runPrintJob({
     pages: paths.map((p) => ({ path: p })),
     pageWidthMm: pageWidthMm * scale,
     pageHeightMm: pageHeightMm * scale,
+    // La hoja real (sin el ajuste %): sin preferencias guardadas el helper pide
+    // ese papel de la lista del driver en vez de uno a medida (M8.6).
+    paperWidthMm, paperHeightMm,
     deviceName, copies: copias, showDialog: false, docName: withMachine(docName),
     colorCalId, noColorCorrection,
     helperExe: deps.resolvePrintHelper(),
@@ -464,6 +458,9 @@ async function photosPrint(id, { pageWidthMm, pageHeightMm, deviceName, copies, 
     appendDebugLog: deps.appendDebugLog,
   });
   try {
+    // Tira error si el orden pide una hoja que no se armó: no se imprime nada.
+    const plan = ordenarHojas(s.paths, order, copies);
+    if (!plan.paths.length) return { ok: false, error: 'no hay hojas para imprimir' };
     // Doble faz (sale del DEVMODE guardado, como en el PDF): que la misma hoja
     // no quede de los dos lados del papel. Ver ordenarHojasDobleFaz.
     const trabajosDobleFaz = await planDobleFazFotos(s.paths, order, copies, deviceName);
@@ -480,6 +477,9 @@ async function photosPrint(id, { pageWidthMm, pageHeightMm, deviceName, copies, 
       if (!colorFallo && res.color && res.color.state === 'fallo') colorFallo = res.color;
     }
     return colorFallo ? { ...res, color: colorFallo } : res;
+  } catch (err) {
+    log(`fotos: no se imprimió: ${err.message}`);
+    return { ok: false, error: err.message };
   } finally {
     try { fs.rmSync(s.dir, { recursive: true, force: true }); } catch {}
     photoSessions.delete(id);
@@ -568,6 +568,9 @@ async function printPdf({ path: pdfPath, pages, dpi, sizeMode, scalePct, orienta
       res = await printCore.runPrintJob({
         pages: trabajos[k].pages,
         pageWidthMm: info.paperWmm, pageHeightMm: info.paperHmm,
+        // La hoja es la de la impresora (pageinfo): sin preferencias guardadas el
+        // helper pide ESE papel y no uno a medida del tamaño de cada página (M8.6).
+        paperWidthMm: info.paperWmm, paperHeightMm: info.paperHmm,
         deviceName, copies: trabajos[k].copias, showDialog: false, docName: withMachine(docName),
         colorCalId, noColorCorrection,
         helperExe: deps.resolvePrintHelper(),
@@ -650,4 +653,8 @@ function init(d) {
   registerIpc();
 }
 
-module.exports = { init, filesFromArgv, enqueue, ordenarCopias, ordenarHojas, _setRafagaMs };
+module.exports = {
+  init, filesFromArgv, enqueue, ordenarCopias, ordenarHojas, _setRafagaMs,
+  // Solo para los tests (tope del Ghostscript).
+  _rasterizeRange: rasterizeRange, _getPdfPageCount: getPdfPageCount,
+};

@@ -2001,6 +2001,8 @@ ipcMain.handle('print:pdf', async (_evt, payload) => {
     devmodeB64,          // DEVMODE de sesión (calibración): usar sin pisar el guardado
     noColorCorrection,   // true al imprimir la carta de calibración (medir crudo)
     collate,             // false = hoja por hoja (las N copias de cada hoja juntas)
+    paperWidthMm,        // hoja real SIN el ajuste de tamaño (%): elige el papel del driver
+    paperHeightMm,
   } = payload ?? {};
   if (!Array.isArray(images) || images.length === 0) {
     return { ok: false, error: 'No hay paginas para imprimir.' };
@@ -2010,7 +2012,7 @@ ipcMain.handle('print:pdf', async (_evt, payload) => {
   return printCore.runPrintJob({
     pages: images.map((dataUrl) => ({ dataUrl })),
     pageWidthMm, pageHeightMm, deviceName, copies, showDialog, docName,
-    devmodeB64, noColorCorrection, collate,
+    devmodeB64, noColorCorrection, collate, paperWidthMm, paperHeightMm,
     helperExe: resolvePrintHelper(),
     savedDevmodePath: deviceName ? devmodeFilePath(deviceName) : null,
     appendDebugLog,
@@ -2296,6 +2298,8 @@ ipcMain.handle('color:sync-pull', async () => {
 // cerrarse, y la X ya no la escondía sino que cerraba la ventana: quedaba en la
 // bandeja sin ventana (auditoría M8.4).
 let actualizacionLista = null;
+// Mientras se llama a quitAndInstall (ver salida.quitAndInstallSinCartel).
+const estadoInstalar = { instalando: false };
 
 function setupAutoUpdate(parentWin) {
   // Solo en builds packaged: en dev no hay app-update.yml.
@@ -2324,6 +2328,12 @@ function setupAutoUpdate(parentWin) {
     });
   });
   autoUpdater.on('error', (err) => {
+    // Los errores de "Reiniciar e instalar" ya los avisa ese botón: no repetir
+    // con un "No se pudo buscar actualizaciones" que confunde.
+    if (!salida.errorUpdaterVisible(err, estadoInstalar)) {
+      appendDebugLog(`[update] error al instalar (no se muestra aparte): ${String(err?.message || err)}`);
+      return;
+    }
     parentWin?.webContents.send('updater:status', {
       kind: 'error',
       error: String(err?.message || err),
@@ -2349,11 +2359,11 @@ ipcMain.handle('updater:install-now', async () => {
   // que el 'close' de la ventana NO la esconda en la bandeja y el instalador
   // pueda reemplazar la app.
   app.isQuitting = true;
-  autoUpdater.quitAndInstall();
   // Si no pudo lanzar el instalador (se borró, el antivirus), electron-updater
   // no cierra y deja quitAndInstallCalled en false: volvemos a la normalidad
   // para que la X siga escondiendo en la bandeja en vez de dejarla sin ventana.
-  if (!salida.instaladorLanzado(autoUpdater)) {
+  // (Su 'error' de ese momento no se muestra: el aviso es el de acá abajo.)
+  if (!salida.quitAndInstallSinCartel(autoUpdater, estadoInstalar)) {
     app.isQuitting = false;
     saliendo = false;
     appendDebugLog('[update] quitAndInstall no lanzó el instalador');

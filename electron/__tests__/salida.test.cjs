@@ -90,6 +90,29 @@ const check = (n, c, e = '') => {
     check('sin el dato: se asume que sí (como antes)', instaladorLanzado({}) === true && instaladorLanzado(null) === true);
   }
 
+  console.log('\n5) Si "Reiniciar e instalar" no puede lanzar el instalador, un solo cartel');
+  {
+    const { quitAndInstallSinCartel, errorUpdaterVisible } = require('../salida.cjs');
+    // Un updater de mentira que hace lo mismo que electron-updater sin instalador:
+    // emite su 'error' DURANTE quitAndInstall y deja quitAndInstallCalled en false.
+    const estado = { instalando: false };
+    const carteles = [];
+    const falso = {
+      quitAndInstallCalled: false,
+      quitAndInstall() { const e = new Error('Instalador borrado por el antivirus'); if (errorUpdaterVisible(e, estado)) carteles.push(e.message); },
+    };
+    const lanzado = quitAndInstallSinCartel(falso, estado);
+    check('no se lanzó', lanzado === false);
+    check('el error de ese momento no sale como "No se pudo buscar actualizaciones"', carteles.length === 0, JSON.stringify(carteles));
+    check('la marca se apaga al volver', estado.instalando === false);
+    check('el mensaje de "no hay instalador" nunca sale como cartel de búsqueda', !errorUpdaterVisible(new Error("No update filepath provided, can't quit and install"), { instalando: false }));
+    check('un error al buscar (red) sí se muestra', errorUpdaterVisible(new Error('net::ERR_NAME_NOT_RESOLVED'), { instalando: false }));
+    const explota = { quitAndInstall() { throw new Error('boom'); } };
+    let tiro = false;
+    try { quitAndInstallSinCartel(explota, estado); } catch (_) { tiro = true; }
+    check('si quitAndInstall tira, la marca igual se apaga', tiro && estado.instalando === false);
+  }
+
   console.log(`\nsalida: ${ok} OK, ${mal} fallas`);
   process.exit(mal ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

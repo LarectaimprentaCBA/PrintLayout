@@ -210,10 +210,12 @@ app.whenReady().then(async () => {
     const simple = ordenarHojas([A], [0], 1);
     check('una hoja y una copia', simple.paths.length === 1 && simple.copias === 1);
 
-    // Índices basura no rompen: se ignoran y quedan 2 hojas iguales → 2 copias.
-    const sucio = ordenarHojas([A], [0, 7, 0], 1);
-    check('ignora índices que no existen', sucio.paths.length === 1 && sucio.copias === 2,
-      `${sucio.paths.length}/${sucio.copias}`);
+    // Índices que no existen: error claro (antes se ignoraban callados y salían
+    // hojas de menos, o la misma de los dos lados en doble faz).
+    let sucio = null;
+    try { ordenarHojas([A], [0, 7, 0], 1); } catch (e) { sucio = e; }
+    check('un índice que no existe tira error claro', sucio instanceof Error && /no se imprimió nada/i.test(sucio.message),
+      sucio ? sucio.message : 'no tiró');
   }
 
   for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch (_) {} }

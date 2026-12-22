@@ -9,7 +9,7 @@
 //
 // Corre con: node electron/quickprint/__tests__/fotosDobleFaz.test.cjs
 'use strict';
-const { ordenarHojasDobleFaz, trabajosFotosDobleFaz } = require('../orden-copias.cjs');
+const { ordenarHojasDobleFaz, trabajosFotosDobleFaz, ordenarHojas } = require('../orden-copias.cjs');
 
 let ok = 0, mal = 0;
 const check = (nombre, cond, extra = '') => {
@@ -108,7 +108,26 @@ console.log('\n7) Con las rutas de las hojas (lo que usa la impresión de fotos)
   check('sin orden: una de cada una', trabajosFotosDobleFaz([A, B], null, 1) === null);
   const copias = trabajosFotosDobleFaz([A, B], [0, 1], 2);
   check('copias del pedido: se cuentan (0,1,0,1 no tiene repetidas)', copias === null);
-  check('una hoja que no existe no rompe', trabajosFotosDobleFaz([A], [0, 0, 7], 1)[0].paths.every(Boolean));
+}
+
+console.log('\n8) Una hoja que no existe en el orden: error claro, no se imprime nada');
+{
+  const A = 'C:/tmp/sheet-000.png', B = 'C:/tmp/sheet-001.png';
+  const tira = (fn) => { try { fn(); return null; } catch (e) { return e; } };
+  // Antes se descartaba callada: [0,0,7] quedaba 0,0 → la misma hoja de los dos lados.
+  const e1 = tira(() => trabajosFotosDobleFaz([A], [0, 0, 7], 1));
+  check('doble faz: índice 7 con 1 hoja → error', e1 instanceof Error && /no se imprimió nada/i.test(e1.message), e1 && e1.message);
+  check('el aviso dice qué lugar falló y cuántas hojas hay', e1 && /lugar 3/.test(e1.message) && /armaron 1/.test(e1.message), e1 && e1.message);
+  check('doble faz: índice negativo → error', tira(() => trabajosFotosDobleFaz([A, B], [0, -1], 1)) instanceof Error);
+  check('doble faz: índice no entero → error', tira(() => trabajosFotosDobleFaz([A, B], [0, 1.5], 1)) instanceof Error);
+  check('doble faz: hoja vacía (ruta faltante) → error', tira(() => trabajosFotosDobleFaz([A, null], [0, 1, 1], 1)) instanceof Error);
+  check('doble faz: todo bien no tira', tira(() => trabajosFotosDobleFaz([A, B], [0, 0, 1, 1], 1)) === null);
+
+  const e2 = tira(() => ordenarHojas([A], [0, 7, 0], 1));
+  check('ordenarHojas: índice 7 con 1 hoja → error (antes quedaban 2 copias calladas)', e2 instanceof Error && /no se imprimió nada/i.test(e2.message), e2 && e2.message);
+  check('ordenarHojas: sin orden no valida nada (como siempre)', ordenarHojas([A, B], null, 3).paths.join() === [A, B].join());
+  const ok1 = ordenarHojas([A], new Array(50).fill(0), 1);
+  check('ordenarHojas: 50 de la misma sigue siendo 1 hoja × 50', ok1.paths.length === 1 && ok1.copias === 50, JSON.stringify(ok1));
 }
 
 console.log(`\nfotosDobleFaz: ${ok} OK, ${mal} fallas`);

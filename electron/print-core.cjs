@@ -131,12 +131,18 @@ async function resolveColorApplier({ deviceName, showDialog, noColorCorrection, 
 //   collate: false = "hoja por hoja" (las N copias de cada hoja juntas). Va UN
 //          trabajo por hoja, ver print-plan.cjs. Cualquier otro valor = juegos
 //          completos en un solo trabajo, como siempre.
+//   pageWidthMm/pageHeightMm: tamaño de DIBUJO (ya con el "Ajuste de tamaño de
+//          impresión (%)" aplicado, si corresponde).
+//   paperWidthMm/paperHeightMm: la hoja REAL, sin el ajuste. Con ella el helper,
+//          si la impresora no tiene preferencias guardadas, pide un papel de la
+//          lista del driver (A4, SRA3...) en vez de uno a medida (M8.6/m3.8).
+//          Opcional: sin ella el helper hace lo de antes.
 // Los `path` de entrada NO se borran (los limpia el llamador); sí se borra el tmp
 // propio. Devuelve { ok, color, error?, canceled? }.
 async function runPrintJob({
   pages, pageWidthMm, pageHeightMm, deviceName, copies, showDialog, docName,
   devmodeB64, noColorCorrection, colorCalId, helperExe, savedDevmodePath, appendDebugLog,
-  collate,
+  collate, paperWidthMm, paperHeightMm,
 }) {
   const log = typeof appendDebugLog === 'function' ? appendDebugLog : () => {};
   if (!Array.isArray(pages) || pages.length === 0) return { ok: false, error: 'No hay paginas para imprimir.' };
@@ -223,6 +229,9 @@ async function runPrintJob({
     lines.push(`SHOW_DIALOG=${showDialog === false ? '0' : '1'}`);
     lines.push(`WIDTH_MM=${pageWidthMm}`);
     lines.push(`HEIGHT_MM=${pageHeightMm}`);
+    if (Number(paperWidthMm) > 0 && Number(paperHeightMm) > 0) {
+      lines.push(`PAPER_MM=${Number(paperWidthMm)},${Number(paperHeightMm)}`);
+    }
     const nombre = [docBase, job.label ? `(${job.label})` : ''].filter(Boolean).join(' ');
     if (nombre) lines.push(`DOC_NAME=${nombre.slice(0, 120)}`);
     if (devmodeLine) lines.push(devmodeLine);

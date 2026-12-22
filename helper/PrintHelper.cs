@@ -32,6 +32,12 @@
 //   SHOW_DIALOG=<0|1>       default 1 (print) — si 0, silent
 //   WIDTH_MM=<float>        ancho hoja en mm (print) — default de PAGE_MM
 //   HEIGHT_MM=<float>       alto hoja en mm (print) — default de PAGE_MM
+//   PAPER_MM=<w>,<h>        opcional (print) — hoja REAL en mm, SIN el ajuste de
+//                           tamano (%). Sin preferencias guardadas se pide al
+//                           driver el papel de su lista que calce a +-0,5 mm
+//                           (apaisado si va cruzado); si ninguno, a medida. El
+//                           dibujo sigue yendo a WIDTH_MM/HEIGHT_MM/PAGE_MM.
+//                           Con preferencias guardadas no se usa (manda el DEVMODE).
 //   PAGE_MM=<w>,<h>         opcional — tamano de dibujo de la SIGUIENTE hoja en
 //                           mm (PDF de tamanos mixtos). Va antes de su PAGE=.
 //   PAGE_ROT=<0|90|180|270> opcional — rota la SIGUIENTE hoja (orientacion auto).
@@ -91,6 +97,16 @@ namespace PrintLayoutHelper {
         // es lo que el usuario espera: si configuro un papel especifico en
         // Preferencias, ese papel se usa al imprimir.
         static bool _useDevModePaper = false;
+        // Hoja REAL en mm (PAPER_MM=), sin el "Ajuste de tamano de impresion (%)".
+        // Sin preferencias guardadas se busca en la lista de papeles del driver
+        // uno que calce (A4, A3, SRA3...); recien si ninguno calza se pide papel
+        // a medida. 0 = no vino (llamador viejo): se usa WIDTH_MM/HEIGHT_MM o el
+        // PAGE_MM de cada hoja, como antes.
+        static float _paperWmm = 0;
+        static float _paperHmm = 0;
+        // Ya se llamo a StartDoc en el camino con preferencias guardadas: a partir
+        // de ahi una falla NO se reintenta por el otro camino (podria salir dos veces).
+        internal static bool _createDcStarted = false;
 
         [STAThread]
         static int Main(string[] args) {
@@ -143,6 +159,14 @@ namespace PrintLayoutHelper {
                             float.TryParse(v.Substring(comma + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out pendH);
                         }
                     }
+                    else if (k == "PAPER_MM") {
+                        // "w,h" en mm — la hoja REAL (sin el ajuste de tamano %).
+                        int comma = v.IndexOf(',');
+                        if (comma > 0) {
+                            float.TryParse(v.Substring(0, comma), NumberStyles.Float, CultureInfo.InvariantCulture, out _paperWmm);
+                            float.TryParse(v.Substring(comma + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out _paperHmm);
+                        }
+                    }
                     else if (k == "PAGE_ROT") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out pendRot); }
                     else if (k == "PAGE") {
                         PagePaths.Add(v);
@@ -177,12 +201,11 @@ namespace PrintLayoutHelper {
                 // SetHdevmode de .NET tiene comportamiento erratico segun driver
                 // (a veces ignora paper size); este path lo evita.
                 if (!string.IsNullOrEmpty(devmodeFile) && File.Exists(devmodeFile) && !string.IsNullOrEmpty(device)) {
-                    try {
+                    int? r = RunSavedDevModePath(() => {
                         byte[] dm = File.ReadAllBytes(devmodeFile);
                         return PrintViaCreateDC(device, dm, copies, docName);
-                    } catch (Exception dmEx) {
-                        Log("CreateDC path fallo: " + dmEx.Message + " — cayendo a PrintDocument");
-                    }
+                    });
+                    if (r.HasValue) return r.Value;
                 }
 
                 var doc = new PrintDocument();
@@ -228,11 +251,17 @@ namespace PrintLayoutHelper {
                         + (dps != null ? dps.PaperName + " " + dps.Width + "x" + dps.Height : "<null>")
                         + " landscape=" + doc.DefaultPageSettings.Landscape);
                 } else {
-                    // Sin DEVMODE custom: forzamos el tamano del template como
-                    // source of truth (comportamiento original).
+                    // Sin DEVMODE custom: el papel lo decidimos nosotros. Primero
+                    // uno de la lista del driver que calce con la hoja real (A4,
+                    // A3, SRA3...); si ninguno calza, papel a medida (M8.6/m3.8:
+                    // antes SIEMPRE se pedia a medida, aun en A4 a 100 %).
                     doc.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
-                    doc.DefaultPageSettings.PaperSize = MakePaperSize();
-                    doc.DefaultPageSettings.Landscape = false;
+                    _driverPapers = ReadDriverPapers(doc.PrinterSettings);
+                    float dw = _paperWmm > 0 && _paperHmm > 0 ? _paperWmm : _widthMm;
+                    float dh = _paperWmm > 0 && _paperHmm > 0 ? _paperHmm : _heightMm;
+                    bool land;
+                    doc.DefaultPageSettings.PaperSize = PaperFor(dw, dh, out land);
+                    doc.DefaultPageSettings.Landscape = land;
                 }
 
                 if (showDialog) {
@@ -282,6 +311,16 @@ namespace PrintLayoutHelper {
                         Console.Out.Flush();
                         return 2;
                     }
+                    // Si en el dialogo eligio OTRA impresora, los papeles son los
+                    // de esa (el codigo de "SRA3" de un driver no vale en otro).
+                    if (!_useDevModePaper && doc.PrinterSettings.PrinterName != device) {
+                        _driverPapers = ReadDriverPapers(doc.PrinterSettings);
+                        float dw2 = _paperWmm > 0 && _paperHmm > 0 ? _paperWmm : _widthMm;
+                        float dh2 = _paperWmm > 0 && _paperHmm > 0 ? _paperHmm : _heightMm;
+                        bool land2;
+                        doc.DefaultPageSettings.PaperSize = PaperFor(dw2, dh2, out land2);
+                        doc.DefaultPageSettings.Landscape = land2;
+                    }
                 }
 
                 // Snapshot del DEVMODE de la impresora ANTES de imprimir.
@@ -325,6 +364,26 @@ namespace PrintLayoutHelper {
             } catch (Exception ex) {
                 WriteResult(false, ex.Message);
                 return 1;
+            }
+        }
+
+        // Corre el camino con preferencias guardadas (CreateDC). Devuelve su codigo
+        // de salida, o null si fallo ANTES de empezar el trabajo y conviene probar
+        // por el otro camino (PrintDocument). Si ya se habia llamado a StartDoc, NO
+        // se reintenta: el trabajo pudo haber mandado hojas y se imprimiria dos
+        // veces. En ese caso se devuelve error (el trabajo ya se cancelo adentro).
+        internal static int? RunSavedDevModePath(Func<int> attempt) {
+            _createDcStarted = false;
+            try {
+                return attempt();
+            } catch (Exception ex) {
+                if (_createDcStarted) {
+                    Log("CreateDC path fallo a mitad de trabajo: " + ex.Message + " — NO se reintenta");
+                    WriteResult(false, "Se corto el trabajo a mitad (" + ex.Message + ") y se cancelo. No se reintento para no imprimir dos veces: revisa la cola y lo que haya salido antes de volver a imprimir.");
+                    return 1;
+                }
+                Log("CreateDC path fallo: " + ex.Message + " — cayendo a PrintDocument");
+                return null;
             }
         }
 
@@ -388,99 +447,112 @@ namespace PrintLayoutHelper {
                         WriteResult(false, "StartDoc fallo (err=" + err + ").");
                         return 1;
                     }
+                    // Desde aca el trabajo ya existe en la cola: si algo revienta,
+                    // se cancela este trabajo y NO se reintenta por el otro camino
+                    // (ver RunSavedDevModePath), porque podria imprimirse dos veces.
+                    _createDcStarted = true;
+                    bool docClosed = false;
+                    try {
+                        // GetDeviceCaps: dimensiones fisicas y offsets de la pagina
+                        // en pixeles del driver. El DC tiene origen en el inicio del
+                        // area imprimible — para dibujar borde-a-borde, partimos del
+                        // negativo del offset.
+                        int physW = GetDeviceCaps(hDC, PHYSICALWIDTH);
+                        int physH = GetDeviceCaps(hDC, PHYSICALHEIGHT);
+                        int offX = GetDeviceCaps(hDC, PHYSICALOFFSETX);
+                        int offY = GetDeviceCaps(hDC, PHYSICALOFFSETY);
+                        Log("DC: physW=" + physW + " physH=" + physH + " offX=" + offX + " offY=" + offY);
 
-                    // GetDeviceCaps: dimensiones fisicas y offsets de la pagina
-                    // en pixeles del driver. El DC tiene origen en el inicio del
-                    // area imprimible — para dibujar borde-a-borde, partimos del
-                    // negativo del offset.
-                    int physW = GetDeviceCaps(hDC, PHYSICALWIDTH);
-                    int physH = GetDeviceCaps(hDC, PHYSICALHEIGHT);
-                    int offX = GetDeviceCaps(hDC, PHYSICALOFFSETX);
-                    int offY = GetDeviceCaps(hDC, PHYSICALOFFSETY);
-                    Log("DC: physW=" + physW + " physH=" + physH + " offX=" + offX + " offY=" + offY);
+                        using (Graphics g = Graphics.FromHdc(hDC)) {
+                            // Importante: el DC de impresora por default tiene
+                            // PageUnit=Display (1/100 pulgada), no Pixel. Como
+                            // PHYSICALWIDTH/HEIGHT y los offsets vienen en pixeles
+                            // del driver, forzamos PageUnit=Pixel para que el
+                            // rectangulo represente lo que esperamos.
+                            g.PageUnit = GraphicsUnit.Pixel;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.SmoothingMode = SmoothingMode.HighQuality;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.CompositingQuality = CompositingQuality.HighQuality;
 
-                    using (Graphics g = Graphics.FromHdc(hDC)) {
-                        // Importante: el DC de impresora por default tiene
-                        // PageUnit=Display (1/100 pulgada), no Pixel. Como
-                        // PHYSICALWIDTH/HEIGHT y los offsets vienen en pixeles
-                        // del driver, forzamos PageUnit=Pixel para que el
-                        // rectangulo represente lo que esperamos.
-                        g.PageUnit = GraphicsUnit.Pixel;
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.SmoothingMode = SmoothingMode.HighQuality;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.CompositingQuality = CompositingQuality.HighQuality;
+                            // NO estirar el diseno a toda la hoja: dibujarlo a su
+                            // tamano REAL en mm (respetando el corte) y CENTRARLO en la
+                            // hoja fisica. Si la hoja es mas grande, el resto queda en
+                            // blanco; si es mas chica, se recorta (solo lo que entra).
+                            // LOGPIXELSX/Y = DPI del dispositivo → mm a pixeles reales.
+                            int dpiX = GetDeviceCaps(hDC, LOGPIXELSX);
+                            int dpiY = GetDeviceCaps(hDC, LOGPIXELSY);
+                            if (dpiX <= 0) dpiX = 300;
+                            if (dpiY <= 0) dpiY = 300;
 
-                        // NO estirar el diseno a toda la hoja: dibujarlo a su
-                        // tamano REAL en mm (respetando el corte) y CENTRARLO en la
-                        // hoja fisica. Si la hoja es mas grande, el resto queda en
-                        // blanco; si es mas chica, se recorta (solo lo que entra).
-                        // LOGPIXELSX/Y = DPI del dispositivo → mm a pixeles reales.
-                        int dpiX = GetDeviceCaps(hDC, LOGPIXELSX);
-                        int dpiY = GetDeviceCaps(hDC, LOGPIXELSY);
-                        if (dpiX <= 0) dpiX = 300;
-                        if (dpiY <= 0) dpiY = 300;
+                            // Si una hoja no se puede mandar o dibujar, se CANCELA el
+                            // trabajo entero (AbortDoc) y se devuelve error: antes
+                            // salia una hoja en blanco en la pila (o faltaba una) y se
+                            // avisaba "Enviado a la impresora".
+                            string failMsg = null;
+                            for (int pi = 0; pi < PagePaths.Count; pi++) {
+                                string pagePath = PagePaths[pi];
+                                // Tamano de dibujo de ESTA hoja: PAGE_MM si vino, sino
+                                // el global WIDTH_MM/HEIGHT_MM (PDF de tamanos mixtos).
+                                float wMm = PageW[pi] > 0 ? PageW[pi] : _widthMm;
+                                float hMm = PageH[pi] > 0 ? PageH[pi] : _heightMm;
+                                float targetW = wMm / 25.4f * dpiX;
+                                float targetH = hMm / 25.4f * dpiY;
+                                // El DC tiene origen en el area imprimible; -offX/-offY es
+                                // la esquina fisica de la hoja. Centramos ahi el diseno.
+                                float drawX = (physW - targetW) / 2f - offX;
+                                float drawY = (physH - targetH) / 2f - offY;
 
-                        // Si una hoja no se puede mandar o dibujar, se CANCELA el
-                        // trabajo entero (AbortDoc) y se devuelve error: antes
-                        // salia una hoja en blanco en la pila (o faltaba una) y se
-                        // avisaba "Enviado a la impresora".
-                        string failMsg = null;
-                        for (int pi = 0; pi < PagePaths.Count; pi++) {
-                            string pagePath = PagePaths[pi];
-                            // Tamano de dibujo de ESTA hoja: PAGE_MM si vino, sino
-                            // el global WIDTH_MM/HEIGHT_MM (PDF de tamanos mixtos).
-                            float wMm = PageW[pi] > 0 ? PageW[pi] : _widthMm;
-                            float hMm = PageH[pi] > 0 ? PageH[pi] : _heightMm;
-                            float targetW = wMm / 25.4f * dpiX;
-                            float targetH = hMm / 25.4f * dpiY;
-                            // El DC tiene origen en el area imprimible; -offX/-offY es
-                            // la esquina fisica de la hoja. Centramos ahi el diseno.
-                            float drawX = (physW - targetW) / 2f - offX;
-                            float drawY = (physH - targetH) / 2f - offY;
-
-                            string hoja = "la hoja " + (pi + 1) + " de " + PagePaths.Count;
-                            if (StartPage(hDC) <= 0) {
-                                int err = Marshal.GetLastWin32Error();
-                                Log("StartPage fallo en " + pagePath + " err=" + err);
-                                failMsg = "La impresora no acepto " + hoja + " (err=" + err + ").";
-                                break;
-                            }
-                            bool drawn = false;
-                            try {
-                                byte[] bytes = File.ReadAllBytes(pagePath);
-                                using (var ms = new MemoryStream(bytes))
-                                using (var img = Image.FromStream(ms)) {
-                                    RotateImage(img, PageRot[pi]);
-                                    g.DrawImage(img, drawX, drawY, targetW, targetH);
+                                string hoja = "la hoja " + (pi + 1) + " de " + PagePaths.Count;
+                                if (StartPage(hDC) <= 0) {
+                                    int err = Marshal.GetLastWin32Error();
+                                    Log("StartPage fallo en " + pagePath + " err=" + err);
+                                    failMsg = "La impresora no acepto " + hoja + " (err=" + err + ").";
+                                    break;
                                 }
-                                drawn = true;
-                            } catch (Exception drawEx) {
-                                Log("draw fallo: " + drawEx.Message);
-                                failMsg = "No se pudo dibujar " + hoja + " (" + drawEx.Message + ").";
+                                bool drawn = false;
+                                try {
+                                    byte[] bytes = File.ReadAllBytes(pagePath);
+                                    using (var ms = new MemoryStream(bytes))
+                                    using (var img = Image.FromStream(ms)) {
+                                        RotateImage(img, PageRot[pi]);
+                                        g.DrawImage(img, drawX, drawY, targetW, targetH);
+                                    }
+                                    drawn = true;
+                                } catch (Exception drawEx) {
+                                    Log("draw fallo: " + drawEx.Message);
+                                    failMsg = "No se pudo dibujar " + hoja + " (" + drawEx.Message + ").";
+                                }
+                                // Hoja sin dibujar: NO se cierra (saldria en blanco);
+                                // AbortDoc descarta la que quedo abierta.
+                                if (!drawn) break;
+                                if (EndPage(hDC) <= 0) {
+                                    int err = Marshal.GetLastWin32Error();
+                                    Log("EndPage fallo en " + pagePath + " err=" + err);
+                                    failMsg = "La impresora no recibio " + hoja + " (err=" + err + ").";
+                                    break;
+                                }
                             }
-                            // Hoja sin dibujar: NO se cierra (saldria en blanco);
-                            // AbortDoc descarta la que quedo abierta.
-                            if (!drawn) break;
-                            if (EndPage(hDC) <= 0) {
-                                int err = Marshal.GetLastWin32Error();
-                                Log("EndPage fallo en " + pagePath + " err=" + err);
-                                failMsg = "La impresora no recibio " + hoja + " (err=" + err + ").";
-                                break;
-                            }
-                        }
 
-                        if (failMsg != null) {
-                            AbortDoc(hDC);
-                            WriteResult(false, failMsg + " Se cancelo el trabajo: si llego a salir alguna hoja, descartala y volve a imprimir.");
-                            return 1;
+                            if (failMsg != null) {
+                                docClosed = true;
+                                AbortDoc(hDC);
+                                WriteResult(false, failMsg + " Se cancelo el trabajo: si llego a salir alguna hoja, descartala y volve a imprimir.");
+                                return 1;
+                            }
+                            docClosed = true;
+                            if (EndDoc(hDC) <= 0) {
+                                int err = Marshal.GetLastWin32Error();
+                                Log("EndDoc fallo err=" + err);
+                                WriteResult(false, "La impresora no termino de recibir el trabajo (err=" + err + "). Revisa la cola de impresion antes de volver a imprimir.");
+                                return 1;
+                            }
                         }
-                        if (EndDoc(hDC) <= 0) {
-                            int err = Marshal.GetLastWin32Error();
-                            Log("EndDoc fallo err=" + err);
-                            WriteResult(false, "La impresora no termino de recibir el trabajo (err=" + err + "). Revisa la cola de impresion antes de volver a imprimir.");
-                            return 1;
+                    } catch {
+                        if (!docClosed) {
+                            try { AbortDoc(hDC); } catch { }
                         }
+                        throw;
                     }
 
                     Console.Out.WriteLine("OK=1");
@@ -1024,10 +1096,106 @@ namespace PrintLayoutHelper {
             }
         }
 
-        static PaperSize MakePaperSize() {
+        // ---------------- Eleccion del papel sin preferencias guardadas ----------------
+        // Un papel de la lista del driver, en el formato que usa la eleccion (pura,
+        // sin driver: asi se prueba sola).
+        internal struct PaperCand {
+            public string Name;
+            public int RawKind;   // dmPaperSize: 1..255 estandar, 256 = a medida, >256 del driver
+            public int WHi;       // ancho en centesimas de pulgada (como PaperSize)
+            public int HHi;       // alto
+            public bool Rotated;  // variante "girada" (A4 Rotated...): se evita
+        }
+
+        const float PAPER_TOL_MM = 0.5f;
+        const int DMPAPER_USER = 256;
+
+        // Busca en la lista del driver un papel que calce con wMm x hMm a +-0,5 mm,
+        // derecho (landscape=false) o cruzado (landscape=true: la hoja va apaisada).
+        // Devuelve el indice o -1 si ninguno calza. Preferencias, en orden:
+        //   1) los estandar (A4, A3...: dmPaperSize 1..255) antes que los propios del
+        //      driver (SRA3, 12x18...) — la Ricoh tiene ademas "Tamano papel
+        //      personal.1..10" (huecos a medida, hoy en 210x297) que NO deben ganarle
+        //      al A4 de verdad;
+        //   2) nunca el "a medida" (256) ni los de tamano 0;
+        //   3) las variantes "Rotated" al final (la orientacion la damos nosotros);
+        //   4) el que menos se aleja; a igualdad, el primero de la lista.
+        internal static int PickPaper(IList<PaperCand> list, float wMm, float hMm, out bool landscape) {
+            landscape = false;
+            if (list == null || wMm <= 0 || hMm <= 0) return -1;
+            int best = -1;
+            float bestScore = float.MaxValue;
+            bool bestLand = false;
+            for (int i = 0; i < list.Count; i++) {
+                PaperCand c = list[i];
+                if (c.RawKind <= 0 || c.RawKind == DMPAPER_USER || c.WHi <= 0 || c.HHi <= 0) continue;
+                float pw = c.WHi * 0.254f, ph = c.HHi * 0.254f;
+                int clase = c.Rotated ? 2 : (c.RawKind < DMPAPER_USER ? 0 : 1);
+                for (int cruz = 0; cruz < 2; cruz++) {
+                    float tw = cruz == 0 ? wMm : hMm;
+                    float th = cruz == 0 ? hMm : wMm;
+                    float dw = Math.Abs(pw - tw), dh = Math.Abs(ph - th);
+                    if (dw > PAPER_TOL_MM + 0.001f || dh > PAPER_TOL_MM + 0.001f) continue;
+                    // Derecho antes que cruzado si los dos calzan (hoja cuadrada).
+                    float score = clase * 1000f + (dw + dh) + cruz * 0.0001f;
+                    if (score < bestScore) { bestScore = score; best = i; bestLand = cruz == 1; }
+                }
+            }
+            if (best >= 0) landscape = bestLand;
+            return best;
+        }
+
+        // Papeles que ofrece el driver (los mismos objetos PaperSize, para que al
+        // usarlos vaya su dmPaperSize de verdad y no un tamano a medida).
+        static List<PaperSize> _driverPaperObjs = new List<PaperSize>();
+        static List<PaperCand> _driverPapers = null;
+
+        internal static List<PaperCand> ReadDriverPapers(PrinterSettings ps) {
+            var cands = new List<PaperCand>();
+            _driverPaperObjs = new List<PaperSize>();
+            try {
+                foreach (PaperSize p in ps.PaperSizes) {
+                    string kind = p.Kind.ToString();
+                    string name = p.PaperName ?? "";
+                    cands.Add(new PaperCand {
+                        Name = name,
+                        RawKind = p.RawKind,
+                        WHi = p.Width,
+                        HHi = p.Height,
+                        Rotated = kind.EndsWith("Rotated", StringComparison.OrdinalIgnoreCase)
+                            || name.IndexOf("rotated", StringComparison.OrdinalIgnoreCase) >= 0
+                            || name.IndexOf("girad", StringComparison.OrdinalIgnoreCase) >= 0,
+                    });
+                    _driverPaperObjs.Add(p);
+                }
+            } catch (Exception ex) {
+                Log("no se pudo leer la lista de papeles del driver: " + ex.Message);
+            }
+            return cands;
+        }
+
+        // El papel a pedirle al driver para una hoja de wMm x hMm: el de su lista
+        // que calce o, si ninguno, uno a medida de ESA medida.
+        static PaperSize PaperFor(float wMm, float hMm, out bool landscape) {
+            landscape = false;
+            int idx = PickPaper(_driverPapers, wMm, hMm, out landscape);
+            if (idx >= 0 && idx < _driverPaperObjs.Count) {
+                PaperSize p = _driverPaperObjs[idx];
+                Log("papel " + wMm.ToString("0.#", CultureInfo.InvariantCulture) + "x" + hMm.ToString("0.#", CultureInfo.InvariantCulture)
+                    + " mm -> del driver: " + p.PaperName + " (" + p.RawKind + ")" + (landscape ? " apaisado" : ""));
+                return p;
+            }
+            landscape = false;
+            PaperSize custom = MakePaperSize(wMm, hMm);
+            Log("papel " + wMm.ToString("0.#", CultureInfo.InvariantCulture) + "x" + hMm.ToString("0.#", CultureInfo.InvariantCulture)
+                + " mm -> ninguno del driver calza: a medida " + custom.PaperName);
+            return custom;
+        }
+
+        static PaperSize MakePaperSize(float wMm, float hMm) {
             // PaperSize en System.Drawing usa centesimas de pulgada.
-            int widthHi = (int)Math.Round(_widthMm / 25.4f * 100f);
-            int heightHi = (int)Math.Round(_heightMm / 25.4f * 100f);
+            int widthHi = (int)Math.Round(wMm / 25.4f * 100f);
+            int heightHi = (int)Math.Round(hMm / 25.4f * 100f);
             // Algunos drivers usan el "PaperName" para detectar tamanos custom;
             // PaperName "Custom..." dispara el flag de custom size en la mayoria.
             return new PaperSize("PrintLayout " + widthHi + "x" + heightHi, widthHi, heightHi);
@@ -1046,16 +1214,22 @@ namespace PrintLayoutHelper {
                 return;
             }
 
-            // Sin DEVMODE custom: forzamos PaperSize del template como source
-            // of truth. Esto reemplaza el PaperSize del driver — apunta a que
-            // PrintLayout maneje el tamano fisico de hoja. Con PAGE_MM por hoja
-            // (PDF de tamanos mixtos), cada hoja lleva su propio PaperSize.
-            float wMm = (_pageIdx < PageW.Count && PageW[_pageIdx] > 0) ? PageW[_pageIdx] : _widthMm;
-            float hMm = (_pageIdx < PageH.Count && PageH[_pageIdx] > 0) ? PageH[_pageIdx] : _heightMm;
-            int widthHi = (int)Math.Round(wMm / 25.4f * 100f);
-            int heightHi = (int)Math.Round(hMm / 25.4f * 100f);
-            e.PageSettings.PaperSize = new PaperSize("PrintLayout " + widthHi + "x" + heightHi, widthHi, heightHi);
-            e.PageSettings.Landscape = false;
+            // Sin DEVMODE custom: el papel lo decide PrintLayout. Con PAPER_MM (la
+            // hoja real, sin el ajuste %) va ese para todas las hojas; sin el
+            // (llamador viejo), el PAGE_MM de cada hoja o WIDTH_MM/HEIGHT_MM. En
+            // los dos casos se usa el papel del driver que calce (A4, SRA3...) y
+            // recien si ninguno calza, uno a medida. El DIBUJO no cambia: va a
+            // PAGE_MM/WIDTH_MM (con el ajuste %) centrado, ver OnPrintPage.
+            float wMm, hMm;
+            if (_paperWmm > 0 && _paperHmm > 0) {
+                wMm = _paperWmm; hMm = _paperHmm;
+            } else {
+                wMm = (_pageIdx < PageW.Count && PageW[_pageIdx] > 0) ? PageW[_pageIdx] : _widthMm;
+                hMm = (_pageIdx < PageH.Count && PageH[_pageIdx] > 0) ? PageH[_pageIdx] : _heightMm;
+            }
+            bool land;
+            e.PageSettings.PaperSize = PaperFor(wMm, hMm, out land);
+            e.PageSettings.Landscape = land;
         }
 
         static void OnPrintPage(object sender, PrintPageEventArgs e) {
