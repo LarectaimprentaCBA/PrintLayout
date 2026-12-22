@@ -1,5 +1,18 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Pedidos web "listos para armar": además de pasar el aviso a la pantalla, el
+// puente le confirma al main que lo RECIBIÓ, y al suscribirse le avisa que ya
+// escucha (así el main reenvía los avisos que salieron antes y se perdieron).
+function escucharPedidos(canal, cb) {
+  const handler = (_evt, payload) => {
+    try { ipcRenderer.send('intake:recibido', { canal, id: payload && payload.id }); } catch (_) { /* main cerrado */ }
+    cb(payload);
+  };
+  ipcRenderer.on(canal, handler);
+  try { ipcRenderer.send('intake:escuchando', canal); } catch (_) { /* main cerrado */ }
+  return () => ipcRenderer.removeListener(canal, handler);
+}
+
 contextBridge.exposeInMainWorld('printlayout', {
   // PDF de stickers del cliente (el archivo se guarda aparte, por id).
   stickers: {
@@ -213,16 +226,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     publishCatalog: (rows) => ipcRenderer.invoke('intake:publish-catalog', rows),
     publishConfig: (clave, valor) => ipcRenderer.invoke('intake:publish-config', { clave, valor }),
     // Eventos push del main:
-    onOrderReady: (cb) => {
-      const handler = (_evt, payload) => cb(payload);
-      ipcRenderer.on('intake:order-ready', handler);
-      return () => ipcRenderer.removeListener('intake:order-ready', handler);
-    },
-    onDobbleOrderReady: (cb) => {
-      const handler = (_evt, payload) => cb(payload);
-      ipcRenderer.on('intake:dobble-order-ready', handler);
-      return () => ipcRenderer.removeListener('intake:dobble-order-ready', handler);
-    },
+    onOrderReady: (cb) => escucharPedidos('intake:order-ready', cb),
+    onDobbleOrderReady: (cb) => escucharPedidos('intake:dobble-order-ready', cb),
     // Pedido de rótulos con cantidad inválida (no se armó): para avisar en pantalla.
     onRotuloOrderInvalid: (cb) => {
       const handler = (_evt, payload) => cb(payload);
@@ -242,22 +247,14 @@ contextBridge.exposeInMainWorld('printlayout', {
       ipcRenderer.on('intake:order-done', handler);
       return () => ipcRenderer.removeListener('intake:order-done', handler);
     },
-    onTarjetaOrderReady: (cb) => {
-      const handler = (_evt, payload) => cb(payload);
-      ipcRenderer.on('intake:tarjeta-order-ready', handler);
-      return () => ipcRenderer.removeListener('intake:tarjeta-order-ready', handler);
-    },
+    onTarjetaOrderReady: (cb) => escucharPedidos('intake:tarjeta-order-ready', cb),
     // Pedido de tarjetas con datos que no sirven (no se armó): para avisar en pantalla.
     onTarjetaOrderError: (cb) => {
       const handler = (_evt, payload) => cb(payload);
       ipcRenderer.on('intake:tarjeta-order-error', handler);
       return () => ipcRenderer.removeListener('intake:tarjeta-order-error', handler);
     },
-    onRotuloOrderReady: (cb) => {
-      const handler = (_evt, payload) => cb(payload);
-      ipcRenderer.on('intake:rotulo-order-ready', handler);
-      return () => ipcRenderer.removeListener('intake:rotulo-order-ready', handler);
-    },
+    onRotuloOrderReady: (cb) => escucharPedidos('intake:rotulo-order-ready', cb),
     onStatus: (cb) => {
       const handler = (_evt, payload) => cb(payload);
       ipcRenderer.on('intake:status', handler);

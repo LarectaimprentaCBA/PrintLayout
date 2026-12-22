@@ -155,6 +155,35 @@ async function main() {
   ok(/'intake:save-rotulo-pdf'[^\n]*pedidoId[^\n]*\n\s*saveRotuloPdf\([^)]*pedidoId\)/.test(mainSrc), 'main: rótulos pasa el pedidoId');
   ok(/dobblePdfFileName\(order\.numero_presupuesto, order\.nombre_mazo, id\)/.test(src('electron/intake/service.cjs')), 'service: el pedido de catálogo (copia del PDF) también lleva el id');
 
+  // =====================================================================
+  console.log('\n5) Re-armar con otra cantidad reemplaza el PDF viejo del MISMO pedido (m5.9)');
+  const DV = path.join(TMP, 'rearmar');
+  fs.mkdirSync(DV, { recursive: true });
+  // Vecinos que NO se pueden tocar: otro pedido del mismo presupuesto, el mismo
+  // id en otra cola (rótulos) en la misma carpeta, y archivos que no son PDF.
+  const vecinos = [
+    'PR-1954 - Tarjetas 100u Ilustracion (pedido 502).pdf',
+    'PR-1954 - Juan (pedido 501).pdf',
+    'PR-1954 - Juan x3 (pedido 501).pdf',
+    'PR-1955 - Tarjetas 100u Ilustracion (pedido 501).pdf',
+    'PR-1954 - Tarjetas 100u Ilustracion (pedido 501).txt',
+  ];
+  for (const v of vecinos) fs.writeFileSync(path.join(DV, v), 'vecino');
+  const v1 = T.saveTarjetasPdf(DV, '1954', 100, 'Ilustracion', false, pdf('100u'), 501);
+  const v2 = T.saveTarjetasPdf(DV, '1954', 250, 'Ilustracion', false, pdf('250u'), 501);
+  ok(v2.ok && !fs.existsSync(v1.path) && fs.existsSync(v2.path), `tarjetas: el de 100u se reemplazó por el de 250u (${(v2.reemplazados || []).join(' | ')})`);
+  const v3 = T.saveTarjetasPdf(DV, '1954', 250, 'Laminado brillo', true, pdf('otro papel'), 501);
+  ok(v3.ok && !fs.existsSync(v2.path) && fs.existsSync(v3.path), 'tarjetas: con otro papel también se reemplaza');
+  ok(vecinos.every((v) => fs.existsSync(path.join(DV, v)) && fs.readFileSync(path.join(DV, v), 'utf8') === 'vecino'), 'tarjetas: otros pedidos, otras colas y otros archivos quedan intactos');
+  const w1 = savePdf.saveRotuloPdf(DV, '1954', 'Juan', pdf('x3 nuevo'), 5, 501);
+  ok(w1.ok && w1.fileName === 'PR-1954 - Juan x5 (pedido 501).pdf' && !fs.existsSync(path.join(DV, 'PR-1954 - Juan x3 (pedido 501).pdf')) && !fs.existsSync(path.join(DV, 'PR-1954 - Juan (pedido 501).pdf')), `rótulos: el x3 y el de 1 plancha del mismo pedido se reemplazaron (${(w1.reemplazados || []).join(' | ')})`);
+  ok(fs.existsSync(path.join(DV, 'PR-1954 - Tarjetas 100u Ilustracion (pedido 502).pdf')) && fs.existsSync(v3.path), 'rótulos: no toca las tarjetas (aunque tengan el mismo id y presupuesto)');
+  fs.writeFileSync(path.join(DV, 'PR-1954 - Pedro x2 (pedido 501).pdf'), 'otro nombre');
+  savePdf.saveRotuloPdf(DV, '1954', 'Juan', pdf('x5 otra vez'), 5, 501);
+  ok(fs.existsSync(path.join(DV, 'PR-1954 - Pedro x2 (pedido 501).pdf')), 'rótulos: solo nombres exactos del pedido (otro nombre de cliente queda)');
+  const sinId = savePdf.saveRotuloPdf(DV, '1954', 'Juan', pdf('sin id'), 1);
+  ok(sinId.ok && fs.existsSync(path.join(DV, 'PR-1954 - Juan x5 (pedido 501).pdf')), 'sin id de pedido no se borra nada');
+
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* da igual */ }
   console.log(`\nNOMBRES DE PEDIDOS: ${pass} OK, ${fail} fallas`);
   process.exit(fail ? 1 : 0);

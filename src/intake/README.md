@@ -17,10 +17,14 @@ para revisar**. **Nunca imprime ni corta solo.** No afecta el flujo manual.
   que sólo existen en el renderer):
   - `buildOrderJob.js`: por cada tamaño, resuelve plantilla y arma el job
     reusando `readAnyFileToImage` (HEIC/normalización/caras), `computeGrid`.
+  - `intakeFotos.js`: el armado entero del pedido (entrega en carpeta o en
+    pestañas, corte base, PDF, confirmación al main). Hojas muy pesadas para un
+    solo archivo se parten ("parte 1 de N"). Prueba: `src/lib/__tests__/pedidosFotos.test.mjs`.
   - `presets.js`, `sheetCriteria.js`: ver abajo.
   - `IntakePanelModal.jsx` (en `src/components/`): panel de config + estado.
 
-El job se **guarda** (jobs-store) con nombre `P-<numero_presupuesto>-fotos` y se
+El job se **guarda** (jobs-store) con nombre `P-<numero_presupuesto>-fotos (pedido <id>)`
+(el id del pedido evita que dos pedidos del mismo presupuesto se pisen) y se
 **abre en una tab** para revisar.
 
 ## Qué tiene que definir Mariano

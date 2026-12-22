@@ -108,6 +108,7 @@ import { withNewSheet, withoutSheet, sheetOf } from './lib/labelText.js';
 import { plotterCutsForPage, normPerforations } from './lib/perforations.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
+import { createFotosIntakeHandler } from './intake/intakeFotos.js';
 import { contourCutsByAssignments } from './lib/stickerContour.js';
 import { isFixedShape } from './lib/contour/fixedShape.js';
 import {
@@ -3563,227 +3564,40 @@ export default function App() {
     setPendingTabLoads((prev) => prev.filter((p) => p.templateId !== entry.templateId));
   }, [pendingTabLoads, selected?.id, layout, updateActiveTab]);
 
-  // Entrada automática: el main avisa que bajó un pedido de fotos. Armamos UNA
-  // hoja por tamaño (reusando readAnyFileToImage + grilla/preset) y la dejamos
-  // ABIERTA para que Mariano revise. Nunca imprime/corta solo. Al terminar le
-  // confirmamos al main para que marque procesado + limpie el bucket.
-  const handleIntakeOrder = useCallback(async (order) => {
-    const label = `P-${order?.numero_presupuesto || order?.id}`;
-    // Nombre de archivo seguro para Windows: saca los invalidos < > : " / \ | ? *.
-    // Conserva guiones y espacios (P-123-fotos ...).
-    const safeFileName = (s) =>
-      (String(s || 'pedido')
-        .replace(/[<>:"/\\|?*]/g, '_')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 120) || 'pedido');
-    try {
-      setToast({ kind: 'info', text: `Procesando pedido de fotos ${label}…` });
-
-      // Modo de entrega (config del intake): 'carpeta' guarda un .pljob por hoja
-      // SIN abrir pestañas; 'abrir' deja cada hoja abierta para revisar.
-      const cfg = await window.printlayout.intake.getConfig().catch(() => null);
-      let modo = cfg?.modoEntrega === 'abrir' ? 'abrir' : 'carpeta';
-      const outputDir = (cfg?.outputDir || '').replace(/[\\/]+$/, '');
-      if (modo === 'carpeta' && !outputDir) {
-        // Sin carpeta no podemos guardar: avisamos y caemos a 'abrir' (no perder el pedido).
-        setToast({ kind: 'error', text: 'No hay carpeta de salida configurada: abro las hojas para revisar.' });
-        modo = 'abrir';
-      }
-
-      const { specs, skipped } = await buildOrderJobs(order, {
-        templates,
-        readFileBytes: (p) => window.printlayout.intake.readFile(p),
-        leerLetra: (id) => window.printlayout.intake.fuenteFoto(id),
-      });
-
-      // Config del server QR (carpeta de cortes + posición del QR). La usamos
-      // para dejar el corte base por plancha y dibujar el QR en el PDF.
-      const qrcutCfg = await window.printlayout.qrcut?.getConfig?.().catch(() => null);
-
-      let delivered = 0;
-      // Red de seguridad: ningún spec puede escribir sobre la ruta de otro del
-      // mismo pedido en esta corrida. Tras agrupar por plantilla (Parte 1) no
-      // debería haber nombres repetidos; si igual pasa, sufijamos ((2), (3)…)
-      // para NO pisar el archivo y marcamos colisión (el pedido no queda ok).
-      const usedNames = new Set();
-      let collisions = 0;
-      const sinPdf = []; // planchas con texto cuyo PDF no se pudo hacer
-      for (const spec of specs) {
-        let specName = spec.name;
-        if (usedNames.has(specName)) {
-          collisions += 1;
-          let n = 2;
-          while (usedNames.has(`${spec.name} (${n})`)) n += 1;
-          specName = `${spec.name} (${n})`;
-        }
-        usedNames.add(specName);
-        const payload = {
-          name: specName,
-          template: spec.template,
-          images: spec.images,
-          assignmentsFront: spec.assignmentsFront,
-          assignmentsBack: spec.assignmentsBack,
-          minPages: spec.minPages,
-        };
-        // Corte por QR de planchas FIJAS (presets). En AMBOS modos aseguramos el
-        // corte base <planchaId>.plt (reusable, no se regenera si ya está). Las
-        // grillas custom (planchaId=null) no llevan QR automático.
-        if (spec.planchaId) {
-          try {
-            // Con "Tamaño de hoja" fijado en la plantilla, el PDF sale en ese papel
-            // y las marcas en su borde → el corte base va corrido igual (G3.2).
-            const hoja = cutForPaper(spec.template, spec.template.cortes, spec.template.customPaper);
-            await window.printlayout.qrcut.ensureBaseCut({
-              planchaId: spec.planchaId,
-              cortes: hoja.cortes,
-              pageWidthMm: hoja.pageWidthMm,
-              pageHeightMm: hoja.pageHeightMm,
-              markMarginMm: spec.template.markMarginMm ?? 10,
-              markType: plotterMarkType(spec.template),
-              bladeOffsetMm,
-            });
-          } catch (_) { /* no bloquea la entrega del pedido */ }
-        }
-        if (modo === 'carpeta') {
-          // <outputDir>/Pedidos/<nombre seguro>.pljob (autocontenido). El main
-          // crea la subcarpeta "Pedidos" si no existe.
-          const filePath = `${outputDir}/Pedidos/${safeFileName(specName)}.pljob`;
-          try {
-            const r = await window.printlayout.jobs.saveToPath(filePath, payload);
-            if (r?.ok) delivered += 1;
-          } catch (_) { /* si falla, queda sin entregar y el pedido se reintenta */ }
-          // Además: PDF listo para imprimir CON el QR de la plancha dibujado
-          // (camino rápido; el .pljob queda como fallback para retocar). Solo
-          // presets: las planchas ya dejan lugar para el QR → sin reserva.
-          if (spec.planchaId && qrcutCfg) {
-            try {
-              const imageMap = new Map(spec.images.map((im) => [im.id, im]));
-              const bytes = await buildPdf(spec.template, spec.assignmentsFront, imageMap, {
-                // Frente explícito (mismo que imprimir): con singlePage sin este
-                // face buildPdf lo inferiría como 'back'.
-                face: 'front',
-                embedBackground: !spec.template.singlePage,
-                // "Tamaño de hoja" fijado en la plantilla (customPaper): si el
-                // proveedor cambió el papel y Mariano lo fijó, el PDF del pedido
-                // sale en ese papel (centrado), igual que al imprimir a mano.
-                paperWidthMm: spec.template.customPaper?.widthMm,
-                paperHeightMm: spec.template.customPaper?.heightMm,
-                qr: {
-                  text: spec.planchaId,
-                  sizeMm: qrcutCfg.qrSizeMm,
-                  bottomMm: qrcutCfg.qrBottomMm,
-                  centered: qrcutCfg.qrCentered,
-                  showText: true,
-                },
-              });
-              // El PDF listo-para-imprimir va a la RAÍZ de la carpeta de entrega
-              // (a la vista, como los PDF de Dobble); el .pljob queda en /Pedidos
-              // como fallback para retocar.
-              const pdfPath = `${outputDir}/${safeFileName(specName)}.pdf`;
-              const guardado = await window.printlayout.intake.savePhotoPdf(pdfPath, bytes);
-              if (guardado?.ok === false) throw new Error(guardado.error || 'no se pudo guardar el PDF');
-            } catch (err) {
-              // El .pljob ya quedó entregado y el PDF es un extra… salvo que la
-              // plancha lleve texto debajo de las fotos: ahí no se da por hecha.
-              if (spec.images.some((im) => im.textoFoto)) sinPdf.push(`${specName}: ${err.message}`);
-            }
-          }
-        } else {
-          let jobId = null;
-          try {
-            const r = await saveJobToDisk(payload);
-            if (r?.ok && r.job) jobId = r.job.id;
-          } catch (_) { /* si falla guardar, igual abrimos la tab para revisar */ }
-          openInTab(spec.template, {
-            name: specName,
-            jobId,
-            forceNew: true,
-            initialLayout: {
-              images: spec.images,
-              assignmentsFront: spec.assignmentsFront,
-              assignmentsBack: spec.assignmentsBack,
-              minPages: spec.minPages,
-            },
-          });
-          delivered += 1;
-        }
-      }
-
-      // Solo damos el pedido por ENTREGADO si se escribieron TODAS las hojas
-      // que se pudieron armar, ninguna colisionó Y no se salteó ningún tamaño/
-      // foto. Si falta alguna (error al guardar), hubo nombre repetido, o se
-      // salteó un tamaño (p.ej. falta la plantilla) o una foto (no se pudo leer),
-      // NO se marca ok: el pedido queda pendiente/en error, se reintenta y las
-      // fotos NO se borran del bucket. Así jamás se pierde el original de una foto
-      // que nunca se llegó a armar (era el caso PR-1256). Nunca incompleto en silencio.
-      const built = specs.length;
-      const ok = built > 0 && delivered === built && collisions === 0 && skipped.length === 0 && sinPdf.length === 0;
-
-      const problems = [];
-      if (built > 0 && delivered < built) {
-        problems.push(`faltaron ${built - delivered} de ${built} hoja(s) por un error al guardar`);
-      }
-      if (collisions > 0) {
-        problems.push(`${collisions} hoja(s) con nombre repetido (se guardaron aparte para no pisarse)`);
-      }
-      if (sinPdf.length) problems.push(`no se pudo hacer el PDF de ${sinPdf.join('; ')}`);
-      // Código de motivo (para el panel y el aviso de Windows), si alguno lo trae.
-      const codigo = skipped.find((s) => s.code)?.code || (sinPdf.length ? 'PDF' : null);
-      const skippedMsg = skipped.map((s) => `${s.label}: ${s.reason}`).join('; ');
-
-      // `marca`: lo que contestó el main al marcar procesado en la web. Si las
-      // hojas quedaron hechas pero la marca falló, NO se anuncia "llegó/listo":
-      // el main reintenta solo la marca (sin rearmar) y avisa cuando la logra.
-      const marca = await window.printlayout.intake.orderBuilt({
-        id: order.id,
-        ok,
-        // Números para el log del main (qué se esperaba vs qué se entregó).
-        built,
-        delivered,
-        skippedCount: skipped.length,
-        error: ok ? undefined : `${codigo ? `[${codigo}] ` : ''}${[...problems, skippedMsg].filter(Boolean).join('; ') || 'nada para armar'}`,
-      });
-
-      if (ok && marca?.ok === false) {
-        setToast({
-          kind: 'error',
-          text: `${label}: ${delivered} hoja(s) armada(s) pero no se pudo marcar el pedido en la web; se reintenta (no se vuelve a armar).`,
-        });
-      } else if (ok) {
-        const enCarpeta = modo === 'carpeta';
-        try {
-          // eslint-disable-next-line no-new
-          new Notification('Llegó un pedido de fotos', {
-            body: `${label}: ${delivered} hoja(s) ${enCarpeta ? 'guardada(s) en la carpeta' : 'lista(s) para revisar'}.`,
-          });
-        } catch (_) { /* sin permiso de notificaciones: el toast alcanza */ }
-        setToast({
-          kind: 'success',
-          text: `${label}: ${delivered} hoja(s) ${enCarpeta ? 'guardada(s) en la carpeta (\\Pedidos)' : 'abiertas para revisar'}${skipped.length ? ` · ${skipped.length} tamaño(s) saltado(s)` : ''}.`,
-        });
-      } else if (delivered > 0 || problems.length) {
-        // Se entregó algo pero NO todo (colisión, error al guardar, o un tamaño/
-        // foto salteado): no marcamos ok. Las fotos siguen en el bucket (no se
-        // borran) hasta poder completar el pedido.
-        setToast({
-          kind: 'error',
-          text: `${label}: pedido INCOMPLETO — ${[...problems, skippedMsg].filter(Boolean).join('; ') || 'faltan hojas'}. Las fotos NO se borran hasta completarlo.`,
-        });
-      } else {
-        setToast({
-          kind: 'error',
-          text: `${label}: no se pudo armar (${skippedMsg || 'sin tamaños válidos'}).`,
-        });
-      }
-    } catch (err) {
-      console.error('[intake] armado falló:', err);
-      try {
-        await window.printlayout.intake.orderBuilt({ id: order.id, ok: false, error: err.message });
-      } catch (_) { /* ignore */ }
-      setToast({ kind: 'error', text: `Error armando el pedido ${label}: ${err.message}` });
-    }
-  }, [templates, openInTab, saveJobToDisk, bladeOffsetMm]);
+  // Entrada automática: el main avisa que bajó un pedido de fotos. La lógica
+  // vive en src/intake/intakeFotos.js (probada en node): arma UNA hoja por
+  // tamaño y la guarda en la carpeta o la deja ABIERTA para que Mariano revise.
+  // Nunca imprime/corta solo. Se crea UNA vez (recuerda qué hojas de cada pedido
+  // ya abrió, para no duplicar pestañas en los reintentos); lo que cambia entre
+  // renders (plantillas, pestañas, cuchilla) se lee de refs.
+  const intakeTemplatesRef = useRef(templates);
+  intakeTemplatesRef.current = templates;
+  const intakeOpenInTabRef = useRef(openInTab);
+  intakeOpenInTabRef.current = openInTab;
+  const intakeSaveJobRef = useRef(saveJobToDisk);
+  intakeSaveJobRef.current = saveJobToDisk;
+  const intakeTabsRef = useRef(tabs);
+  intakeTabsRef.current = tabs;
+  const intakeBladeRef = useRef(bladeOffsetMm);
+  intakeBladeRef.current = bladeOffsetMm;
+  const handleIntakeOrder = useMemo(() => createFotosIntakeHandler({
+    intake: window.printlayout?.intake,
+    qrcut: window.printlayout?.qrcut,
+    jobs: window.printlayout?.jobs,
+    saveJobToDisk: (payload) => intakeSaveJobRef.current(payload),
+    openInTab: (tpl, opts) => intakeOpenInTabRef.current(tpl, opts),
+    tabAbierta: (tabId) => !!tabId && intakeTabsRef.current.some((t) => t.id === tabId),
+    buildOrderJobs,
+    getTemplates: () => intakeTemplatesRef.current,
+    buildPdf,
+    cutForPaper,
+    plotterMarkType,
+    getBladeOffsetMm: () => intakeBladeRef.current,
+    toast: setToast,
+    // eslint-disable-next-line no-new
+    notify: (title, body) => { new Notification(title, { body }); },
+    log: (...a) => console.error(...a),
+  }), []);
 
   // Pedidos de fotos / busca2 que se están armando ahora: si el main reenvía
   // uno que todavía no terminó, se ignora (lo confirma el armado en curso).
@@ -4014,6 +3828,7 @@ export default function App() {
     const offDone = api.onOrderDone((p) => {
       if (p?.cola === 'rotulos') { handleRotuloIntakeOrder.ordenHecha(p); return; }
       if (p?.cola === 'tarjetas') { handleTarjetasIntakeOrder.ordenHecha(p); return; }
+      if (p?.cola === 'fotos') handleIntakeOrder.ordenHecha(p);
       if (!p?.remarcado) return;
       const label = `PR-${p.numero_presupuesto || p.id}`;
       const que = p.cola === 'dobble' ? 'busca2' : 'de fotos';
@@ -4026,9 +3841,10 @@ export default function App() {
     const offGone = api.onOrdersGone((p) => {
       if (p?.cola === 'rotulos') handleRotuloIntakeOrder.ordenesIdas(p.ids);
       if (p?.cola === 'tarjetas') handleTarjetasIntakeOrder.ordenesIdas(p.ids);
+      if (p?.cola === 'fotos') handleIntakeOrder.ordenesIdas(p.ids);
     });
     return () => { offDone(); offGone(); };
-  }, [handleRotuloIntakeOrder, handleTarjetasIntakeOrder]);
+  }, [handleRotuloIntakeOrder, handleTarjetasIntakeOrder, handleIntakeOrder]);
 
   // Un pedido de la web no se pudo armar (o quedó en error). El aviso de
   // Windows ya lo dio el main (sirve con la ventana en la bandeja); acá, el cartel.

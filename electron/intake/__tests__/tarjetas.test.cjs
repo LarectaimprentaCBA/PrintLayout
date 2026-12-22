@@ -323,6 +323,9 @@ async function main() {
   // =====================================================================
   console.log('\n4) De punta a punta (pedidos simulados)');
   service.start(fakeWin);
+  // Este test arma varios pedidos juntos: sin el tope de armados a la vez
+  // (el tope se prueba en topes-pedidos.test.cjs).
+  service.__setTope({ rotulos: 99, tarjetas: 99 });
   const toasts = [];
   const notifs = [];
   const handler = createTarjetasIntakeHandler({

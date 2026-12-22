@@ -55,6 +55,23 @@ function sufijoPedido(pedidoId) {
   return t ? ` (pedido ${t})` : '';
 }
 
+// Re-armar un pedido con otra cantidad (o planchas) cambia el nombre del PDF y
+// el viejo quedaba al lado (se podía imprimir el equivocado). Después de guardar
+// bien el nuevo, se borran de `dir` los PDF del MISMO pedido con otro nombre.
+// `esDelMismoPedido(nombre)` decide cuáles son: siempre con el id del pedido en
+// el nombre y la forma exacta del producto, así nunca toca otro pedido. Si uno
+// no se puede borrar (abierto en otro programa), queda. Devuelve los borrados.
+function borrarVersionesViejas(dir, nuevo, esDelMismoPedido) {
+  const borrados = [];
+  let lista = [];
+  try { lista = fs.readdirSync(dir); } catch (_) { return borrados; }
+  for (const f of lista) {
+    if (f === nuevo || !/\.pdf$/i.test(f) || !esDelMismoPedido(f)) continue;
+    try { fs.unlinkSync(path.join(dir, f)); borrados.push(f); } catch (_) { /* en uso: queda */ }
+  }
+  return borrados;
+}
+
 function dobblePdfFileName(numeroPresupuesto, nombreMazo, pedidoId) {
   const clean = (s, fallback) => {
     const t = String(s == null ? '' : s).replace(INVALID_WIN, '_').replace(/\s+/g, ' ').trim();
@@ -140,13 +157,21 @@ function saveRotuloPdf(dir, numeroPresupuesto, nombre, bytes, cantidad, pedidoId
     const fileName = rotuloPdfFileName(numeroPresupuesto, nombre, cantidad, pedidoId);
     const filePath = path.join(dir, fileName);
     writePdfSilent(filePath, bytes);
-    return { ok: true, path: filePath, fileName };
+    // El mismo pedido armado antes con otra cantidad de planchas: se reemplaza.
+    // Solo nombres EXACTOS de este pedido (mismo presupuesto, nombre e id).
+    let reemplazados = [];
+    if (sufijoPedido(pedidoId)) {
+      const suyos = new Set();
+      for (let k = 1; k <= ROTULO_CANTIDAD_MAX; k++) suyos.add(rotuloPdfFileName(numeroPresupuesto, nombre, k, pedidoId));
+      reemplazados = borrarVersionesViejas(dir, fileName, (f) => suyos.has(f));
+    }
+    return { ok: true, path: filePath, fileName, reemplazados };
   } catch (err) {
     return { ok: false, error: err.message, code: err.code && /^[A-Z_]+$/.test(err.code) ? err.code : 'GUARDAR' };
   }
 }
 
 module.exports = {
-  writePdfSilent, sufijoPedido, dobblePdfFileName, saveDobblePdf, rotuloPdfFileName, saveRotuloPdf,
+  writePdfSilent, sufijoPedido, borrarVersionesViejas, dobblePdfFileName, saveDobblePdf, rotuloPdfFileName, saveRotuloPdf,
   validarCantidadRotulo, ROTULO_CANTIDAD_MAX,
 };

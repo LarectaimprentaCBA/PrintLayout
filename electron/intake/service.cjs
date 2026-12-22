@@ -43,6 +43,27 @@ const inFlightRotulos = new Map();
 const inFlightTarjetas = new Map();
 
 const INITIAL_DELAY_MS = 4000; // dar tiempo a que el renderer monte y suscriba
+
+// Cuántos pedidos de cada cola se arman A LA VEZ en la pantalla. Sin tope, una
+// vuelta con 10 pedidos de fotos bajaba todo y mandaba a armar los 10 juntos
+// (memoria y PC al límite). Los que no entran quedan pendientes y se mandan
+// apenas se libera el lugar (no esperan a la vuelta siguiente del timer).
+const TOPE_EN_VUELO = { fotos: 1, dobble: 1, rotulos: 2, tarjetas: 2 };
+// Colas con pedidos que quedaron esperando lugar → manual de esa vuelta.
+const esperandoLugar = new Map();
+
+// Canal de "listo para armar" de cada cola. Si la pantalla todavía no escucha
+// cuando sale el aviso (arranque lento, recarga), el aviso se perdía y el
+// pedido quedaba "en vuelo" para siempre. Ahora el aviso queda guardado en su
+// entrada de vuelo hasta que la pantalla confirma que lo RECIBIÓ (el puente lo
+// confirma solo, ver preload.cjs); cuando la pantalla avisa que empezó a
+// escuchar un canal, se le reenvían los que no recibió.
+const CANAL_LISTO = {
+  fotos: 'intake:order-ready',
+  dobble: 'intake:dobble-order-ready',
+  rotulos: 'intake:rotulo-order-ready',
+  tarjetas: 'intake:tarjeta-order-ready',
+};
 // Un pedido que lleva más que esto armándose se avisa UNA vez (no se reenvía).
 let LENTO_MS = 30 * 60 * 1000;
 const NOMBRE_COLA = { fotos: 'fotos', dobble: 'busca2', rotulos: 'rótulos', tarjetas: 'tarjetas' };
@@ -389,6 +410,68 @@ function pantallaRecargada() {
   inFlight.clear(); inFlightDobble.clear(); inFlightRotulos.clear(); inFlightTarjetas.clear();
   if (n) log(`La pantalla se recargó: ${n} pedido(s) que se estaban armando se vuelven a mandar.`, 'warn');
   return n;
+}
+
+// Manda a la pantalla el aviso "listo para armar" de un pedido y lo deja
+// guardado en su entrada de vuelo (sin recibir todavía).
+function mandarAArmar(cola, id, entry, payload) {
+  entry.canal = CANAL_LISTO[cola];
+  entry.payload = payload;
+  entry.recibido = false;
+  enVueloDe(cola).set(String(id), entry);
+  emit(entry.canal, payload);
+}
+
+// El puente de la pantalla confirma que le llegó el aviso de un pedido.
+function pedidoRecibido({ canal, id } = {}) {
+  const cola = Object.keys(CANAL_LISTO).find((c) => CANAL_LISTO[c] === canal);
+  if (!cola || id == null) return false;
+  const entry = enVueloDe(cola).get(String(id));
+  if (!entry) return false;
+  entry.recibido = true;
+  return true;
+}
+
+// La pantalla empezó a escuchar un canal: se le reenvían los avisos de ese
+// canal que salieron antes y nunca le llegaron. Los que ya recibió no se
+// reenvían (si se re-suscribe, no se arman dos veces).
+function pantallaEscucha(canal) {
+  const cola = Object.keys(CANAL_LISTO).find((c) => CANAL_LISTO[c] === canal);
+  if (!cola) return 0;
+  let n = 0;
+  for (const [id, entry] of enVueloDe(cola)) {
+    if (entry.recibido !== false || !entry.payload) continue;
+    emit(canal, entry.payload);
+    n += 1;
+    log(`PR-${entry.numero || id} (${NOMBRE_COLA[cola] || cola}): la pantalla no había recibido el pedido; se le vuelve a mandar.`, 'warn');
+  }
+  return n;
+}
+
+// ¿Entra otro pedido de esta cola a armarse? Si no, la cola queda anotada como
+// "esperando lugar" (con el `manual` de la vuelta) y se retoma al liberarse.
+function hayLugar(cola, manual) {
+  if (enVueloDe(cola).size < (TOPE_EN_VUELO[cola] || 1)) return true;
+  if (!esperandoLugar.has(cola) || manual) esperandoLugar.set(cola, !!manual);
+  return false;
+}
+
+// Se liberó el lugar de un pedido (la pantalla confirmó el armado, bien o mal):
+// si había otros de la cola esperando, se busca de nuevo ya, sin esperar el timer.
+function lugarLibre(cola) {
+  if (!esperandoLugar.has(cola)) return;
+  const manual = esperandoLugar.get(cola);
+  esperandoLugar.delete(cola);
+  const TICKS = { fotos: tick, dobble: tickDobble, rotulos: tickRotulos, tarjetas: tickTarjetas };
+  // Si justo hay una vuelta de esa cola en curso, se prueba de nuevo en un rato
+  // (esa vuelta pudo haber pasado ya por los que esperaban).
+  const intentar = (n) => {
+    TICKS[cola](manual).then((r) => {
+      if (r && r.ok === false && /en curso/.test(r.error || '') && n < 30) setTimeout(() => intentar(n + 1), 1000);
+      else emitErrored();
+    }).catch(() => {});
+  };
+  setTimeout(() => intentar(0), 0);
 }
 
 // "Ya lo resolví a mano" (panel): el operador armó el pedido por su cuenta o
@@ -797,8 +880,7 @@ async function processOrder(cfg, order) {
     outItems.push({ tamano: item?.tamano || null, fotos: outFotos });
   }
 
-  inFlight.set(String(order.id), { sentAt: Date.now(), paths: allPaths, tmpDir: orderDir, numero: order.numero_presupuesto || null });
-  emit('intake:order-ready', {
+  mandarAArmar('fotos', order.id, { sentAt: Date.now(), paths: allPaths, tmpDir: orderDir, numero: order.numero_presupuesto || null }, {
     id: order.id,
     numero_presupuesto: order.numero_presupuesto || null,
     created_at: order.created_at || null,
@@ -841,8 +923,7 @@ async function processDobbleOrder(cfg, order) {
     }
   }
 
-  inFlightDobble.set(id, { sentAt: Date.now(), paths, tmpDir: orderDir, numero: order.numero_presupuesto || null });
-  emit('intake:dobble-order-ready', {
+  mandarAArmar('dobble', id, { sentAt: Date.now(), paths, tmpDir: orderDir, numero: order.numero_presupuesto || null }, {
     id: order.id,
     numero_presupuesto: order.numero_presupuesto || null,
     nombre_mazo: order.nombre_mazo || null,
@@ -932,6 +1013,7 @@ async function tickDobble(manual = false) {
       // Mazo del cliente (origen 'propio' u otro): generar sobre la plantilla
       // combo (baja receta/caja → renderer posa/exporta → confirma).
       if (sigueEnVuelo('dobble', id, inFlightDobble.get(id), now)) continue; // ya en vuelo
+      if (!hayLugar('dobble', manual)) continue; // tope de armados a la vez
       found += 1;
       try {
         await processDobbleOrder(cfg, order);
@@ -957,7 +1039,7 @@ async function tickDobble(manual = false) {
 // `intake:rotulo-order-ready` con la fila; el renderer mapea a la spec, genera
 // el PDF con el MOTOR PROBADO (buildRotulosPdfBytes), lo guarda en la carpeta y
 // confirma con `intake:rotulo-order-built` → recién ahí marcamos procesado.
-async function processRotuloOrder(cfg, order) {
+async function processRotuloOrder(cfg, order, manual = false) {
   const id = String(order.id);
   // Planchas iguales del mismo nombre: 1 a 10 (sin dato = 1). Una cantidad
   // inválida NO se arma: se avisa una vez y el pedido queda pendiente.
@@ -967,9 +1049,9 @@ async function processRotuloOrder(cfg, order) {
     return false;
   }
   if (cantidadInvalida.delete(id)) emitErrored(); // la corrigieron en la web
+  if (!hayLugar('rotulos', manual)) return false; // tope de armados a la vez
   const { cantidad } = cant;
-  inFlightRotulos.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null });
-  emit('intake:rotulo-order-ready', {
+  mandarAArmar('rotulos', id, { sentAt: Date.now(), numero: order.numero_presupuesto || null }, {
     id: order.id,
     numero_presupuesto: order.numero_presupuesto || null,
     plancha_id: order.plancha_id || null,
@@ -1033,7 +1115,7 @@ async function tickRotulos(manual = false) {
       if (await remarcarSiFalta('rotulos', id)) continue;
       if (sigueEnVuelo('rotulos', id, inFlightRotulos.get(id), now)) continue; // ya en vuelo
       try {
-        if (await processRotuloOrder(cfg, order)) found += 1;
+        if (await processRotuloOrder(cfg, order, manual)) found += 1;
       } catch (err) {
         recordFailure('rotulos', id, order.numero_presupuesto, err.message);
         log(`Error preparando el pedido de rótulos ${order.numero_presupuesto || id}: ${err.message}`, 'error');
@@ -1058,7 +1140,7 @@ async function tickRotulos(manual = false) {
 // `intake:tarjeta-order-built` → recién ahí se marca `procesado_printlayout`.
 // Nunca se toca `impreso` (es de TarjetasApp). Los originales NO se borran del
 // bucket (la web los guarda; nunca los borró nadie).
-async function processTarjetaOrder(cfg, order, catalogo) {
+async function processTarjetaOrder(cfg, order, catalogo, manual = false) {
   const id = String(order.id);
   let prep;
   try {
@@ -1074,6 +1156,7 @@ async function processTarjetaOrder(cfg, order, catalogo) {
     log('Tarjetas: el catálogo (tarjetas_web) todavía no tiene la columna "laminado"; '
       + 'por ahora se decide por el nombre del papel (Laminado / OPP). Pedile a la web que la publique.', 'warn');
   }
+  if (!hayLugar('tarjetas', manual)) return false; // tope de armados a la vez (sin bajar nada)
 
   const dir = path.join(tmpRoot(cfg), 'tarjetas', id);
   fs.mkdirSync(dir, { recursive: true });
@@ -1098,8 +1181,7 @@ async function processTarjetaOrder(cfg, order, catalogo) {
     logoLocalPath = await bajar(r.bucket, r.path, `logo${path.extname(r.path) || ''}`, 'BAJADA_LOGO', 'el logo del cliente');
   }
 
-  inFlightTarjetas.set(id, { sentAt: Date.now(), numero: order.numero_presupuesto || null, tmpDir: dir });
-  emit('intake:tarjeta-order-ready', {
+  mandarAArmar('tarjetas', id, { sentAt: Date.now(), numero: order.numero_presupuesto || null, tmpDir: dir }, {
     id: order.id,
     numero_presupuesto: order.numero_presupuesto || null,
     cantidad: prep.cantidad,
@@ -1203,7 +1285,7 @@ async function tickTarjetas(manual = false) {
         vueltaOk('tarjetas', 'el catálogo de papeles (tarjetas_web)');
       }
       try {
-        if (await processTarjetaOrder(cfg, order, catalogo)) found += 1;
+        if (await processTarjetaOrder(cfg, order, catalogo, manual)) found += 1;
       } catch (err) {
         recordFailure('tarjetas', id, numero, err.code ? `[${err.code}] ${err.message}` : err.message);
         log(`Error preparando el pedido de tarjetas ${numero || id}: ${err.code ? `[${err.code}] ` : ''}${err.message}`, 'error');
@@ -1415,6 +1497,9 @@ async function tick(manual = false) {
       // vuelven a bajar las fotos ni a armar las hojas).
       if (await remarcarSiFalta('fotos', id)) continue;
       if (sigueEnVuelo('fotos', id, inFlight.get(id), now)) continue; // ya en vuelo
+      // Tope de pedidos armándose a la vez: este espera (sin bajar nada) y sale
+      // apenas termine el que se está armando.
+      if (!hayLugar('fotos', manual)) continue;
       found += 1;
       try {
         await processOrder(cfg, order);
@@ -1526,6 +1611,7 @@ async function orderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlight.delete(id);
+    lugarLibre('fotos');
     recordFailure('fotos', id, entry?.numero, payload.error || 'sin detalle');
     log(`El armado del pedido ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}. `
       + 'Las fotos siguen en el bucket (se reintenta).', 'error');
@@ -1540,6 +1626,7 @@ async function orderBuilt(payload) {
     numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
   });
   inFlight.delete(id);
+  lugarLibre('fotos');
   if (!r.ok) {
     log(`Pedido ${entry?.numero || id}: hojas armadas pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -1566,6 +1653,7 @@ async function dobbleOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightDobble.delete(id);
+    lugarLibre('dobble');
     recordFailure('dobble', id, entry?.numero, payload.error || 'sin detalle');
     log(`El armado del pedido busca2 ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}. `
       + 'La receta sigue en el bucket (se reintenta).', 'error');
@@ -1577,6 +1665,7 @@ async function dobbleOrderBuilt(payload) {
     numero: entry?.numero, paths: entry?.paths, tmpDir: entry?.tmpDir, retener: true,
   });
   inFlightDobble.delete(id); // recién ahora: la marca ya resolvió
+  lugarLibre('dobble');
   if (!r.ok) {
     log(`Pedido busca2 ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -1601,6 +1690,7 @@ async function rotuloOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightRotulos.delete(id);
+    lugarLibre('rotulos');
     recordFailure('rotulos', id, entry?.numero, payload.error || 'sin detalle', { avisar: false });
     log(`El armado del pedido de rótulos ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
     return { ok: true };
@@ -1609,6 +1699,7 @@ async function rotuloOrderBuilt(payload) {
   // Rótulos no baja nada del bucket (receta inline) → no hay original que retener.
   const r = await marcarProcesado('rotulos', id, { numero: entry?.numero });
   inFlightRotulos.delete(id); // recién ahora: la marca ya resolvió
+  lugarLibre('rotulos');
   if (!r.ok) {
     log(`Pedido de rótulos ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -1628,6 +1719,7 @@ async function tarjetaOrderBuilt(payload) {
 
   if (payload.ok === false) {
     inFlightTarjetas.delete(id);
+    lugarLibre('tarjetas');
     recordFailure('tarjetas', id, entry?.numero, payload.error || 'sin detalle', { avisar: false });
     log(`El armado del pedido de tarjetas ${entry?.numero || id} falló: ${payload.error || 'sin detalle'}.`, 'error');
     return { ok: true };
@@ -1635,6 +1727,7 @@ async function tarjetaOrderBuilt(payload) {
 
   const r = await marcarProcesado('tarjetas', id, { numero: entry?.numero, tmpDir: entry?.tmpDir });
   inFlightTarjetas.delete(id); // recién ahora: la marca ya resolvió
+  lugarLibre('tarjetas');
   if (!r.ok) {
     log(`Pedido de tarjetas ${entry?.numero || id}: PDF armado pero no se pudo marcar procesado en la web (${r.error}). `
       + 'Se reintenta marcar, sin volver a armar.', 'error');
@@ -1698,8 +1791,12 @@ module.exports = {
   volverAArmar,
   tarjetasArmadas,
   pantallaRecargada,
+  pedidoRecibido,
+  pantallaEscucha,
   // Solo para los tests: achicar el tope de las marcas y las esperas.
   __setMarcaTiempoMs: (ms) => { MARCA_TIEMPO_MS = ms; },
+  // Solo para los tests: cambiar el tope de pedidos armándose a la vez.
+  __setTope: (topes = {}) => { Object.assign(TOPE_EN_VUELO, topes); },
   __setEsperas: ({ enError, lento } = {}) => {
     if (enError != null) REINTENTO_EN_ERROR_MS = enError;
     if (lento != null) LENTO_MS = lento;
