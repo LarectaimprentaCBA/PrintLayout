@@ -12,6 +12,23 @@ export function rotateFaces90CW(faces, oldWidth, oldHeight) {
   }));
 }
 
+// Encuadre de la imagen YA GIRADA 90° (horario) que se usa en un casillero de
+// la otra orientación (medidas mezcladas, ver exportPdf rotatedVariant): las
+// caras se giran con la imagen (si no, "Rellenar" recortaba según caras que
+// estaban en otro lado) y se llevan a la medida en píxeles de la girada
+// (newWidth × newHeight). El reencuadre manual (focalPoint) NO se usa en estos
+// casilleros —tampoco en pantalla—, así que queda en null.
+export function rotatedCellFraming(image, newWidth, newHeight) {
+  const w = Number(image?.width) > 0 ? Number(image.width) : newHeight;
+  const h = Number(image?.height) > 0 ? Number(image.height) : newWidth;
+  const sx = newWidth / h;
+  const sy = newHeight / w;
+  const faces = rotateFaces90CW(image?.faces, w, h).map((f) => ({
+    ...f, x: f.x * sx, y: f.y * sy, width: f.width * sx, height: f.height * sy,
+  }));
+  return { faces, focalPoint: null };
+}
+
 import { carryPdfSourceRotated90 } from './pdfRegion.js';
 
 // Rota una imagen (dataUrl) 90 grados en sentido horario y devuelve

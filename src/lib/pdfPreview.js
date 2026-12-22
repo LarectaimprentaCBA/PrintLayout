@@ -67,11 +67,30 @@ export async function rasterizePdfPages(bytes, dpi = 300) {
   }
 }
 
-export async function renderPdfBytesToImages(bytes, dpi = 240) {
+/**
+ * PURO. Qué páginas (1-based, en el orden pedido) rasterizar. `pageIndices`:
+ * índices 0-based elegidos para imprimir (los fuera de rango se ignoran), o
+ * null/vacío = todas.
+ */
+export function pagesToRender(pageIndices, numPages) {
+  const n = Math.max(0, Number(numPages) || 0);
+  if (!Array.isArray(pageIndices) || pageIndices.length === 0) {
+    return Array.from({ length: n }, (_, i) => i + 1);
+  }
+  return pageIndices
+    .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < n)
+    .map((idx) => idx + 1);
+}
+
+// `opts.pageIndices` (0-based): rasteriza SOLO esas hojas (imprimir "Actual" o
+// un rango); sin eso, todas. Cada hoja se rasteriza una sola vez.
+export async function renderPdfBytesToImages(bytes, dpi = 240, opts = {}) {
   const doc = await pdfjsLib.getDocument({ data: bytes }).promise;
   try {
-    const out = [];
-    for (let i = 1; i <= doc.numPages; i++) {
+    const wanted = pagesToRender(opts?.pageIndices, doc.numPages);
+    const rendered = new Map();
+    for (const i of wanted) {
+      if (rendered.has(i)) continue;
       const page = await doc.getPage(i);
       const viewport = page.getViewport({ scale: dpi / 72 });
       const canvas = document.createElement('canvas');
@@ -101,9 +120,9 @@ export async function renderPdfBytesToImages(bytes, dpi = 240) {
         }
       }
       ctx.putImageData(data, 0, 0);
-      out.push(canvas.toDataURL('image/png'));
+      rendered.set(i, canvas.toDataURL('image/png'));
     }
-    return out;
+    return wanted.map((i) => rendered.get(i));
   } finally {
     doc.destroy();
   }

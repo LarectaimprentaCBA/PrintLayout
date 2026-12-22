@@ -165,6 +165,9 @@ export function mirrorCellsForBack(cells, pageWidthMm, pageHeightMm, axis) {
     y: mirrorX ? c.y : H - c.y - c.h,
     w: c.w,
     h: c.h,
+    // Forma POR CELDA (medidas múltiples con círculos y rectángulos): el dorso
+    // es la misma pieza, así que la línea de marco sigue su forma también ahí.
+    ...(c.shape ? { shape: c.shape } : {}),
   }));
 }
 

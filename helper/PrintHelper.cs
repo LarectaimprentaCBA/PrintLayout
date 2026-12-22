@@ -421,6 +421,11 @@ namespace PrintLayoutHelper {
                         if (dpiX <= 0) dpiX = 300;
                         if (dpiY <= 0) dpiY = 300;
 
+                        // Si una hoja no se puede mandar o dibujar, se CANCELA el
+                        // trabajo entero (AbortDoc) y se devuelve error: antes
+                        // salia una hoja en blanco en la pila (o faltaba una) y se
+                        // avisaba "Enviado a la impresora".
+                        string failMsg = null;
                         for (int pi = 0; pi < PagePaths.Count; pi++) {
                             string pagePath = PagePaths[pi];
                             // Tamano de dibujo de ESTA hoja: PAGE_MM si vino, sino
@@ -434,10 +439,14 @@ namespace PrintLayoutHelper {
                             float drawX = (physW - targetW) / 2f - offX;
                             float drawY = (physH - targetH) / 2f - offY;
 
+                            string hoja = "la hoja " + (pi + 1) + " de " + PagePaths.Count;
                             if (StartPage(hDC) <= 0) {
-                                Log("StartPage fallo en " + pagePath);
-                                continue;
+                                int err = Marshal.GetLastWin32Error();
+                                Log("StartPage fallo en " + pagePath + " err=" + err);
+                                failMsg = "La impresora no acepto " + hoja + " (err=" + err + ").";
+                                break;
                             }
+                            bool drawn = false;
                             try {
                                 byte[] bytes = File.ReadAllBytes(pagePath);
                                 using (var ms = new MemoryStream(bytes))
@@ -445,14 +454,33 @@ namespace PrintLayoutHelper {
                                     RotateImage(img, PageRot[pi]);
                                     g.DrawImage(img, drawX, drawY, targetW, targetH);
                                 }
+                                drawn = true;
                             } catch (Exception drawEx) {
                                 Log("draw fallo: " + drawEx.Message);
-                            } finally {
-                                EndPage(hDC);
+                                failMsg = "No se pudo dibujar " + hoja + " (" + drawEx.Message + ").";
+                            }
+                            // Hoja sin dibujar: NO se cierra (saldria en blanco);
+                            // AbortDoc descarta la que quedo abierta.
+                            if (!drawn) break;
+                            if (EndPage(hDC) <= 0) {
+                                int err = Marshal.GetLastWin32Error();
+                                Log("EndPage fallo en " + pagePath + " err=" + err);
+                                failMsg = "La impresora no recibio " + hoja + " (err=" + err + ").";
+                                break;
                             }
                         }
 
-                        EndDoc(hDC);
+                        if (failMsg != null) {
+                            AbortDoc(hDC);
+                            WriteResult(false, failMsg + " Se cancelo el trabajo: si llego a salir alguna hoja, descartala y volve a imprimir.");
+                            return 1;
+                        }
+                        if (EndDoc(hDC) <= 0) {
+                            int err = Marshal.GetLastWin32Error();
+                            Log("EndDoc fallo err=" + err);
+                            WriteResult(false, "La impresora no termino de recibir el trabajo (err=" + err + "). Revisa la cola de impresion antes de volver a imprimir.");
+                            return 1;
+                        }
                     }
 
                     Console.Out.WriteLine("OK=1");
@@ -480,6 +508,9 @@ namespace PrintLayoutHelper {
 
         [DllImport("gdi32.dll", SetLastError = true)]
         static extern int EndDoc(IntPtr hdc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        static extern int AbortDoc(IntPtr hdc);
 
         [DllImport("gdi32.dll", SetLastError = true)]
         static extern int StartPage(IntPtr hdc);
