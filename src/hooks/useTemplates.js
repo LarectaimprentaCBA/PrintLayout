@@ -174,7 +174,8 @@ export function useTemplates() {
     const res = await window.printlayout.templates.syncPull();
     if (
       res?.ok
-      && (res.added?.length || res.updated?.length || res.replaced?.length || res.removed?.length)
+      && (res.added?.length || res.updated?.length || res.replaced?.length || res.removed?.length
+        || res.cutIdRenamed?.length)
     ) {
       const list = await window.printlayout.templates.list();
       setTemplates(list);

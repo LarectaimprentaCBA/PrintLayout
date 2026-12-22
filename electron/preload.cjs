@@ -72,6 +72,9 @@ contextBridge.exposeInMainWorld('printlayout', {
     delete: (id) => ipcRenderer.invoke('jobs:delete', id),
     saveAs: (payload, defaultName) =>
       ipcRenderer.invoke('jobs:save-as', { payload, defaultName }),
+    // Solo el diálogo (no escribe): → { ok, path } | { canceled }.
+    pickSavePath: (defaultName) =>
+      ipcRenderer.invoke('jobs:pick-save-path', { defaultName }),
     saveToPath: (filePath, payload) =>
       ipcRenderer.invoke('jobs:save-to-path', { path: filePath, payload }),
     openFromFile: () => ipcRenderer.invoke('jobs:open-from-file'),

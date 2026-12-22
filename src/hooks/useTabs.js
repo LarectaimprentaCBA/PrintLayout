@@ -286,8 +286,23 @@ export function useTabs() {
     setActiveTabId(id);
   }, []);
 
+  // updates puede ser objeto o funcion(tab) => partial (con lo ÚLTIMO de la
+  // pestaña, para cambios que llegan después de una espera, p. ej. el sync).
   const updateTab = useCallback((id, updates) => {
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...updates } : t)));
+    setTabs((prev) => prev.map((t) => {
+      if (t.id !== id) return t;
+      const partial = typeof updates === 'function' ? updates(t) : updates;
+      return { ...t, ...partial };
+    }));
+  }, []);
+
+  // Aplica fn(tab) => partial a TODAS las pestañas (las que haya en ese momento,
+  // aunque se hayan abierto mientras se esperaba algo). {} / null = no tocarla.
+  const updateEveryTab = useCallback((fn) => {
+    setTabs((prev) => prev.map((t) => {
+      const partial = fn(t);
+      return partial && Object.keys(partial).length ? { ...t, ...partial } : t;
+    }));
   }, []);
 
   // Reemplaza el state activo. updates puede ser objeto o funcion(prev) =>
@@ -330,6 +345,7 @@ export function useTabs() {
     closeTab,
     switchTab,
     updateTab,
+    updateEveryTab,
     updateActiveTab,
     reorderTab,
   };

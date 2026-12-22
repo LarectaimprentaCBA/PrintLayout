@@ -2,6 +2,7 @@ const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const rotulosConfig = require('./rotulos-config-store.cjs');
+const { leerJson, escribirJson } = require('./json-safe.cjs');
 
 // Almacen local de "Rotulos escolares": dos catalogos (tipografias y modelos)
 // bajo userData/rotulos/. Solo maneja el JSON; el copiado/borrado de archivos
@@ -42,20 +43,32 @@ function ensureDirs() {
   fs.mkdirSync(modelsDir(), { recursive: true });
 }
 
+// Los indices (a veces en una carpeta de RED que comparten varias PC) se leen y
+// escriben con el resguardo de json-safe.cjs: escritura atomica (.tmp + renombre)
+// con copia .bak. Antes se escribian encima directo: un corte (de luz, de red, o
+// otra PC leyendo a mitad) dejaba el indice a medias, se leia como lista VACIA y
+// el proximo guardado borraba todas las tipografias / modelos de la lista. Ahora
+// un indice roto se lee del .bak, y si no hay copia buena el roto se aparta
+// (.roto-<fecha>) antes de escribir encima.
 function readArray(file) {
-  if (!fs.existsSync(file)) return [];
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    console.error('[rotulos-store] failed to read', file, err);
-    return [];
-  }
+  const r = leerJson(file, { validar: Array.isArray, etiqueta: 'rotulos-store' });
+  return r.estado === 'ok' || r.estado === 'bak' ? r.datos : [];
 }
 
 function writeArray(file, arr) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(arr, null, 2), 'utf-8');
+  escribirJson(file, arr, { espacios: 2, etiqueta: 'rotulos-store' });
+}
+
+// Copia un indice (migrar el catalogo local a la carpeta compartida) con el
+// mismo resguardo: si el destino ya tenia indice queda como .bak. Un indice de
+// origen roto no se copia (tira error) para no llevar basura a la red.
+// → cantidad de entradas copiadas, o null si el origen no existe.
+function copiarIndice(src, dest) {
+  const r = leerJson(src, { validar: Array.isArray, etiqueta: 'rotulos-store' });
+  if (r.estado === 'nada') return null;
+  if (r.estado === 'roto') throw new Error(`el índice ${path.basename(src)} de esta PC está dañado`);
+  writeArray(dest, r.datos);
+  return r.datos.length;
 }
 
 function generateId(prefix) {
@@ -127,6 +140,7 @@ module.exports = {
   modelsDir,
   modelDir,
   generateId,
+  copiarIndice,
   listFonts,
   addFont,
   removeFont,

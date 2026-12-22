@@ -17,7 +17,7 @@ const jobsStore = require('./jobs-store.cjs');
 const stickerPdfStore = require('./sticker-pdf-store.cjs');
 const openTabsStore = require('./open-tabs-store.cjs');
 const { escribirTextoAtomico } = require('./json-safe.cjs');
-const { syncPullTemplates } = require('./templates-pull.cjs');
+const { syncPullTemplates, marcarEdicionLocal } = require('./templates-pull.cjs');
 const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const intakeService = require('./intake/service.cjs');
@@ -435,7 +435,9 @@ ipcMain.on('debug:log', (_evt, msg) => appendDebugLog(msg));
 
 require('./clipboard.cjs').registerClipboard({ ipcMain, clipboard, nativeImage });
 ipcMain.handle('templates:list', () => templatesStore.list());
-ipcMain.handle('templates:save', (_evt, template) => templatesStore.save(template));
+// Guardar desde la pantalla = cambio de esta PC: localEditedAt avisa al sync que
+// no pise esta copia con la compartida mientras no se comparta (templates-pull.cjs).
+ipcMain.handle('templates:save', (_evt, template) => templatesStore.save(marcarEdicionLocal(template)));
 ipcMain.handle('templates:delete', (_evt, id) => templatesStore.remove(id));
 
 // Trabajo en curso por plantilla (auto-save). Cada plantilla tiene su propio
@@ -463,21 +465,42 @@ ipcMain.handle('jobs:delete', (_evt, id) => jobsStore.remove(id));
 // Guardar trabajo a un archivo .pljob elegido por el usuario via showSaveDialog.
 // El payload va tal cual + savedAt. El archivo es un JSON con todo embebido,
 // auto-contenido (igual que el formato de jobs internos).
+// Diálogo "Guardar trabajo como…": devuelve la ruta elegida o null si se canceló.
+async function elegirRutaGuardarTrabajo(defaultName) {
+  const win = BrowserWindow.getFocusedWindow();
+  const safe = String(defaultName || 'trabajo').replace(/[<>:"/\\|?*]/g, '_');
+  const result = await dialog.showSaveDialog(win, {
+    title: 'Guardar trabajo como…',
+    defaultPath: `${safe}.pljob`,
+    filters: [
+      { name: 'PrintLayout Job', extensions: ['pljob', 'json'] },
+      { name: 'Todos los archivos', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePath) return null;
+  return result.filePath;
+}
+
+// Solo elegir DÓNDE guardar (sin escribir). La pantalla revisa que ese archivo
+// no esté abierto en otra pestaña y recién ahí lo escribe con jobs:save-to-path
+// (antes jobs:save-as escribía directo y podía pisar el .pljob de otra pestaña).
+ipcMain.handle('jobs:pick-save-path', async (_evt, { defaultName } = {}) => {
+  try {
+    const filePath = await elegirRutaGuardarTrabajo(defaultName);
+    if (!filePath) return { canceled: true };
+    return { ok: true, path: filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName }) => {
   try {
-    const win = BrowserWindow.getFocusedWindow();
-    const safe = String(defaultName || 'trabajo').replace(/[<>:"/\\|?*]/g, '_');
-    const result = await dialog.showSaveDialog(win, {
-      title: 'Guardar trabajo como…',
-      defaultPath: `${safe}.pljob`,
-      filters: [
-        { name: 'PrintLayout Job', extensions: ['pljob', 'json'] },
-        { name: 'Todos los archivos', extensions: ['*'] },
-      ],
-    });
-    if (result.canceled || !result.filePath) {
+    const filePath = await elegirRutaGuardarTrabajo(defaultName);
+    if (!filePath) {
       return { canceled: true };
     }
+    const result = { filePath };
     // PDF de stickers: el archivo que se lleva a otra PC va con el PDF adentro.
     const body = { ...stickerPdfStore.embedInJob(payload), savedAt: new Date().toISOString() };
     // Si el usuario escribió "carpeta\archivo" (o eligió una carpeta que aún no
@@ -667,6 +690,8 @@ ipcMain.handle('templates:share', async (_evt, template) => {
       ...template,
       sharedAt: r.updatedAt,
       sharedHash: r.hash,
+      // Ya compartida: no le quedan cambios sin compartir.
+      localEditedAt: undefined, // (no queda en el disco)
     });
     return { ok: true, template: updated };
   } catch (err) {
@@ -1492,9 +1517,10 @@ ipcMain.handle('rotulos:migrate-to-shared', (_evt, { overwrite = false } = {}) =
 
     // Índices + carpetas completas (recursive). last-write-wins, sin locking
     // (aceptado: no se crean 2 iguales al mismo tiempo).
+    // Los índices van con escritura atómica + .bak (rotulosStore.copiarIndice):
+    // si la carpeta de red ya tenía uno, queda como copia.
     for (const f of ['fonts-index.json', 'models-index.json']) {
-      const src = path.join(localBase, f);
-      if (fs.existsSync(src)) fs.cpSync(src, path.join(dest, f));
+      rotulosStore.copiarIndice(path.join(localBase, f), path.join(dest, f));
     }
     for (const d of ['fonts', 'models']) {
       const src = path.join(localBase, d);

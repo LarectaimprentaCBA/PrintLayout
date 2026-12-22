@@ -56,8 +56,11 @@ import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js
 import {
   regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper,
   editGeometryShape, repackCarryFor, serpentineShapeNotice, shapeChangeExtras,
+  slugCutId, cutIdSuffix, cutIdTrasRenombre,
 } from './lib/cutRegen.js';
-import { pestanaConJob } from './lib/jobPaths.js';
+import { pestanaConJob, pestanaConJobId, choqueGuardarComo } from './lib/jobPaths.js';
+import { customPaperAlAbrir } from './lib/jobPaper.js';
+import { avisoSinCompartir, avisoCortesRenombrados } from './lib/syncAvisos.js';
 import { contourBorderSignature, createLatestWins, contourCarryFor, contourClearPatch } from './lib/contourSheet.js';
 import { LINEAR_BLEED_DEFAULT_MM } from './lib/linearBleed.js';
 import PaperPresetsModal from './components/PaperPresetsModal.jsx';
@@ -110,9 +113,9 @@ import {
 } from './lib/tagSheets.js';
 import { withNewSheet, withoutSheet, withSheetAt, sheetOf } from './lib/labelText.js';
 import { applyToTab, TAB_CHANGED_TEXT } from './lib/tabGuard.js';
-import { windowOpen } from './lib/modalOpen.js';
+import { windowOpen, undoRedoAction } from './lib/modalOpen.js';
 import { cutSyncKey, cutSyncShouldWrite } from './lib/cutSync.js';
-import { asUserChange } from './lib/tabDirty.js';
+import { asUserChange, customPaperChange } from './lib/tabDirty.js';
 import { plotterCutsForPage, normPerforations } from './lib/perforations.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
@@ -137,29 +140,8 @@ import { puedeLlevarTexto } from './lib/fotoTexto.js';
 import { shouldAutoRotate, withFrameFit, releaseAutoFit, shownFitMode } from './lib/photoFrame.js';
 import { dbg } from './lib/debugLog.js';
 
-// Slug estable para el cutId (QR + nombre del .plt) derivado del NOMBRE de una
-// plantilla guardada. Minúsculas, sin acentos, espacios/símbolos -> '-', colapsa
-// y recorta a ~24 chars (un QR de 8mm con nombre corto lo lee la cámara del
-// plotter; nombres largos = QR denso). El server exige safeName===rawName, y
-// [a-z0-9-] cumple [A-Za-z0-9_-].
-function slugCutId(name) {
-  const s = String(name || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '') // saca tildes/diacríticos
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 24)
-    .replace(/-+$/, ''); // por si el corte a 24 dejó un guión colgando
-  return s || 'corte';
-}
-
-// Sufijo corto y ESTABLE (derivado del id del store) para desambiguar dos
-// plantillas guardadas distintas que slugifican al mismo nombre.
-function cutIdSuffix(storeId) {
-  const s = String(storeId || '').replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase();
-  return s || 'x';
-}
+// slugCutId / cutIdSuffix (nombre de corte desde el nombre de la plantilla)
+// viven en src/lib/cutRegen.js: el sync de plantillas usa la misma regla.
 
 // Tipo de marca de registro que lleva el .plt (CMD:103). DEBE COINCIDIR con las
 // marcas que están IMPRESAS en la hoja, sino el cabezal no las encuentra:
@@ -245,6 +227,7 @@ export default function App() {
     switchTab,
     updateActiveTab,
     updateTab,
+    updateEveryTab,
     reorderTab,
   } = useTabs();
   const [sharing, setSharing] = useState(false);
@@ -279,6 +262,14 @@ export default function App() {
         }
         return;
       }
+      // Plantillas propias que el sync pasó a otro nombre de corte (chocaban con
+      // una compartida): las pestañas abiertas de esas plantillas también.
+      if (r.cutIdRenamed?.length) {
+        updateEveryTab((tab) => cutIdTrasRenombre(tab, r.cutIdRenamed));
+      }
+      // Avisos que se muestran siempre (aunque el sync sea silencioso): cambios
+      // de esta PC que NO se pisaron, y QR que cambiaron.
+      const avisoExtra = [avisoSinCompartir(r), avisoCortesRenombrados(r)].filter(Boolean).join(' ');
       const a = r.added?.length ?? 0;
       const u = r.updated?.length ?? 0;
       const rep = r.replaced?.length ?? 0;
@@ -287,7 +278,7 @@ export default function App() {
       const errs = r.errors?.length ?? 0;
       if (errs > 0) {
         const failed = r.errors.map((e) => `${e.name}: ${e.error}`).join('; ');
-        setToast({ kind: 'error', text: `Sync con errores — ${failed}` });
+        setToast({ kind: 'error', text: `Sync con errores — ${failed}${avisoExtra ? `. ${avisoExtra}` : ''}` });
       } else if (a + u + rep + c + rem > 0) {
         const parts = [];
         if (a) parts.push(`${a} nueva${a === 1 ? '' : 's'}`);
@@ -301,7 +292,12 @@ export default function App() {
         const ojo = igual.length
           ? ` Ojo: ${igual.map((n) => `“${n}”`).join(', ')} ya ${igual.length === 1 ? 'existía' : 'existían'} en esta PC; quedaron las dos con el mismo nombre (conviene renombrar una).`
           : '';
-        setToast({ kind: igual.length ? 'info' : 'success', text: `Plantillas: ${parts.join(', ')}.${ojo}` });
+        setToast({
+          kind: igual.length || avisoExtra ? 'info' : 'success',
+          text: `Plantillas: ${parts.join(', ')}.${ojo}${avisoExtra ? ` ${avisoExtra}` : ''}`,
+        });
+      } else if (avisoExtra) {
+        setToast({ kind: 'info', text: `Plantillas: ${avisoExtra}` });
       } else if (!silent) {
         setToast({ kind: 'success', text: 'Plantillas sincronizadas, sin cambios.' });
       }
@@ -348,8 +344,10 @@ export default function App() {
     })),
     [updateActiveTab],
   );
+  // Elegir otra hoja es un cambio del trabajo (viaja en el .pljob): marca
+  // "sin guardar" (si de verdad cambia).
   const setCustomPaper = useCallback(
-    (cp) => updateActiveTab({ customPaper: cp }),
+    (cp) => updateActiveTab((tab) => customPaperChange(tab.customPaper, cp)),
     [updateActiveTab],
   );
   // Deja el "Tamaño de hoja" fijo EN LA PLANTILLA (no solo en la pestaña): lo
@@ -699,6 +697,11 @@ export default function App() {
   // si viene, se aplica via pendingTabLoad despues del cambio de template.
   const openInTab = useCallback((rawTemplate, opts = {}) => {
     const { name, jobId = null, forceNew = false, initialLayout = null } = opts;
+    // "Tamaño de hoja" con el que abre: el que trae el trabajo (opts.customPaper,
+    // ver jobPaper.js) o, si no lo trae, el fijo de la plantilla.
+    const hojaInicial = Object.prototype.hasOwnProperty.call(opts, 'customPaper')
+      ? (opts.customPaper ?? null)
+      : (rawTemplate?.customPaper ?? null);
     const empty = !!activeTab && !activeTab.template && !activeTab.jobId;
     const reuse = !forceNew && empty;
     dbg(`[open] openInTab rawTplId=${rawTemplate?.id ?? '-'} forceNew=${forceNew} reuse=${reuse} activeTab=${activeTab?.id ?? '-'} initImages=${initialLayout?.images?.length ?? 0}`);
@@ -738,7 +741,8 @@ export default function App() {
         currentPage: 0,
         // La plantilla puede traer su propio "Tamaño de hoja" fijo (customPaper):
         // se aplica al abrir. Si no, arranca en null (= tamaño de la plantilla).
-        customPaper: rawTemplate?.customPaper ?? null,
+        // Un trabajo guardado trae el suyo (hojaInicial).
+        customPaper: hojaInicial,
       });
     } else {
       tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -749,7 +753,7 @@ export default function App() {
         name,
         jobId,
         isDirty: false,
-        customPaper: rawTemplate?.customPaper ?? null,
+        customPaper: hojaInicial,
       });
     }
 
@@ -1164,19 +1168,15 @@ export default function App() {
   // Mismas guards que el listener de Delete/Backspace: si el usuario esta
   // tipeando en un input, no interceptamos (asi el navegador hace su undo
   // nativo del texto).
+  // Con una ventana abierta encima (editor de imagen, Imprimir…) tampoco: el
+  // Ctrl+Z es de esa ventana, no de la hoja de atrás (ver undoRedoAction).
   useEffect(() => {
-    const SELECTOR = 'input, textarea, select, [contenteditable="true"]';
     function onKey(e) {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const key = e.key.toLowerCase();
-      if (key !== 'z' && key !== 'y') return;
-      const t = e.target;
-      if (t && typeof t.closest === 'function' && t.closest(SELECTOR)) return;
-      const active = document.activeElement;
-      if (active && typeof active.matches === 'function' && active.matches(SELECTOR)) return;
+      const accion = undoRedoAction(e);
+      if (!accion) return;
       e.preventDefault();
-      if (key === 'z') layout.undo();
-      else if (key === 'y') layout.redo();
+      if (accion === 'undo') layout.undo();
+      else layout.redo();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1221,6 +1221,9 @@ export default function App() {
         assignmentsFront: work.assignmentsFront || [],
         assignmentsBack: work.assignmentsBack || [],
         minPages: work.minPages ?? 1,
+        // "Tamaño de hoja" elegido en la pestaña (null = el de la plantilla).
+        // Antes no se guardaba y al reabrir el trabajo se perdía.
+        customPaper: tab.customPaper ?? null,
       },
     };
   };
@@ -1277,8 +1280,25 @@ export default function App() {
   const persistJobAs = async (defaultName, { closeAfterId, tabId = activeTabId } = {}) => {
     const armado = await buildJobPayloadFor(tabId, defaultName);
     if (!armado) return false;
-    const r = await window.printlayout.jobs.saveAs(armado.payload, defaultName);
-    if (r?.canceled) return false;
+    // Primero se elige DÓNDE y recién después se escribe: si ese archivo ya está
+    // abierto en OTRA pestaña, guardar encima dejaba las dos apuntando al mismo
+    // .pljob (al guardar en una se pisaba lo de la otra). Ahí no se guarda.
+    const elegido = await window.printlayout.jobs.pickSavePath(defaultName);
+    if (elegido?.canceled) return false;
+    if (!elegido?.ok || !elegido.path) {
+      setToast({ kind: 'error', text: `No se pudo guardar: ${elegido?.error ?? 'error'}` });
+      return false;
+    }
+    const otra = choqueGuardarComo(tabs, tabId, elegido.path);
+    if (otra) {
+      dbg(`[save] Guardar como: "${elegido.path}" ya está abierto en la pestaña ${otra.id} → no se guarda`);
+      setToast({
+        kind: 'error',
+        text: `“${otra.name || 'Ese archivo'}” ya está abierto en otra pestaña: no se guardó encima. Elegí otro nombre, o cerrá esa pestaña y volvé a guardar.`,
+      });
+      return false;
+    }
+    const r = await window.printlayout.jobs.saveToPath(elegido.path, armado.payload);
     if (!r?.ok) {
       setToast({ kind: 'error', text: `No se pudo guardar: ${r?.error ?? 'error'}` });
       return false;
@@ -1330,6 +1350,15 @@ export default function App() {
 
   const performOpenJob = async (jobId) => {
     setJobsListOpen(false);
+    // Ya abierto en una pestaña: vamos a esa (como el botón Abrir). Abrirlo otra
+    // vez dejaba dos pestañas del mismo trabajo y al guardar una pisaba la otra.
+    const yaAbierta = pestanaConJobId(tabs, jobId);
+    if (yaAbierta) {
+      dbg(`[open] lista: jobId=${jobId} ya estaba abierto → voy a la pestaña ${yaAbierta.id}`);
+      switchTab(yaAbierta.id);
+      setToast({ kind: 'info', text: `“${yaAbierta.name || 'Ese trabajo'}” ya estaba abierto.` });
+      return;
+    }
     const job = await loadJobFromDisk(jobId);
     if (!job) {
       setToast({ kind: 'error', text: 'No se pudo leer el trabajo.' });
@@ -1346,6 +1375,7 @@ export default function App() {
       name: job.name,
       jobId: job.id,
       forceNew: true,
+      customPaper: customPaperAlAbrir(job),
       initialLayout: {
         images: job.images || [],
         assignmentsFront: job.assignmentsFront || [],
@@ -1356,7 +1386,8 @@ export default function App() {
   };
 
   const handleOpenJob = (jobId) => {
-    // Cada abrir = tab nueva. No hace falta confirmar dirty (no pisamos nada).
+    // Tab nueva (o la que ya lo tenía abierto). No hace falta confirmar dirty
+    // (no pisamos nada).
     performOpenJob(jobId);
   };
 
@@ -1388,6 +1419,7 @@ export default function App() {
     const newTabId = openInTab(job.template, {
       name: job.name || baseName,
       forceNew: true,
+      customPaper: customPaperAlAbrir(job),
       initialLayout: {
         images: job.images || [],
         assignmentsFront: job.assignmentsFront || [],
@@ -1429,6 +1461,7 @@ export default function App() {
     const newTabId = openInTab(job.template, {
       name: job.name || baseName,
       forceNew: true,
+      customPaper: customPaperAlAbrir(job),
       initialLayout: {
         images: job.images || [],
         assignmentsFront: job.assignmentsFront || [],
