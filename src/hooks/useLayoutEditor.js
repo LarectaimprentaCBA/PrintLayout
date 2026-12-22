@@ -6,6 +6,8 @@ import {
 } from '../lib/templates.js';
 import { distributeEvenly } from '../lib/grid.js';
 import { dbg } from '../lib/debugLog.js';
+import { fitSheetsToMinPages } from '../lib/sheetPages.js';
+import { registerPendingSave } from '../lib/pendingSaves.js';
 import {
   decideAutosave,
   isValidDiskState,
@@ -35,7 +37,16 @@ const SAVE_DEBOUNCE_MS = 800;
 // las hojas, y las hojas crecen dinamicamente al cargar mas imagenes.
 //
 // La cara activa la decide quien consume el hook (App.jsx) via `face`.
-export function useLayoutEditor(template, face = 'front') {
+//
+// options.onHistoryTag(tag, 'undo' | 'redo'): algunas acciones dejan una "nota"
+// en su paso del historial (ej. "Quitar hoja" anota el texto de la etiqueta que
+// sacó). Al deshacer / rehacer ESE paso se avisa, para que quien lo hizo arregle
+// lo que vive fuera del editor (el texto vive en la plantilla de la pestaña).
+export function useLayoutEditor(template, face = 'front', options = {}) {
+  const onHistoryTagRef = useRef(null);
+  onHistoryTagRef.current = typeof options?.onHistoryTag === 'function' ? options.onHistoryTag : null;
+  // Nota para el PRÓXIMO paso que entre al historial (la deja removePage).
+  const pendingTagRef = useRef(null);
   const [images, setImages] = useState([]);
   const [assignmentsFront, setAssignmentsFront] = useState([]);
   const [assignmentsBack, setAssignmentsBack] = useState([]);
@@ -287,7 +298,7 @@ export function useLayoutEditor(template, face = 'front') {
         return;
       }
       dbg(`[ws] save ${tplId} images=${payload.images.length} front=${payload.assignmentsFront.filter((x) => x != null).length} minPages=${payload.minPages}`);
-      api.save(tplId, payload).then(() => {
+      return api.save(tplId, payload).then(() => {
         if (!diskTemplatesRef.current.has(tplId)) {
           diskTemplatesRef.current.add(tplId);
           bumpHistoryTick();
@@ -306,18 +317,20 @@ export function useLayoutEditor(template, face = 'front') {
 
   // Al cerrar la app (Salir / instalar update) el renderer se descarga y el
   // timer de 800 ms no llega a correr: el último cambio se guarda en el
-  // momento. NO se cancela el cierre (no se toca returnValue).
+  // momento. NO se cancela el cierre (no se toca returnValue). También lo puede
+  // pedir el proceso principal antes de cerrar (ver lib/pendingSaves.js).
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.addEventListener) return undefined;
+    if (typeof window === 'undefined' || !window) return undefined;
     const alCerrar = () => {
       const p = pendingSaveRef.current;
-      if (!p) return;
+      if (!p) return undefined;
       pendingSaveRef.current = null;
       if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
-      p.run();
+      return p.run();
     };
-    window.addEventListener('beforeunload', alCerrar);
-    return () => window.removeEventListener('beforeunload', alCerrar);
+    const quitar = registerPendingSave(alCerrar);
+    window.addEventListener?.('beforeunload', alCerrar);
+    return () => { quitar(); window.removeEventListener?.('beforeunload', alCerrar); };
   }, []);
 
   // Snapshot effect: empuja al historial cuando cambia el estado por accion
@@ -327,8 +340,11 @@ export function useLayoutEditor(template, face = 'front') {
     const wasSkip = skipNextSnapshotRef.current;
     skipNextSnapshotRef.current = false;
 
+    const tag = pendingTagRef.current;
+    pendingTagRef.current = null;
     if (!wasSkip) {
       const snapshot = { images, assignmentsFront, assignmentsBack, minPages };
+      if (tag) snapshot.tag = tag;
       const truncated = historyRef.current.slice(0, historyIndexRef.current + 1);
       truncated.push(snapshot);
       if (truncated.length > HISTORY_LIMIT) {
@@ -356,6 +372,7 @@ export function useLayoutEditor(template, face = 'front') {
 
   const undo = useCallback(() => {
     if (historyIndexRef.current <= 0) return;
+    const deshecho = historyRef.current[historyIndexRef.current];
     historyIndexRef.current -= 1;
     const snap = historyRef.current[historyIndexRef.current];
     skipNextSnapshotRef.current = true;
@@ -365,6 +382,7 @@ export function useLayoutEditor(template, face = 'front') {
     setMinPagesState(snap.minPages);
     setSelectedCell(null);
     bumpHistoryTick();
+    if (deshecho?.tag) onHistoryTagRef.current?.(deshecho.tag, 'undo');
   }, [bumpHistoryTick]);
 
   const redo = useCallback(() => {
@@ -378,6 +396,7 @@ export function useLayoutEditor(template, face = 'front') {
     setMinPagesState(snap.minPages);
     setSelectedCell(null);
     bumpHistoryTick();
+    if (snap?.tag) onHistoryTagRef.current?.(snap.tag, 'redo');
   }, [bumpHistoryTick]);
 
   // Limpia el trabajo de la plantilla actual: vuelve a estado vacio, borra
@@ -564,8 +583,13 @@ export function useLayoutEditor(template, face = 'front') {
   // re-creacion del callback.
   const applyMutationRef = useRef(applyMutation);
   useEffect(() => { applyMutationRef.current = applyMutation; }, [applyMutation]);
-  // Este effect existe para reaccionar cuando el USUARIO cambia "Hojas"
-  // (minPages) en la MISMA pestaña. PERO sus deps incluyen cellsPerPage, que
+  // Este effect existía para reaccionar cuando el USUARIO cambia "Hojas"
+  // (minPages) en la MISMA pestaña. Ahora eso lo hace setMinPages en el mismo
+  // paso (un solo paso de deshacer; ver lib/sheetPages.js): correrlo después
+  // agregaba un SEGUNDO paso, cortaba el rehacer al deshacer un cambio de Hojas
+  // y marcaba "sin guardar" un trabajo recién abierto con Hojas > 1 (M4.10b).
+  // Queda solo para cuando cambian los casilleros por hoja en la MISMA pestaña.
+  // Sus deps incluyen cellsPerPage, que
   // también cambia en un CAMBIO DE PESTAÑA. Si corría applyMutation en un
   // switch, leía `assignmentsFrontRef.current` — que va UN RENDER ATRÁS del
   // setAssignmentsFront que hizo el layoutEffect al montar el template nuevo, o
@@ -582,14 +606,27 @@ export function useLayoutEditor(template, face = 'front') {
     const sameTemplate = minPagesEffectTplRef.current === tpl;
     minPagesEffectTplRef.current = tpl;
     if (isMultiPage || cellsPerPage === 0) return;
-    if (!sameTemplate) return; // fue un switch de pestaña, no un cambio de "Hojas"
+    if (!sameTemplate) return; // fue un switch de pestaña, no un cambio de casilleros
     applyMutationRef.current((arr) => arr);
-  }, [minPages, isMultiPage, cellsPerPage]);
+  }, [isMultiPage, cellsPerPage]);
 
+  // "Hojas": cambia el piso Y acomoda frente/dorso en el mismo paso (así queda
+  // UN solo paso en el deshacer).
+  const minPagesRef = useRef(minPages);
+  minPagesRef.current = minPages;
   const setMinPages = useCallback((n) => {
     const v = Math.max(1, Math.floor(Number(n) || 1));
+    if (v === minPagesRef.current) return;
+    if (!isMultiPage && cellsPerPage > 0) {
+      const [f, b] = fitSheetsToMinPages(assignmentsFrontRef.current, assignmentsBackRef.current, cellsPerPage, v);
+      assignmentsFrontRef.current = f;
+      assignmentsBackRef.current = b;
+      setAssignmentsFront(f);
+      setAssignmentsBack(b);
+    }
+    minPagesRef.current = v;
     setMinPagesState(v);
-  }, []);
+  }, [isMultiPage, cellsPerPage]);
 
   // Hojas enteras (solo grillas, donde todas las hojas tienen los mismos
   // casilleros). Las usa el "Texto en la etiqueta": cada hoja repite el mismo
@@ -621,7 +658,8 @@ export function useLayoutEditor(template, face = 'front') {
     return true;
   }, [isMultiPage, cellsPerPage, paginasParejas]);
 
-  const removePage = useCallback((pageIdx) => {
+  // `tag`: nota que viaja con este paso del historial (ver options.onHistoryTag).
+  const removePage = useCallback((pageIdx, tag = null) => {
     if (isMultiPage || cellsPerPage === 0) return false;
     const { pages, front, back } = paginasParejas();
     const idx = Math.floor(Number(pageIdx));
@@ -629,6 +667,7 @@ export function useLayoutEditor(template, face = 'front') {
     const a = idx * cellsPerPage;
     const nextFront = front.slice(0, a).concat(front.slice(a + cellsPerPage));
     const nextBack = back.slice(0, a).concat(back.slice(a + cellsPerPage));
+    if (tag) pendingTagRef.current = tag;
     assignmentsFrontRef.current = nextFront;
     assignmentsBackRef.current = nextBack;
     setAssignmentsFront(nextFront);
@@ -1022,9 +1061,16 @@ export function useLayoutEditor(template, face = 'front') {
     minPages: jobMinPages,
   } = {}) => {
     const safeImages = Array.isArray(jobImages) ? jobImages : [];
-    const safeFront = Array.isArray(jobFront) ? jobFront : [];
-    const safeBack = Array.isArray(jobBack) ? jobBack : [];
+    let safeFront = Array.isArray(jobFront) ? jobFront : [];
+    let safeBack = Array.isArray(jobBack) ? jobBack : [];
     const safeMin = Math.max(1, Math.floor(Number(jobMinPages) || 1));
+    // Con "Hojas" > 1 las hojas pedidas entran ya armadas (vacías si hace falta).
+    // Antes las completaba un paso aparte que contaba como cambio del usuario:
+    // el trabajo quedaba "sin guardar" apenas se abría (M4.10b). Solo se agrega,
+    // no se saca nada.
+    if (safeMin > 1 && !isMultiPage && cellsPerPage > 0) {
+      [safeFront, safeBack] = fitSheetsToMinPages(safeFront, safeBack, cellsPerPage, safeMin, { compact: false });
+    }
     dbg(`[layout] loadFromJob → tpl=${lastTemplateIdRef.current ?? '-'} images=${safeImages.length} front=${safeFront.filter((x) => x != null).length}`);
     skipNextSnapshotRef.current = true;
     setImages(safeImages);
@@ -1040,7 +1086,13 @@ export function useLayoutEditor(template, face = 'front') {
     }];
     historyIndexRef.current = 0;
     bumpHistoryTick();
-  }, [bumpHistoryTick]);
+  }, [bumpHistoryTick, isMultiPage, cellsPerPage]);
+
+  // ¿La plantilla `tplId` es la que el editor tiene en pantalla AHORA? Lo que
+  // tarda (leer archivos, girar fotos) pregunta esto antes de poner lo cargado:
+  // si mientras tanto se cambió de pestaña, las imágenes caían en la otra
+  // (auditoría M9.7 / M6.2 / M4.5).
+  const isCurrentTemplate = useCallback((tplId) => !!tplId && tplId === lastTemplateIdRef.current, []);
 
   const clearAll = useCallback(() => {
     setImages([]);
@@ -1092,6 +1144,7 @@ export function useLayoutEditor(template, face = 'front') {
     resetCurrentTemplateWork,
     templatesWithWork,
     workOf,
+    isCurrentTemplate,
     mutationTick,
     loadFromJob,
   };

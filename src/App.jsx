@@ -45,7 +45,7 @@ import JobsListModal from './components/JobsListModal.jsx';
 import NewTabModal from './components/NewTabModal.jsx';
 import TemplatesManagerModal from './components/TemplatesManagerModal.jsx';
 import AdaptSheetModal from './components/AdaptSheetModal.jsx';
-import { scaleTemplateToSheet } from './lib/templateResize.js';
+import { scaleTemplateToSheet, canAdaptSheet } from './lib/templateResize.js';
 import RotulosManagerModal from './components/RotulosManagerModal.jsx';
 import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
@@ -96,12 +96,17 @@ import {
   cutsForPage,
   cutIdForPage,
   cutPageCount,
+  safetyMm,
 } from './lib/templates.js';
 import {
   isTagSheet, buildTagCuts, checkTagSheet, tagSheetInfo, normTagHole,
   upgradeTagSheet, withBackLayout,
 } from './lib/tagSheets.js';
-import { withNewSheet, withoutSheet, sheetOf } from './lib/labelText.js';
+import { withNewSheet, withoutSheet, withSheetAt, sheetOf } from './lib/labelText.js';
+import { applyToTab, TAB_CHANGED_TEXT } from './lib/tabGuard.js';
+import { windowOpen } from './lib/modalOpen.js';
+import { cutSyncKey, cutSyncShouldWrite } from './lib/cutSync.js';
+import { asUserChange } from './lib/tabDirty.js';
 import { plotterCutsForPage, normPerforations } from './lib/perforations.js';
 import { generateCuts, generateCutsPerCell, generateCutsWithTroquel, cellsToLinearCuts, cellsToSerpentineCircleCuts, cutsForGridMode, troquelCutForCell } from './lib/grid.js';
 import { buildOrderJobs } from './intake/buildOrderJob.js';
@@ -366,7 +371,18 @@ export default function App() {
     [activeTab, templates, update, updateActiveTab],
   );
 
-  const layout = useLayoutEditor(selected, viewingFace);
+  // Notas del historial (ver useLayoutEditor options.onHistoryTag): el handler
+  // real se define más abajo (necesita updateActiveTab y el texto de etiqueta).
+  const historyTagRef = useRef(null);
+  const layout = useLayoutEditor(selected, viewingFace, {
+    onHistoryTag: (tag, dir) => historyTagRef.current?.(tag, dir),
+  });
+  // ¿La pestaña que pidió unas imágenes (tplId) sigue en pantalla? Si no, avisa
+  // y lo cargado NO se pone en la otra (ver lib/tabGuard.js).
+  const sigueEnPestana = (tplId) => applyToTab(
+    layout.isCurrentTemplate, tplId, null,
+    () => setToast({ kind: 'error', text: TAB_CHANGED_TEXT }),
+  );
 
   // Si la plantilla deja de ser doble-faz, volvemos al frente.
   useEffect(() => {
@@ -395,7 +411,7 @@ export default function App() {
   const [printing, setPrinting] = useState(false);
   const [saveTemplatePrompt, setSaveTemplatePrompt] = useState(null); // template temporal | null
   const [printPrompt, setPrintPrompt] = useState(null); // { face } | null
-  const [exportMarksPrompt, setExportMarksPrompt] = useState(false); // pregunta marcas al exportar
+  const [exportMarksPrompt, setExportMarksPrompt] = useState(false); // false | { tabId } (pregunta marcas al exportar)
   const [publishMazoPrompt, setPublishMazoPrompt] = useState(null); // { previewUrl } | null (publicar mazo a busca2)
   const [publishingMazo, setPublishingMazo] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -941,7 +957,7 @@ export default function App() {
         setToast({ kind: 'error', text: 'Cambiaste de pestaña mientras se rehacían las cartas: el fondo no se aplicó. Volvé a la pestaña del mazo y elegilo de nuevo.' });
         return;
       }
-      updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true } });
+      updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true }, isDirty: true });
       layout.loadFromJob({
         images: spec.images,
         assignmentsFront: spec.assignmentsFront,
@@ -1006,7 +1022,7 @@ export default function App() {
         setToast({ kind: 'error', text: 'Cambiaste de pestaña mientras se rehacían las cartas: la caja no se aplicó. Volvé a la pestaña del mazo y elegila de nuevo.' });
         return;
       }
-      updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true } });
+      updateActiveTab({ template: { ...spec.template, id: tpl.id, temporal: true, tabBacked: true }, isDirty: true });
       layout.loadFromJob({
         images: spec.images,
         assignmentsFront: spec.assignmentsFront,
@@ -1062,6 +1078,9 @@ export default function App() {
       if (t && typeof t.closest === 'function' && t.closest(SELECTOR)) return;
       const active = document.activeElement;
       if (active && typeof active.matches === 'function' && active.matches(SELECTOR)) return;
+      // Con una ventana abierta encima, Supr es de esa ventana: no borra el
+      // casillero elegido de atrás (m9.12).
+      if (windowOpen()) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         layout.clearCell(layout.selectedCell);
@@ -1089,6 +1108,10 @@ export default function App() {
       if (t && typeof t.closest === 'function' && t.closest(SELECTOR)) return;
       const active = document.activeElement;
       if (active && typeof active.matches === 'function' && active.matches(SELECTOR)) return;
+      // Con una ventana abierta encima (imprimir, editor, avisos…) no se cierra
+      // ni se cambia de pestaña, ni se guarda/abre por atajo: se terminaba
+      // imprimiendo o guardando otro trabajo (m9.12).
+      if (windowOpen()) { e.preventDefault(); return; }
       if (key === 's') {
         e.preventDefault();
         if (!selected) return;
@@ -1490,7 +1513,7 @@ export default function App() {
         setToast({ kind: 'error', text: 'Las marcas de esta plantilla vienen en el PDF: el margen no puede ser 0.' });
         return;
       }
-      updateActiveTab((tab) => (tab.template ? { template: { ...tab.template, markMarginMm: v } } : {}));
+      updateActiveTab((tab) => (tab.template ? { template: { ...tab.template, markMarginMm: v }, isDirty: true } : {}));
       return;
     }
     if (tocaCorte) {
@@ -1512,7 +1535,9 @@ export default function App() {
           + '¿Cambiar el corte?',
         )) return;
     }
-    updateActiveTab((tab) => {
+    // Todo cambio de acá es del usuario: la pestaña queda "sin guardar" (M9.8).
+    updateActiveTab((tab) => asUserChange(cambiarPlantilla(tab)));
+    function cambiarPlantilla(tab) {
       const next = { ...tab.template, ...updates };
       if (tocaCorte && cutComesFromPdf(tab.template) && !tab.template.corteDelPdf) {
         const guardado = { cutId: tab.template.cutId };
@@ -1556,7 +1581,7 @@ export default function App() {
       next.cortes = r.cortes;
       next.cortesPorPagina = r.cortesPorPagina;
       return { template: next };
-    });
+    }
   };
 
   // "Volver al corte del PDF": deshace los cambios de Forma/Margen en una
@@ -1569,7 +1594,7 @@ export default function App() {
       const next = { ...rest };
       for (const k of PDF_CUT_KEYS) next[k] = corteDelPdf[k];
       if (corteDelPdf.cutId) { next.cutId = corteDelPdf.cutId; next.cutIdManual = false; }
-      return { template: next };
+      return { template: next, isDirty: true };
     });
   };
 
@@ -1669,11 +1694,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, templates, templatesLoading, qrConfig, activeTab?.customPaper]);
 
-  const handlePatchActiveTemplate = (updates) => {
+  // { dirty: false } = cambio automático (el contorno que se recalcula solo):
+  // no marca "sin guardar". Lo demás lo pide el usuario y sí marca (M9.8).
+  const handlePatchActiveTemplate = (updates, { dirty = true } = {}) => {
     if (!activeTab?.template) return;
-    updateActiveTab((tab) =>
-      tab.template ? { template: { ...tab.template, ...updates } } : {},
-    );
+    updateActiveTab((tab) => {
+      if (!tab.template) return {};
+      const r = { template: { ...tab.template, ...updates } };
+      return dirty ? asUserChange(r) : r;
+    });
   };
 
   // Cambia el fit de toda la hoja guardándolo en la plantilla de la pestaña.
@@ -1733,7 +1762,7 @@ export default function App() {
     const nextCutId = followName
       ? deriveCutId({ name: trimmed, sourceTemplateId: template.sourceTemplateId }).cutId
       : null;
-    updateActiveTab((tab) => ({
+    updateActiveTab((tab) => asUserChange({
       template: tab.template
         ? {
             ...tab.template,
@@ -1933,6 +1962,7 @@ export default function App() {
 
   const handlePasteImage = async (files = []) => {
     if (!selected || selected.freeSheet) return false;
+    const tplId = selected.id; // la pestaña donde se pegó (leer tarda)
     const deAfuera = files.length > 0 && !(clipboardImage() && await isOwnClipboard());
     const clip = deAfuera ? null : clipboardImage();
     if (!clip && !deAfuera) {
@@ -1947,11 +1977,12 @@ export default function App() {
       if (deAfuera) {
         const nuevas = await readFilesToImages(files);
         if (!nuevas.length) return true;
+        if (!sigueEnPestana(tplId)) return true;
         if (nuevas.length === 1 && layout.selectedCell !== null && !isTagSheet(selected)) {
           layout.addImageToCell(layout.selectedCell, withFrameFit(selected, nuevas[0]));
           setToast({ kind: 'success', text: 'Imagen pegada en el casillero elegido.' });
         } else {
-          await handleAddImages(nuevas);
+          await handleAddImages(nuevas, { tplId });
         }
         return true;
       }
@@ -1963,12 +1994,14 @@ export default function App() {
           if (una.textoFoto && !puedeLlevarTexto(selected, una)) delete una.textoFoto;
           varias.push(una);
         }
+        if (!sigueEnPestana(tplId)) return true;
         layout.addImages(varias);
         setToast({ kind: 'success', text: `${varias.length} imágenes pegadas.` });
         return true;
       }
       const copia = await bakedImage(clip);
       if (!copia) return false;
+      if (!sigueEnPestana(tplId)) return true;
       // Con marco entra en "Rellenar", como cualquier foto cargada a mano. El texto
       // de un pedido web viaja solo si esta hoja puede dibujarlo.
       const img = withFrameFit(selected, copia);
@@ -1976,7 +2009,7 @@ export default function App() {
       if (sinTexto) delete img.textoFoto;
       const nota = sinTexto ? ' El texto de abajo no se copia a esta hoja.' : '';
       if (isTagSheet(selected)) {
-        await handleAddImages([img]); // en los tags la imagen es el logo del dorso
+        await handleAddImages([img], { tplId }); // en los tags la imagen es el logo del dorso
       } else if (layout.selectedCell !== null) {
         layout.addImageToCell(layout.selectedCell, img);
         setToast({ kind: 'success', text: `Imagen pegada en el casillero elegido.${nota}` });
@@ -2050,6 +2083,10 @@ export default function App() {
   // Un PDF "armado" (varias tarjetas en una hoja, de Corel o Canva) puede entrar
   // con cada pieza suelta, en su lugar: se pregunta (ver pdfPieces.js).
   const handleFreeSheetAddFiles = async (files) => {
+    // La hoja donde se soltaron (leer y separar piezas tarda). Si al terminar ya
+    // es otra, no se suman: antes las imágenes iban a la otra pestaña y en esta
+    // quedaba "falta la imagen" (el PDF las salteaba sin avisar).
+    const tplId = selected?.id;
     try {
       const loaded = [];
       const separadas = []; // [{ pagina, ids: [imageId por pieza] }]
@@ -2071,6 +2108,7 @@ export default function App() {
         loaded.push(...await readFilesToImages([file], { pdfRealSize: true }));
       }
       if (!loaded.length) return [];
+      if (!sigueEnPestana(tplId)) return [];
       layout.addToPool(loaded);
       // Dónde cae cada pieza (depende del papel de la hoja: lo pide la hoja).
       if (separadas.length) {
@@ -2481,6 +2519,7 @@ export default function App() {
 
   const submitPdfExtract = async (chosen) => {
     const ctx = pdfExtract;
+    const tplId = selected?.id; // la pestaña donde se eligieron (leerlas tarda)
     setPdfExtract(null);
     const dest = pdfExtractDest;
     const pending = pdfExtractPending;
@@ -2585,7 +2624,9 @@ export default function App() {
         setToast({ kind: 'error', text: 'Las imágenes extraídas no se pudieron cargar.' });
         return;
       }
-      await handleAddImages(loaded);
+      if (!sigueEnPestana(tplId)) return;
+      await handleAddImages(loaded, { tplId });
+      if (!layout.isCurrentTemplate(tplId)) return; // el aviso ya salió
       setToast({
         kind: 'success',
         text: `${loaded.length} imagen${loaded.length === 1 ? '' : 'es'} importada${loaded.length === 1 ? '' : 's'} desde el PDF.`,
@@ -2633,6 +2674,7 @@ export default function App() {
   // El corte queda por PDF (esta hoja), y las imágenes quedan editables.
   const submitPdfExtractPose = async (plan) => {
     const ctx = pdfExtract;
+    const tplId = selected?.id; // la pestaña donde se posa (cargar tarda)
     setPdfExtract(null);
     setPdfExtractDest(null);
     setPdfExtractPending([]);
@@ -2688,6 +2730,9 @@ export default function App() {
         return;
       }
       const added = cards.length;
+      // Si se cambió de pestaña mientras se cargaban, no se posa en la otra
+      // (reemplazaba sus imágenes por las de este mazo).
+      if (!sigueEnPestana(tplId)) return;
       // AGREGAR al mazo (no reemplaza) APROVECHANDO EL ESPACIO LIBRE: el lote
       // nuevo llena las celdas que quedaron libres y recién ahí abre hojas.
       const res = layout.appendFrontBackPairs(cards);
@@ -3417,6 +3462,9 @@ export default function App() {
             contourAppliedContentSig: contourContentSig ?? undefined,
             contourAppliedMapSig: contourMapSig,
           },
+        // El contorno se recalcula solo (al abrir, al cambiar fotos): eso no es
+        // un cambio del usuario. Lo que lo provocó ya marcó "sin guardar".
+        { dirty: false },
       );
     } catch (err) {
       console.error('Calcular contornos falló', err);
@@ -4456,8 +4504,9 @@ export default function App() {
   const handleCellPickerChange = async (e) => {
     const files = e.target.files;
     if (files && files.length > 0 && pendingCellRef.current !== null) {
+      const tplId = selected?.id;
       const loaded = await readImageFiles(files);
-      if (loaded.length > 0) {
+      if (loaded.length > 0 && sigueEnPestana(tplId)) {
         layout.addImageToCell(pendingCellRef.current, withFrameFit(selected, loaded[0]));
         layout.setSelectedCell(pendingCellRef.current);
       }
@@ -4596,12 +4645,31 @@ export default function App() {
     if (n <= 1) return;
     const escrito = sheetOf(selected?.labelText, i).text.trim();
     if (!window.confirm(`¿Quitar la hoja ${i + 1}${escrito ? ` ("${escrito.replace(/\s+/g, ' ')}")` : ''}?`)) return;
-    if (!layout.removePage(i)) return;
+    // El texto que se saca viaja con el paso del deshacer: Ctrl+Z devuelve la
+    // hoja CON su texto (antes volvía vacía y los textos quedaban corridos).
+    const guardada = selected?.labelText?.sheets?.[i] ?? null;
+    if (!layout.removePage(i, { kind: 'labelSheetRemoved', idx: i, sheet: guardada })) return;
     updateActiveTab((tab) => (tab.template?.labelText
       ? { template: { ...tab.template, labelText: withoutSheet(tab.template.labelText, i) }, isDirty: true }
       : {}));
     if (currentPage >= n - 1) setCurrentPage(Math.max(0, n - 2));
     else if (currentPage > i) setCurrentPage(currentPage - 1);
+  };
+  // Ctrl+Z / Ctrl+Y de un "Quitar hoja": el texto de esa hoja vuelve a su lugar
+  // (o se vuelve a sacar).
+  historyTagRef.current = (tag, dir) => {
+    if (tag?.kind !== 'labelSheetRemoved' || !tag.sheet) return;
+    updateActiveTab((tab) => (tab.template?.labelText
+      ? {
+        template: {
+          ...tab.template,
+          labelText: dir === 'undo'
+            ? withSheetAt(tab.template.labelText, tag.idx, tag.sheet)
+            : withoutSheet(tab.template.labelText, tag.idx),
+        },
+        isDirty: true,
+      }
+      : {}));
   };
   // Solo en grillas (todas las hojas con los mismos casilleros). No en planchas
   // de tags, mazos, ni plantillas de PDF con hojas fijas.
@@ -4644,11 +4712,15 @@ export default function App() {
     });
   };
 
-  const handleAddImages = async (loadedImages) => {
+  // opts.tplId: plantilla de la pestaña que pidió las imágenes (se anota ANTES
+  // de leer los archivos). Si mientras se leían/giraban se cambió de pestaña, no
+  // se ponen en la que quedó en pantalla (ver lib/tabGuard.js).
+  const handleAddImages = async (loadedImages, { tplId = selected?.id } = {}) => {
     if (!selected) {
       layout.addImages(loadedImages);
       return;
     }
+    if (!sigueEnPestana(tplId)) return;
     if (isTagSheet(selected)) {
       const ok = handleSetTagLogo(loadedImages[0]);
       setToast(ok
@@ -4667,6 +4739,7 @@ export default function App() {
       processed.push(withFrameFit(selected, out));
       if (rotated) rotatedCount++;
     }
+    if (!sigueEnPestana(tplId)) return;
     layout.addImages(processed);
     if (rotatedCount > 0) {
       setToast({
@@ -4806,7 +4879,7 @@ export default function App() {
     // Si la plantilla tiene marcas generadas, preguntamos con/sin marcas.
     // Si no, exportamos directo (sin fricción).
     if (selectedHasGeneratedMarks) {
-      setExportMarksPrompt(true);
+      setExportMarksPrompt({ tabId: activeTabId });
       return;
     }
     doExport(true);
@@ -5025,7 +5098,7 @@ export default function App() {
         setToast({ kind: 'error', text: 'La hoja está vacía: agregá alguna imagen.' });
         return;
       }
-      setPrintPrompt({ face: 'front' });
+      setPrintPrompt({ face: 'front', tabId: activeTabId });
       return;
     }
     // Plancha de tags: el arte del frente y del dorso es fijo, así que siempre hay
@@ -5037,8 +5110,25 @@ export default function App() {
       });
       return;
     }
-    setPrintPrompt({ face });
+    // Se anota la pestaña: imprimir es SIEMPRE de la que abrió la ventana.
+    setPrintPrompt({ face, tabId: activeTabId });
   };
+
+  // Si mientras está abierta la ventana de imprimir (o la pregunta de exportar)
+  // la pantalla pasa a otra pestaña (ej. un pedido web que abre la suya), se
+  // cierra con aviso: al confirmar se imprimía la pestaña que quedó adelante,
+  // no la que la abrió (auditoría M9.7).
+  useEffect(() => {
+    const cambio = (p) => p && p.tabId && p.tabId !== activeTabId;
+    if (cambio(printPrompt)) {
+      setPrintPrompt(null);
+      setToast({ kind: 'error', text: 'La pantalla pasó a otra pestaña: se cerró la ventana de imprimir para no imprimir otro trabajo. Volvé a abrirla desde la pestaña que querés imprimir.' });
+    }
+    if (cambio(exportMarksPrompt)) {
+      setExportMarksPrompt(false);
+      setToast({ kind: 'error', text: 'La pantalla pasó a otra pestaña: no se exportó. Volvé a exportar desde la pestaña que querés.' });
+    }
+  }, [activeTabId, printPrompt, exportMarksPrompt]);
 
   // IO puro para escribir <cutId>.plt en la carpeta del server QR, SIN tocar
   // estado de UI (toast/cutting). Lo usa el guardado automático al imprimir.
@@ -5142,10 +5232,9 @@ export default function App() {
     const sig = JSON.stringify(selected.cortes || [])
       + JSON.stringify(selected.cortesPorPagina || null)
       + (selected.perforaciones ? JSON.stringify(selected.perforaciones) : '');
-    const seen = cutSyncSeenRef.current;
-    if (seen[id] === undefined) { seen[id] = sig; return; } // primer valor: no reescribir
-    if (seen[id] === sig) return;                            // sin cambios reales
-    seen[id] = sig;
+    // Recordado por PESTAÑA + nombre (ver lib/cutSync.js): cambiar entre dos
+    // pestañas con el mismo nombre de corte ya no reescribe el .plt (M9.11).
+    if (!cutSyncShouldWrite(cutSyncSeenRef.current, cutSyncKey(selected), sig)) return;
     if (cutSyncTimerRef.current) clearTimeout(cutSyncTimerRef.current);
     cutSyncTimerRef.current = setTimeout(() => {
       saveCutToQrFolder()
@@ -5159,6 +5248,10 @@ export default function App() {
     const prompt = printPrompt;
     setPrintPrompt(null);
     if (!prompt || !selected) return;
+    if (prompt.tabId && prompt.tabId !== activeTabIdRef.current) {
+      setToast({ kind: 'error', text: 'La pantalla pasó a otra pestaña: no se imprimió. Volvé a imprimir desde la pestaña que querés.' });
+      return;
+    }
     const face = prompt.face;
     const isBack = face === 'back';
     const assignments = isBack ? layout.assignmentsBack : layout.assignmentsFront;
@@ -5782,7 +5875,9 @@ export default function App() {
             onChangeMinPages={layout.setMinPages}
             onShare={handleShare}
             onRenameTemplate={handleRenameTemplate}
-            onAdaptSheet={selected && !selected.temporal ? () => setAdaptSheetOpen(true) : undefined}
+            onAdaptSheet={canAdaptSheet(selected, { isSticker: isStickerSheet(selected), isTag: isTagSheet(selected) })
+              ? () => setAdaptSheetOpen(true)
+              : undefined}
             onSetCategoria={handleSetCategoria}
             categoriasList={categoriasList}
             onEditMargin={handleEditMargin}
@@ -5831,7 +5926,9 @@ export default function App() {
             onRemoveImage={layout.removeImage}
             onClearCell={layout.clearCell}
             onClearAll={layout.clearAll}
-            onAddImageToCell={layout.addImageToCell}
+            onAddImageToCell={(cellIdx, img, { tplId } = {}) => {
+              if (sigueEnPestana(tplId)) layout.addImageToCell(cellIdx, img);
+            }}
             onFillAll={(imageId) => {
               let start, count;
               if (fixedPageCount(selected) !== null) {
@@ -6252,7 +6349,7 @@ export default function App() {
         />
 
         <ConfirmModal
-          open={exportMarksPrompt}
+          open={!!exportMarksPrompt}
           title="Exportar PDF"
           message="¿Querés incluir las marcas de corte (las L de las esquinas que usa el plotter)?"
           actions={[
@@ -6529,14 +6626,13 @@ export default function App() {
                 });
               }}
               onClose={() => { setEditingImageId(null); setEditingCellIdx(null); }}
-              onTemplateSafetyChange={async (mm) => {
-                if (!selected || selected.temporal) return;
-                if (Math.abs((selected.safetyMm ?? 3) - mm) < 0.01) return;
-                try {
-                  await update({ ...selected, safetyMm: mm });
-                } catch (err) {
-                  console.warn('No se pudo guardar safetyMm:', err);
-                }
+              onTemplateSafetyChange={(mm) => {
+                // La zona segura se guarda en la plantilla de la PESTAÑA (viaja con
+                // el trabajo y con "Guardar plantilla"). Antes solo se guardaba si
+                // la plantilla no era de pestaña, y todas lo son: nunca se guardaba.
+                if (!selected || !(mm >= 0)) return;
+                if (Math.abs(safetyMm(selected) - mm) < 0.01) return;
+                handlePatchActiveTemplate({ safetyMm: mm });
               }}
             />
           );

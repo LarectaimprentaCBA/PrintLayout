@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { normalizeQrConfigNumbers } from '../lib/qrConfigForm.js';
 
 // Panel "Servidor de corte QR": esta PC hace de servidor para el corte por QR
 // del plotter (reemplaza al QRFileCut.exe). Muestra el estado de conexión en
@@ -69,11 +70,18 @@ export default function QrCutPanelModal({ open, onClose }) {
   const patch = (p) => setCfg((c) => ({ ...c, ...p }));
 
   const save = async () => {
+    // Números con coma ("10,5") o mal escritos: se convierten o se avisa, nunca
+    // se guarda el valor de fábrica diciendo "Guardado".
+    const norm = normalizeQrConfigNumbers(cfg);
+    if (!norm.ok) {
+      setFeedback({ kind: 'err', text: `${norm.error}. No se guardó.` });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
       const r = await api.setConfig({
-        ...cfg,
+        ...norm.cfg,
         plotterPort: Number(cfg.plotterPort) || 8080,
       });
       if (r?.ok) {

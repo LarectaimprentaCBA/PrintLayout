@@ -53,6 +53,11 @@ export function scaleTemplateToSheet(template, newWmm, newHmm) {
     cortes: scaleCortes(template.cortes, sx, sy),
     cortesDorso: scaleCortes(template.cortesDorso, sx, sy),
   };
+  // Corte propio de cada hoja (medidas múltiples, contorno de varias hojas):
+  // si no se escalaba, ESE (el que se imprime y se corta) quedaba con la hoja vieja.
+  if (Array.isArray(template.cortesPorPagina)) {
+    out.cortesPorPagina = template.cortesPorPagina.map((c) => scaleCortes(c, sx, sy));
+  }
   // Las líneas de troquelado están en mm de la hoja: acompañan el cambio.
   if (template.perforaciones) out.perforaciones = scalePerforations(template.perforaciones, sx, sy);
   // Las marcas de registro (inset en mm) acompañan el mismo encogido.
@@ -78,6 +83,18 @@ export function scaleTemplateToSheet(template, newWmm, newHmm) {
     });
   }
   return out;
+}
+
+// ¿Se ofrece "Adaptar…" (Medidas de la hoja) para esta pestaña? Desde que cada
+// pestaña lleva su copia de la plantilla (temporal), el botón pedía "no
+// temporal" y no aparecía NUNCA (auditoría M9.10). Lo que se adapta es una
+// plantilla GUARDADA (la pestaña viene de la lista): se crea otra en la lista,
+// la original queda de respaldo. No en las que tienen su propio armado y no se
+// escalan bien así: hoja en blanco, PDF de stickers, rótulos, tags, mazos.
+export function canAdaptSheet(t, { isSticker = false, isTag = false } = {}) {
+  if (!t || !t.sourceTemplateId) return false;
+  if (t.freeSheet || t.rotulos || t.dobble || t.stickers || isSticker || isTag) return false;
+  return Number(t.pageWidthMm) > 0 && Number(t.pageHeightMm) > 0;
 }
 
 // Factores de escala (para mostrar en la UI antes de aplicar).
