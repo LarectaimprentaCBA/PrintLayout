@@ -12,6 +12,14 @@ export function rotateFaces90CW(faces, oldWidth, oldHeight) {
   }));
 }
 
+// El punto de enfoque elegido a mano (x, y de 0 a 1, ver faceDetection.js
+// focalPoint) por la misma rotación 90 CW: lo que estaba a la izquierda queda
+// arriba. Sin punto (null) queda null.
+export function rotateFocalPoint90CW(fp) {
+  if (!fp || !Number.isFinite(fp.x) || !Number.isFinite(fp.y)) return fp ?? null;
+  return { ...fp, x: 1 - fp.y, y: fp.x };
+}
+
 import { carryPdfSourceRotated90 } from './pdfRegion.js';
 
 // Rota una imagen (dataUrl) 90 grados en sentido horario y devuelve

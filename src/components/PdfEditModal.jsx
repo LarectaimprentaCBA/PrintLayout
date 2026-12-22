@@ -8,6 +8,7 @@ import { rasterizePdfPagesAt } from '../lib/pdfPreview.js';
 import {
   buildEditedPdf, removePages, insertPagesAfter, movePagesBefore, shiftPages,
 } from '../lib/pdfEdit.js';
+import { pdfFileBytes } from '../lib/pdfUnlock.js';
 
 const THUMB_DPI = 48;
 
@@ -62,7 +63,9 @@ export default function PdfEditModal({ open, onClose }) {
 
   // Lee un PDF y devuelve sus páginas listas para la lista (con miniatura).
   const leerPdf = async (file, { nueva }) => {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    // Protegido con contraseña de dueño: se edita la copia destrabada (si no, el
+    // PDF guardado sale roto). El archivo del cliente no se toca.
+    const bytes = await pdfFileBytes(file);
     const id = `d${idRef.current++}`;
     const thumbs = await rasterizePdfPagesAt(bytes, {
       dpi: THUMB_DPI, format: 'image/jpeg', quality: 0.7,
@@ -80,6 +83,7 @@ export default function PdfEditModal({ open, onClose }) {
 
   const mensajeDeError = (file, err) => {
     const m = String(err?.message || err);
+    if (err?.code === 'PDF_CON_CLAVE') return m;
     if (/password/i.test(m)) return `"${file.name}" tiene contraseña: no se puede abrir.`;
     return `No se pudo leer "${file.name}": ${m}`;
   };

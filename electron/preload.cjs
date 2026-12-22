@@ -129,6 +129,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     renderRegions: (bytes, dpi) => ipcRenderer.invoke('pdf:render-regions', { bytes, dpi }),
     // Dónde está cada pieza de un PDF armado (tarjetas de Corel/Canva).
     splitPieces: (bytes) => ipcRenderer.invoke('pdf:split-pieces', { bytes }),
+    // Copia sin la protección de un PDF con contraseña de dueño (ver unlock_pdf.py).
+    unlock: (bytes) => ipcRenderer.invoke('pdf:unlock', { bytes }),
     readExtractedImage: (filePath) =>
       ipcRenderer.invoke('pdf:read-extracted-image', { path: filePath }),
     cleanupExtracted: (tmpDir) =>

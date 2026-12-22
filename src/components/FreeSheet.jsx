@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  freeSheetPapers, paperSize, paperIdOf, naturalSizeOf, placeNew, printQuality, scalePercent, isStretched,
+  freeSheetPapers, paperSize, paperIdOf, placeNew, printQuality, scalePercent, isStretched,
   snapLines, moveItem, resizeItem, setItemSize, setItemScale, restoreProportion,
   alignToPaper, outsidePaper, duplicateItem, measure, snapPoint, rulerTicks, fitScale,
   fmtMm, parseMm, groupBox, mapToBox, rotateGroup, itemsInRect, alignItems, distributeItems, reorderMany,
+  afterCrop, isTypingField, sheetKeysBlocked, VENTANA_SELECTOR,
 } from '../lib/freeSheet.js';
+import {
+  sheetMemory, newSheetMemory, sheetSnapshot, rememberCrop, imagesToRestore,
+} from '../lib/freeSheetHistory.js';
 import { copyImages, clipboardImage, plainCopy } from '../lib/imageClipboard.js';
 import { copyToSystem, isOwnClipboard, pastedFiles, pasteFromButton } from '../lib/systemClipboard.js';
 import { useEditHistory } from '../lib/useEditHistory.js';
@@ -22,6 +26,8 @@ import ImageCropModal from './ImageCropModal.jsx';
 //   onPrint, onExport  () => void              (opcionales)
 //   historyRef     ref donde se dejan { undo, redo } para los botones de arriba
 //   onHistoryChange ({ canUndo, canRedo }) => void
+//   historyKey     clave de la hoja (la pestaña): su deshacer se recuerda al
+//                  cambiar de pestaña y volver (ver freeSheetHistory.js)
 //   onNotify       (texto, tipo = 'success' | 'info') => void
 //   mensaje        texto de estado (opcional; por ejemplo "Cargando…")
 
@@ -58,14 +64,9 @@ const DISTRIBUIR = [
 let contador = 0;
 const nuevoId = () => `obj_${Date.now().toString(36)}_${(contador++).toString(36)}`;
 
-function esCampo(el) {
-  const tag = (el?.tagName || '').toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || !!el?.isContentEditable;
-}
-
 export default function FreeSheet({
   doc, images = [], onDocChange, onAddFiles, onUpdateImage, onPrint, onExport, mensaje = null,
-  historyRef = null, onHistoryChange, onPasteImages, onNotify, paperPresets = [],
+  historyRef = null, onHistoryChange, onPasteImages, onNotify, paperPresets = [], historyKey = null,
 }) {
   const paper = doc?.paper ?? { w: 210, h: 297 };
   const items = Array.isArray(doc?.items) ? doc.items : [];
@@ -135,13 +136,23 @@ export default function FreeSheet({
     return () => ro.disconnect();
   }, []);
 
-  // Deshacer / rehacer de todo lo que se hace en la hoja.
+  // Deshacer / rehacer de todo lo que se hace en la hoja, recortes incluidos. La
+  // historia vive afuera (por pestaña): abrir "Recortar" o cambiar de pestaña no
+  // la borra. Mientras se recorta queda en pausa (la ventana tiene la suya).
+  const memoria = useMemo(() => (historyKey != null ? sheetMemory(historyKey) : newSheetMemory()), [historyKey]);
+  const [, setVers] = useState(memoria.vers); // para redibujar cuando cambian
   const historial = useEditHistory({
     active: !cropId,
     resetKey: 'hoja',
-    snapshot: { paper, items },
-    restore: (s) => onDocChange?.({ paper: s.paper, items: s.items }),
+    history: memoria.history,
+    snapshot: sheetSnapshot(memoria, paper, items),
+    restore: (s) => {
+      onDocChange?.({ paper: s.paper, items: s.items });
+      for (const { id, cambios } of imagesToRestore(memoria, s.vers)) onUpdateImage?.(id, cambios);
+      setVers(memoria.vers);
+    },
     isHolding: () => !!dragRef.current,
+    keysOff: () => hayVentana(),
   });
   // Deshacer / Rehacer se manejan con las flechas de la barra de arriba del programa.
   useEffect(() => {
@@ -422,9 +433,9 @@ export default function FreeSheet({
   // ---- Teclado ----
   const teclasRef = useRef(null);
   teclasRef.current = (e) => {
-    if (cropId || esCampo(e.target)) return;
-    // Con otra ventana abierta encima (imprimir, nuevo trabajo…) las teclas son de esa ventana.
-    if (e.target !== document.body && raizRef.current && !raizRef.current.contains(e.target)) return;
+    // Escribiendo en un casillero, o con otra ventana abierta encima (imprimir,
+    // nuevo trabajo…): las teclas son de ahí, no de la hoja.
+    if (cropId || sheetKeysBlocked(e, document, raizRef.current)) return;
     if (e.key === ' ') { if (!espacio) setEspacio(true); e.preventDefault(); return; }
     if (e.key === 'Escape') { setMedida(null); if (tool !== 'select') setTool('select'); else setSel(null); return; }
     const k = (e.key || '').toLowerCase();
@@ -457,10 +468,10 @@ export default function FreeSheet({
     }
   };
   // Con otra ventana abierta encima (nuevo trabajo, imprimir…) no se copia ni se pega.
-  const hayVentana = () => !!document.querySelector('.fixed.inset-0.z-50');
+  const hayVentana = () => !!document.querySelector(VENTANA_SELECTOR);
   const pegadoRef = useRef(null);
   pegadoRef.current = (e) => {
-    if (cropId || esCampo(e.target) || hayVentana()) return;
+    if (cropId || isTypingField(e.target) || hayVentana()) return;
     const files = pastedFiles(e); // enseguida: después del evento se vacía
     e.preventDefault();
     pegar(files);
@@ -501,26 +512,16 @@ export default function FreeSheet({
 
   // ---- Recortar la imagen elegida ----
   const imgCrop = cropId ? imgDe.get(cropId) ?? null : null;
-  const alRecortar = (cambios) => {
+  const alRecortar = (cambios, recorte = null) => {
     const vieja = imgCrop;
     if (!vieja) return;
-    onUpdateImage?.(vieja.id, cambios);
-    // Cada objeto que usa esa imagen conserva su escala: se achica lo mismo que la imagen.
-    const antes = naturalSizeOf({ rot: 0 }, vieja);
-    const despues = naturalSizeOf({ rot: 0 }, { ...vieja, ...cambios });
-    const kx = despues.w / antes.w;
-    const ky = despues.h / antes.h;
-    if (!(kx > 0) || !(ky > 0)) return;
-    cambiar({
-      items: items.map((it) => {
-        if (it.imageId !== vieja.id) return it;
-        const girada = it.rot === 90 || it.rot === 270;
-        const w = Math.max(1, it.w * (girada ? ky : kx));
-        const h = Math.max(1, it.h * (girada ? kx : ky));
-        const r2 = (v) => Math.round(v * 100) / 100;
-        return { ...it, x: r2(it.x + (it.w - w) / 2), y: r2(it.y + (it.h - h) / 2), w: r2(w), h: r2(h) };
-      }),
-    });
+    // Lo que quedó conserva sus mm, y cada objeto que usa esa imagen su escala
+    // (se achica lo mismo que la imagen). Ver afterCrop.
+    const r = afterCrop(items, vieja, cambios, recorte);
+    onUpdateImage?.(vieja.id, r.cambios);
+    // Entra en el deshacer: Ctrl+Z vuelve a la imagen sin recortar.
+    setVers(rememberCrop(memoria, vieja, r.cambios));
+    cambiar({ items: r.items });
   };
 
   // ---- Datos para dibujar ----

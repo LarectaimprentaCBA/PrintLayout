@@ -952,6 +952,37 @@ ipcMain.handle('pdf:split-pieces', async (_evt, payload) => {
   }
 });
 
+// PDF protegido con contraseña de DUEÑO (se abre sin clave pero con
+// restricciones): pdf-lib no lo puede usar y la hoja saldría sin el diseño. Se
+// arma UNA copia sin la protección (python/unlock_pdf.py) y la app trabaja con
+// esa copia. El archivo del cliente no se toca (se trabaja en una carpeta
+// temporal). Si pide clave para abrirse: { ok:false, code:'NEEDS_PASSWORD' }.
+ipcMain.handle('pdf:unlock', async (_evt, payload) => {
+  const bytes = payload?.bytes ?? payload;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'printlayout-destrabar-'));
+  const tmpIn = path.join(tmpDir, 'source.pdf');
+  const tmpOut = path.join(tmpDir, 'destrabado.pdf');
+  try {
+    fs.writeFileSync(tmpIn, Buffer.from(bytes));
+    const { stdout } = await runPython('unlock_pdf.py', { args: [tmpIn, tmpOut] });
+    let res;
+    try {
+      res = JSON.parse(stdout.trim());
+    } catch (e) {
+      return { ok: false, error: `Salida inválida al destrabar el PDF: ${e.message}` };
+    }
+    if (res?.ok && res.unlocked) {
+      if (!fs.existsSync(tmpOut)) return { ok: false, error: 'No se pudo escribir la copia destrabada.' };
+      return { ok: true, unlocked: true, bytes: fs.readFileSync(tmpOut) };
+    }
+    return res;
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
 ipcMain.handle('pdf:read-extracted-image', async (_evt, payload) => {
   try {
     const filePath = payload?.path;
