@@ -669,7 +669,7 @@ function ListView({ cals, printers, manualIp, canShare, busy, nameForIp, printer
             <p className="rounded border border-amber-800/60 bg-amber-950/30 p-1.5 text-amber-200">
               <b>Elegí uno de los dos caminos, no los dos.</b> Si Corel convierte y además el perfil está
               puesto en la cola de Windows, el color se corrige dos veces y sale pasado de rosca.
-              Imprimiendo <b>desde PrintLayout</b> no cambia nada: la app sigue corrigiendo por su cuenta.
+              Ojo: si el perfil queda puesto en la cola de Windows, imprimiendo <b>desde PrintLayout</b> por esa misma cola se corrige dos veces: en ese caso sacá el perfil de la cola (o elegí «Sin corrección» al imprimir).
             </p>
             <p className="text-ink-400">
               El perfil vale para el <b>papel y la calidad</b> con los que se calibró.

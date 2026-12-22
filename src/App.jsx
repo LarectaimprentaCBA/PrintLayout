@@ -290,7 +290,13 @@ export default function App() {
         if (rep) parts.push(`${rep} reemplazada${rep === 1 ? '' : 's'}`);
         if (c) parts.push(`${c} duplicada${c === 1 ? '' : 's'} eliminada${c === 1 ? '' : 's'}`);
         if (rem) parts.push(`${rem} borrada${rem === 1 ? '' : 's'} en el equipo`);
-        setToast({ kind: 'success', text: `Plantillas: ${parts.join(', ')}.` });
+        // Una compartida nueva con el mismo nombre que una propia de esta PC:
+        // quedan las dos (auditoría M4.9); se avisa para que se renombre una.
+        const igual = [...new Set((r.sameName ?? []).map((s) => s.name))];
+        const ojo = igual.length
+          ? ` Ojo: ${igual.map((n) => `“${n}”`).join(', ')} ya ${igual.length === 1 ? 'existía' : 'existían'} en esta PC; quedaron las dos con el mismo nombre (conviene renombrar una).`
+          : '';
+        setToast({ kind: igual.length ? 'info' : 'success', text: `Plantillas: ${parts.join(', ')}.${ojo}` });
       } else if (!silent) {
         setToast({ kind: 'success', text: 'Plantillas sincronizadas, sin cambios.' });
       }
@@ -5167,9 +5173,10 @@ export default function App() {
         // mandamos por el MISMO camino de impresión silent que el resto. Si
         // destildaron "marcas de corte", el motor no dibuja marcas ni QR.
         const bytes = await buildRotulosPdfBytes(selected.rotulos, { qr: selected.conQr === false ? null : undefined, drawMarks: cutMarks !== false });
-        const allImages = await renderPdfBytesToImages(bytes, 240);
-        let images = allImages;
-        if (Array.isArray(pages) && pages.length > 0) images = pages.map((i) => allImages[i]).filter(Boolean);
+        // Solo las hojas elegidas ("Actual" o un rango), no todas (auditoría M3.7).
+        const images = await renderPdfBytesToImages(bytes, 240, {
+          pageIndices: Array.isArray(pages) && pages.length > 0 ? pages : null,
+        });
         result = await window.printlayout.pdf.print({
           defaultName: `${(selected.name || 'Rotulos').replace(/[\\/:*?"<>|]+/g, '_')}.pdf`,
           docName,
