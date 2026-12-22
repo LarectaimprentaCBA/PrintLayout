@@ -13,6 +13,7 @@
 
 const { app } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const configStore = require('./config-store.cjs');
 const supabase = require('./supabase.cjs');
@@ -21,6 +22,7 @@ const retention = require('./retention-store.cjs');
 const tarjetas = require('./tarjetas.cjs');
 const { crearAssets } = require('./tarjetas-assets.cjs');
 const { crearFuentesFotos } = require('./fuentes-fotos.cjs');
+const { bajarFotosPedido } = require('./fotos-bajada.cjs');
 
 let win = null;
 let timer = null;
@@ -126,12 +128,110 @@ function avisarFallo(cola, id, numero, error, etapa) {
   avisarAfuera(etapa === 'enError' ? 'Pedido web EN ERROR' : 'Pedido web sin armar', mensaje);
 }
 
+// ---- "Tomar" el pedido: dos PCs con la misma cola prendida (M5.8) ----
+// APAGADO por defecto (`tomarPedidos` en intake-config.json). Prendido, antes de
+// armar un pedido esta PC lo "toma" en la web (columnas tomado_por / tomado_at,
+// ver docs/propuesta-cola-dos-pcs.md); si lo tiene otra PC, lo saltea. Si la
+// tabla todavía no tiene esas columnas, se trabaja como siempre (sin tomar).
+const TABLA_COLA = { fotos: 'pedido_fotos', dobble: 'pedido_dobble', rotulos: 'pedido_rotulo', tarjetas: 'pedidos' };
+const TOMA_VENCE_MIN = 30; // una toma más vieja que esto la puede tomar otra PC
+const TOMA_RENOVAR_MS = 10 * 60 * 1000; // armados largos / sin marcar: se renueva
+const COLUMNA_RECHEQUEO_MS = 10 * 60 * 1000;
+const columnaTomado = new Map(); // tabla → { existe, at }
+const tomados = new Map(); // `${cola}:${id}` → cuándo se tomó/renovó (lo tiene esta PC)
+const avisadoOtraPc = new Set(); // claves ya anotadas en el log como "de otra PC"
+
+function estaMaquina() {
+  return os.hostname() || 'PrintLayout';
+}
+
+// ¿La tabla tiene las columnas? true / false / null (no se pudo saber). Solo lee.
+async function hayColumnaTomado(cfg, tabla) {
+  const c = columnaTomado.get(tabla);
+  if (c && Date.now() - c.at < COLUMNA_RECHEQUEO_MS) return c.existe;
+  let existe;
+  try {
+    existe = !!(await conTiempo(supabase.hayColumnaTomado(cfg, tabla), MARCA_TIEMPO_MS));
+  } catch (err) {
+    log(`No se pudo ver si ${tabla} tiene las columnas para tomar pedidos (${err.message}).`, 'warn');
+    return null;
+  }
+  if (!c || c.existe !== existe) {
+    log(existe
+      ? `Pedidos de ${tabla}: se toman antes de armar (así otra PC no arma el mismo).`
+      : `Pedidos de ${tabla}: "tomar pedidos" está prendido pero la tabla no tiene las columnas tomado_por / tomado_at; se arma como siempre.`,
+    existe ? 'info' : 'warn');
+  }
+  columnaTomado.set(tabla, { existe, at: Date.now() });
+  return existe;
+}
+
+// Antes de armar: true = esta PC puede armarlo; false = lo tiene otra PC (o no
+// se pudo tomar: se prueba en la vuelta siguiente, nunca se arma a ciegas).
+async function tomarSiCorresponde(cfg, cola, id, numero) {
+  if (!cfg.tomarPedidos) return true;
+  const tabla = TABLA_COLA[cola];
+  if (!tabla) return true;
+  const existe = await hayColumnaTomado(cfg, tabla);
+  if (existe === false) return true;
+  if (existe == null) return false;
+  const k = clave(cola, id);
+  try {
+    const tomado = await conTiempo(supabase.tomarPedido(cfg, tabla, id, estaMaquina(), TOMA_VENCE_MIN), MARCA_TIEMPO_MS);
+    if (tomado) {
+      tomados.set(k, Date.now());
+      avisadoOtraPc.delete(k);
+      return true;
+    }
+    if (!avisadoOtraPc.has(k)) {
+      avisadoOtraPc.add(k);
+      log(`PR-${numero || id} (${NOMBRE_COLA[cola] || cola}): lo está armando otra PC; esta lo saltea.`);
+    }
+    return false;
+  } catch (err) {
+    log(`PR-${numero || id} (${NOMBRE_COLA[cola] || cola}): no se pudo tomar en la web (${err.message}); se prueba en la vuelta siguiente.`, 'warn');
+    return false;
+  }
+}
+
+// Armado largo o armado sin marcar: se renueva la toma (cada 10 min) para que
+// no venza y otra PC lo arme de nuevo. Sin esperar (no frena la vuelta).
+function renovarTomado(cola, id) {
+  const k = clave(cola, id);
+  const t = tomados.get(k);
+  if (t == null || Date.now() - t < TOMA_RENOVAR_MS) return;
+  tomados.set(k, Date.now());
+  const cfg = getConfig();
+  if (!cfg.tomarPedidos || !TABLA_COLA[cola]) return;
+  conTiempo(supabase.tomarPedido(cfg, TABLA_COLA[cola], id, estaMaquina(), TOMA_VENCE_MIN), MARCA_TIEMPO_MS)
+    .catch((err) => log(`PR-${id}: no se pudo renovar la toma en la web (${err.message}).`, 'warn'));
+}
+
+// Falló el armado: se suelta en la web (solo si lo tiene esta PC).
+function liberarTomado(cola, id) {
+  const k = clave(cola, id);
+  if (!tomados.delete(k)) return;
+  const cfg = getConfig();
+  const tabla = TABLA_COLA[cola];
+  if (!tabla || !cfg.supabaseUrl || !cfg.serviceKey) return;
+  conTiempo(supabase.liberarPedido(cfg, tabla, id, estaMaquina()), MARCA_TIEMPO_MS)
+    .catch((err) => log(`PR-${id}: no se pudo soltar en la web (${err.message}); vence solo a los ${TOMA_VENCE_MIN} min.`, 'warn'));
+}
+
+// Quedó marcado procesado: ya no hace falta soltarlo (la web no lo vuelve a dar).
+function soltarTomado(cola, id) {
+  tomados.delete(clave(cola, id));
+}
+
 // Registra un fallo del pedido: sube el contador, programa el próximo intento
 // (backoff) o lo marca "en error" tras MAX_ATTEMPTS (reintento cada hora).
 // `avisar: false` = la pantalla ya avisó este fallo (rótulos y tarjetas avisan
 // los suyos): no se repite el aviso del primer fallo, sí el de "en error".
 function recordFailure(cola, id, numero, error, { avisar = true } = {}) {
   id = String(id);
+  // Falló el intento: si esta PC lo había tomado, lo suelta (otra PC puede
+  // probar). Si quedó armado sin marcar NO: otra PC lo volvería a armar.
+  if (!sinMarcar.has(clave(cola, id))) liberarTomado(cola, id);
   const a = attempts.get(clave(cola, id)) || { cola, id, count: 0, nextAt: 0, poisoned: false, numero: null };
   a.count += 1;
   a.lastError = error;
@@ -393,6 +493,7 @@ function getErrored() {
 // pantalla confirme o se recargue); si lleva más de LENTO_MS se avisa una vez.
 function sigueEnVuelo(cola, id, entry, now) {
   if (!entry) return false;
+  renovarTomado(cola, id); // que la toma no venza mientras se arma
   if (now - entry.sentAt > LENTO_MS && !entry.avisadoLento) {
     entry.avisadoLento = true;
     const texto = `PR-${entry.numero || id} (${NOMBRE_COLA[cola] || cola}) lleva más de ${Math.round(LENTO_MS / 60000)} minutos armándose. `
@@ -672,6 +773,9 @@ function olvidarLosQueYaNoVienen(cola, orders) {
   for (const [k, a] of attempts) {
     if (a.cola === cola && !vienen.has(a.id) && !marcando.has(k)) { attempts.delete(k); idos.add(a.id); }
   }
+  for (const k of [...avisadoOtraPc]) {
+    if (k.startsWith(`${cola}:`) && !vienen.has(k.slice(cola.length + 1))) avisadoOtraPc.delete(k);
+  }
   for (const k of [...avisosFallo.keys()]) {
     if (k.startsWith(`${cola}:`) && !vienen.has(k.slice(cola.length + 1)) && !marcando.has(k)) avisosFallo.delete(k);
   }
@@ -721,6 +825,11 @@ function cerrarMarcado(cola, id, info, remarcado) {
   if (info.retener) {
     retention.enqueue({ id, kind: cola, paths: info.paths || [], numero: info.numero, processedAt: Date.now() });
   }
+  // Fotos: la carpeta temporal del pedido ya no hace falta (las hojas están
+  // armadas). Mientras falló, quedaba para reusar lo bajado en el reintento; lo
+  // que no llega acá lo borra el barrido de temporales viejos.
+  if (cola === 'fotos') borrarTemporalPedido(info.tmpDir);
+  soltarTomado(cola, id);
   const teniaFallos = attempts.delete(k);
   avisosFallo.delete(k);
   if (cola === 'tarjetas') { rearmar.delete(String(id)); alarmaFase2.delete(String(id)); }
@@ -762,6 +871,7 @@ async function marcarProcesado(cola, id, info) {
 async function remarcarSiFalta(cola, id) {
   const s = sinMarcar.get(clave(cola, id));
   if (!s) return false;
+  renovarTomado(cola, id); // armado: que otra PC no lo rearme mientras se marca
   const r = await marcarProcesado(cola, id, { ...s, remarcado: true });
   if (r.ok) log(`Pedido ${s.numero || id}: quedó marcado procesado en la web (ya estaba armado, no se rehizo).`);
   return true;
@@ -804,6 +914,8 @@ function setConfig(patch) {
   // El operador cambió algo (p.ej. mapeó un mazo→PDF que faltaba): dale una
   // chance limpia a los pedidos que estaban en backoff o en error.
   resetAttempts();
+  // Si le agregaron las columnas para "tomar pedidos" a la web, se vuelve a mirar.
+  columnaTomado.clear();
   // Pausa o cola apagada: sus errores no quedan colgados como si fueran de ahora.
   limpiarColasApagadas(cfg, { pausa: true });
   reschedule(cfg);
@@ -827,6 +939,18 @@ function tmpRoot(cfg) {
   return path.join(base, '.intake-tmp');
 }
 
+// Borra la carpeta temporal de un pedido (solo si está DENTRO de la raíz
+// temporal: nunca otra cosa del disco). Best-effort.
+function borrarTemporalPedido(dir) {
+  if (!dir) return;
+  try {
+    const root = path.resolve(tmpRoot(getConfig()));
+    const full = path.resolve(dir);
+    if (full === root || !full.startsWith(root + path.sep)) return;
+    fs.rmSync(full, { recursive: true, force: true });
+  } catch (_) { /* la limpieza de temporales viejos la levanta después */ }
+}
+
 function parseItems(order) {
   let items = order && order.items;
   if (typeof items === 'string') {
@@ -844,41 +968,15 @@ function parseItems(order) {
 async function processOrder(cfg, order) {
   const items = parseItems(order);
   const orderDir = path.join(tmpRoot(cfg), String(order.id));
-  fs.mkdirSync(orderDir, { recursive: true });
 
-  const downloaded = new Map(); // objectPath → localPath (dedup)
-  const allPaths = [];
-  const outItems = [];
-
-  for (const item of items) {
-    const fotos = Array.isArray(item?.fotos) ? item.fotos : [];
-    const outFotos = [];
-    for (const foto of fotos) {
-      const objectPath = foto?.path;
-      if (!objectPath) continue;
-      let localPath = downloaded.get(objectPath);
-      if (!localPath) {
-        const buf = await supabase.downloadObject(cfg, objectPath);
-        const base = path.basename(objectPath);
-        localPath = path.join(orderDir, base);
-        fs.writeFileSync(localPath, buf);
-        downloaded.set(objectPath, localPath);
-        allPaths.push(objectPath);
-      }
-      outFotos.push({
-        path: objectPath,
-        localPath,
-        nombre: foto?.nombre || path.basename(objectPath),
-        copias: Math.max(1, Math.floor(Number(foto?.copias) || 1)),
-        // Encuadre elegido por el cliente en el editor web (fit/focalPoint/
-        // rotación). null si el pedido no lo trae; buildOrderJob lo aplica.
-        encuadre: foto?.encuadre ?? null,
-        // Texto debajo de la foto (Polaroid): { contenido, fuente }, o nada.
-        texto: foto?.texto ?? null,
-      });
-    }
-    outItems.push({ tamano: item?.tamano || null, fotos: outFotos });
-  }
+  // Cada foto con su nombre local único ("NNN-<nombre>": dos fotos con el mismo
+  // nombre en carpetas distintas del bucket ya no se pisan) y, en un reintento,
+  // se reusa lo ya bajado y completo (ver fotos-bajada.cjs).
+  const { outItems, paths: allPaths, bajadas, reusadas } = await bajarFotosPedido({
+    dir: orderDir,
+    items,
+    bajar: (objectPath) => supabase.downloadObject(cfg, objectPath),
+  });
 
   mandarAArmar('fotos', order.id, { sentAt: Date.now(), paths: allPaths, tmpDir: orderDir, numero: order.numero_presupuesto || null }, {
     id: order.id,
@@ -886,7 +984,10 @@ async function processOrder(cfg, order) {
     created_at: order.created_at || null,
     items: outItems,
   });
-  log(`Pedido ${order.numero_presupuesto || order.id}: ${downloaded.size} foto(s) bajada(s), enviado a armar.`);
+  const fotosTxt = reusadas
+    ? `${bajadas} foto(s) bajada(s) y ${reusadas} ya bajada(s) de antes`
+    : `${bajadas} foto(s) bajada(s)`;
+  log(`Pedido ${order.numero_presupuesto || order.id}: ${fotosTxt}, enviado a armar.`);
 }
 
 // ---- Pedidos Dobble (exportador TOTALMENTE automático) ----
@@ -1001,6 +1102,7 @@ async function tickDobble(manual = false) {
       // Mazo NUESTRO (origen 'catalogo'): copiar el PDF ya armado, sin bajar nada
       // ni renderizar. Se resuelve entero acá y se marca procesado en el acto.
       if (order.origen === 'catalogo') {
+        if (!(await tomarSiCorresponde(cfg, 'dobble', id, order.numero_presupuesto))) continue; // lo tiene otra PC
         found += 1;
         try {
           await processCatalogoOrder(cfg, order);
@@ -1014,6 +1116,7 @@ async function tickDobble(manual = false) {
       // combo (baja receta/caja → renderer posa/exporta → confirma).
       if (sigueEnVuelo('dobble', id, inFlightDobble.get(id), now)) continue; // ya en vuelo
       if (!hayLugar('dobble', manual)) continue; // tope de armados a la vez
+      if (!(await tomarSiCorresponde(cfg, 'dobble', id, order.numero_presupuesto))) continue; // lo tiene otra PC
       found += 1;
       try {
         await processDobbleOrder(cfg, order);
@@ -1050,6 +1153,7 @@ async function processRotuloOrder(cfg, order, manual = false) {
   }
   if (cantidadInvalida.delete(id)) emitErrored(); // la corrigieron en la web
   if (!hayLugar('rotulos', manual)) return false; // tope de armados a la vez
+  if (!(await tomarSiCorresponde(cfg, 'rotulos', id, order.numero_presupuesto))) return false; // lo tiene otra PC
   const { cantidad } = cant;
   mandarAArmar('rotulos', id, { sentAt: Date.now(), numero: order.numero_presupuesto || null }, {
     id: order.id,
@@ -1157,6 +1261,7 @@ async function processTarjetaOrder(cfg, order, catalogo, manual = false) {
       + 'por ahora se decide por el nombre del papel (Laminado / OPP). Pedile a la web que la publique.', 'warn');
   }
   if (!hayLugar('tarjetas', manual)) return false; // tope de armados a la vez (sin bajar nada)
+  if (!(await tomarSiCorresponde(cfg, 'tarjetas', id, order.numero_presupuesto))) return false; // lo tiene otra PC
 
   const dir = path.join(tmpRoot(cfg), 'tarjetas', id);
   fs.mkdirSync(dir, { recursive: true });
@@ -1500,6 +1605,7 @@ async function tick(manual = false) {
       // Tope de pedidos armándose a la vez: este espera (sin bajar nada) y sale
       // apenas termine el que se está armando.
       if (!hayLugar('fotos', manual)) continue;
+      if (!(await tomarSiCorresponde(cfg, 'fotos', id, order.numero_presupuesto))) continue; // lo tiene otra PC
       found += 1;
       try {
         await processOrder(cfg, order);

@@ -579,8 +579,88 @@ async function downloadBucketObject(cfg, bucket, objectPath) {
   return buf;
 }
 
+// ---- "Tomar" un pedido (dos PCs con la misma cola prendida) ----
+// Ver docs/propuesta-cola-dos-pcs.md. Solo se usa si la opción `tomarPedidos`
+// está prendida Y la tabla tiene las columnas tomado_por / tomado_at.
+const TABLAS_TOMABLES = new Set(['pedido_fotos', 'pedido_dobble', 'pedido_rotulo', 'pedidos']);
+
+function assertTabla(tabla) {
+  if (!TABLAS_TOMABLES.has(tabla)) throw new Error(`tabla no tomable: ${tabla}`);
+}
+
+// Valor entre comillas para un filtro `or=(...)` de PostgREST (el nombre de la
+// PC o la fecha pueden traer puntos, dos puntos o comas).
+function citado(v) {
+  return `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+// ¿La tabla tiene las columnas para tomar pedidos? Solo LEE (limit=0: no trae
+// filas). true / false (la columna no existe); otro error → excepción.
+async function hayColumnaTomado(cfg, tabla) {
+  assertCfg(cfg);
+  assertTabla(tabla);
+  const url = `${cfg.supabaseUrl}/rest/v1/${tabla}?select=id,tomado_por,tomado_at&limit=0`;
+  const res = await fetchConTiempo(url, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (res.ok) return true;
+  let body = '';
+  try { body = await res.text(); } catch (_) { /* ignore */ }
+  if (res.status === 400 && (/"42703"|PGRST204/.test(body) || /tomado_(por|at)/.test(body))) return false;
+  throw new Error(`REST columnas (${tabla}) ${res.status}${body ? `: ${body.slice(0, 300)}` : ''}`);
+}
+
+// Toma el pedido para esta PC: PATCH filtrado que solo cambia la fila si sigue
+// sin procesar Y (nadie la tiene, la tiene esta misma PC, o la toma venció).
+// Devuelve true si la fila quedó tomada por esta PC (la respuesta trae la fila),
+// false si la tiene otra PC (la respuesta viene vacía).
+async function tomarPedido(cfg, tabla, id, maquina, venceMin = 30) {
+  assertCfg(cfg);
+  assertTabla(tabla);
+  const ahora = new Date(Date.now());
+  const limite = new Date(ahora.getTime() - venceMin * 60 * 1000).toISOString();
+  const q = new URLSearchParams();
+  q.set('id', `eq.${id}`);
+  q.set('procesado_printlayout', 'is.false');
+  q.set('or', `(tomado_por.is.null,tomado_por.eq.${citado(maquina)},tomado_at.lt.${citado(limite)})`);
+  q.set('select', 'id');
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}?${q.toString()}`, {
+    method: 'PATCH',
+    headers: {
+      ...authHeaders(cfg),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Prefer: 'return=representation',
+    },
+    body: JSON.stringify({ tomado_por: String(maquina), tomado_at: ahora.toISOString() }),
+  });
+  if (!res.ok) throw await readErr(res, `REST tomar (${tabla})`);
+  const data = await res.json();
+  return Array.isArray(data) && data.length > 0;
+}
+
+// Suelta el pedido (falló el armado): solo si lo tiene esta PC.
+async function liberarPedido(cfg, tabla, id, maquina) {
+  assertCfg(cfg);
+  assertTabla(tabla);
+  const q = new URLSearchParams();
+  q.set('id', `eq.${id}`);
+  q.set('tomado_por', `eq.${maquina}`);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}?${q.toString()}`, {
+    method: 'PATCH',
+    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ tomado_por: null, tomado_at: null }),
+  });
+  if (!res.ok) throw await readErr(res, `REST liberar (${tabla})`);
+  return true;
+}
+
 module.exports = {
   SERVER_UA,
+  hayColumnaTomado,
+  tomarPedido,
+  liberarPedido,
   fetchConTiempo,
   // Solo para los tests: achicar los tiempos máximos.
   __setTiempos: (ms, msArchivos = ms) => { TIEMPO_MS = ms; TIEMPO_ARCHIVOS_MS = msArchivos; },

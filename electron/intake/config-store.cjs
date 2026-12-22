@@ -65,6 +65,11 @@ const DEFAULTS = {
   tarjetasActive: false,
   // Carpeta donde se deja el PDF de cada pedido de tarjetas.
   tarjetasOutputDir: '',
+  // "Tomar" cada pedido en la web antes de armarlo, para que dos PCs con la
+  // misma cola prendida no armen el mismo (docs/propuesta-cola-dos-pcs.md).
+  // APAGADO: sin panel por ahora (se prende a mano en intake-config.json), y
+  // aunque se prenda solo actúa si la tabla tiene tomado_por / tomado_at.
+  tomarPedidos: false,
 };
 
 function getFilePath() {
@@ -110,6 +115,7 @@ function sanitize(cfg) {
     // Sin carpeta de salida la cola de tarjetas NO se puede prender.
     tarjetasActive: !!c.tarjetasActive && typeof c.tarjetasOutputDir === 'string' && c.tarjetasOutputDir.trim() !== '',
     tarjetasOutputDir: typeof c.tarjetasOutputDir === 'string' ? c.tarjetasOutputDir : '',
+    tomarPedidos: c.tomarPedidos === true,
   };
 }
 
