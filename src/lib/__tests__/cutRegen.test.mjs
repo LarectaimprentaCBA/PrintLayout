@@ -1,7 +1,9 @@
 // Corte de la hoja: regenerar (también por hoja) y nombre de corte propio.
 // node src/lib/__tests__/cutRegen.test.mjs
+import qrcode from 'qrcode-generator';
 import {
   regenerateGridCuts, cutSignature, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper,
+  cutIdConSufijo, esNombrePropioLargo,
 } from '../cutRegen.js';
 
 let ok = 0;
@@ -76,9 +78,25 @@ const base = { cutShape: 'rect', cutMarginMm: 0, markMarginMm: 10, celdas: grill
 // --- ownCutId / stripCutIdentity
 {
   const d = new Date(2026, 11, 22, 9, 5, 7);
-  check('nombre propio con fecha', ownCutId('tarjetas', d) === 'tarjetas-261222090507', ownCutId('tarjetas', d));
-  check('no acumula fechas', ownCutId('tarjetas-261222090507', d) === 'tarjetas-261222090507');
-  check('limpia caracteres raros', ownCutId('tar jetas/ñ', d) === 'tarjetas-261222090507', ownCutId('tar jetas/ñ', d));
+  const suf = d.getTime().toString(36).slice(-4);
+  check('nombre propio corto', ownCutId('tarjetas', d) === `tarjetas-${suf}`, ownCutId('tarjetas', d));
+  check('saca la fecha larga de 0.1.243/244', ownCutId('tarjetas-261222090507', d) === `tarjetas-${suf}`);
+  check('limpia caracteres raros', ownCutId('tar jetas/ñ', d) === `tarjetas-${suf}`, ownCutId('tar jetas/ñ', d));
+  // El QR del nombre propio nunca más denso que el de la plantilla (folletos, 23/12).
+  const modulos = (t) => { const q = qrcode(0, 'M'); q.addData(t); q.make(); return q.getModuleCount(); };
+  const bases = ['folletos-10x15', 'tarjetas-doble-faz', 'circulos-4cm', 'a', 'imanes-10x10-cumpleanos-x', 'sticker-redondo-5cm-mate'];
+  for (const base of bases) {
+    const p = ownCutId(base, d);
+    check(`QR de "${p}" igual de legible que el de "${base}"`, modulos(p) <= modulos(base), `${modulos(p)} vs ${modulos(base)}`);
+    check(`"${p}" es único (lleva el sufijo)`, p.endsWith(`-${suf}`) || p === suf);
+  }
+  check('folletos-10x15 → folletos-<4>', ownCutId('folletos-10x15', d) === `folletos-${suf}`, ownCutId('folletos-10x15', d));
+  check('colisión tarjetas (corto) sin cambio', cutIdConSufijo('tarjetas', 'ab12') === 'tarjetas-ab12');
+  check('colisión folletos-10x15 entra en el mismo QR', cutIdConSufijo('folletos-10x15', 'ab12') === 'folletos-ab12');
+  check('nombre largo de 0.1.243', esNombrePropioLargo('folletos-10x15-261223093334', 'folletos-10x15') === true);
+  check('el corto nuevo no se toca', esNombrePropioLargo(`folletos-${suf}`, 'folletos-10x15') === false);
+  check('el compartido no se toca', esNombrePropioLargo('folletos-10x15', 'folletos-10x15') === false);
+  check('de otra plantilla no se toca', esNombrePropioLargo('otra-261223093334', 'folletos-10x15') === false);
   const s = stripCutIdentity({ name: 'x', cutId: 'a', cutIdManual: true, corteDelPdf: {}, cortes: [1] });
   check('copia sin nombre de corte', !('cutId' in s) && !('cutIdManual' in s) && !('corteDelPdf' in s) && s.cortes.length === 1);
 }

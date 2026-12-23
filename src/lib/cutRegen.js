@@ -225,12 +225,41 @@ export function cutIdSuffix(storeId) {
 }
 
 /** Nombre de corte propio de un trabajo: "<base>-<fecha y hora>". */
+// El nombre de corte ES el texto del QR. El QR mide siempre lo mismo (8 mm),
+// así que más letras = cuadraditos más chicos, y la cámara del plotter deja de
+// leerlo (pasó en 0.1.243: "folletos-10x15-261223093334" = 29 cuadraditos de
+// 0,28 mm en vez de 21 de 0,38). Capacidad de cada tamaño de QR (corrección M,
+// texto): versión 1 = 14 letras, 2 = 26, 3 = 42…
+const QR_CAPACIDAD_M = [14, 26, 42, 62, 84, 106];
+export function qrTope(len) {
+  return QR_CAPACIDAD_M.find((c) => c >= len) ?? len;
+}
+
+// `base` + "-" + `sufijo` sin que el QR quede más denso que el de `base`: si
+// no entra, se acorta la base (nunca el sufijo, que es lo que lo hace único).
+export function cutIdConSufijo(base, sufijo) {
+  const b = String(base || '');
+  const s = String(sufijo || '');
+  const tope = qrTope(Math.max(b.length, 1));
+  const lugar = tope - 1 - s.length;
+  const corta = (lugar > 0 ? b.slice(0, lugar) : '').replace(/-+$/, '');
+  return corta ? `${corta}-${s}` : s;
+}
+
+// Nombre de corte PROPIO de una pestaña: el de la plantilla + 4 letras (base 36
+// de la hora en ms), con QR igual de legible que el de la plantilla. Si `base`
+// trae la fecha larga de 0.1.243/244 (-yyMMddHHmmss) se la saca.
 export function ownCutId(base, d = new Date()) {
-  const p2 = (n) => String(n).padStart(2, '0');
-  const stamp = `${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}`
-    + `${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
   const limpio = String(base || '').replace(/[^A-Za-z0-9_-]/g, '').replace(/-\d{12}$/, '');
-  return limpio ? `${limpio}-${stamp}` : stamp;
+  const sufijo = d.getTime().toString(36).slice(-4);
+  return limpio ? cutIdConSufijo(limpio, sufijo) : sufijo;
+}
+
+// Nombre propio viejo (0.1.243/244): "<compartido>-yyMMddHHmmss". Esos QR la
+// cámara no los lee; la pestaña pasa a uno corto.
+export function esNombrePropioLargo(cutId, compartido) {
+  if (!cutId || !compartido) return false;
+  return cutId.startsWith(`${compartido}-`) && /^\d{12}$/.test(cutId.slice(compartido.length + 1));
 }
 
 /** Lo que una COPIA de plantilla (Duplicar, Adaptar a otra hoja) no hereda. */

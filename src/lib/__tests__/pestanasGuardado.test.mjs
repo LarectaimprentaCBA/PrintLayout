@@ -14,7 +14,7 @@ import { customPaperAlAbrir, hojaValida } from '../jobPaper.js';
 import { customPaperChange } from '../tabDirty.js';
 import { choqueGuardarComo, pestanaConJob, pestanaConJobId } from '../jobPaths.js';
 import { undoRedoAction } from '../modalOpen.js';
-import { slugCutId, cutIdSuffix, cutIdTrasRenombre } from '../cutRegen.js';
+import { slugCutId, cutIdSuffix, cutIdTrasRenombre, cutIdConSufijo } from '../cutRegen.js';
 import { avisoSinCompartir, avisoCortesRenombrados } from '../syncAvisos.js';
 
 const require = createRequire(import.meta.url);
@@ -112,6 +112,7 @@ console.log('\n6) Nombre de corte: misma regla en la pantalla y en el sync');
     nombres.every((n) => slugCutId(n) === pull.slugCutId(n)), nombres.map((n) => `${slugCutId(n)}|${pull.slugCutId(n)}`).join(' '));
   const ids = ['tpl_lx2k3_ab12', 'tpl_x', '', 'TPL_ZZ_99AA'];
   check('cutIdSuffix igual en src/lib y en el sync', ids.every((i) => cutIdSuffix(i) === pull.cutIdSuffix(i)));
+  check('cutIdConSufijo igual en src/lib y en el sync', nombres.map(slugCutId).every((n) => ['ab12', 'x', 'k3f9z1'].every((s) => cutIdConSufijo(n, s) === pull.cutIdConSufijo(n, s))));
   check('slug: sin acentos, minúsculas, guiones', slugCutId('Imanes  Ñandú') === 'imanes-nandu');
 
   // Pestañas abiertas de la plantilla renombrada por el sync.

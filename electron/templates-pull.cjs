@@ -73,6 +73,17 @@ function cutIdSuffix(storeId) {
   const s = String(storeId || '').replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase();
   return s || 'x';
 }
+// Misma regla que cutIdConSufijo de src/lib/cutRegen.js: el sufijo no puede
+// hacer el QR más denso que el del nombre base (la cámara del plotter no lo lee).
+const QR_CAPACIDAD_M = [14, 26, 42, 62, 84, 106];
+function cutIdConSufijo(base, sufijo) {
+  const b = String(base || '');
+  const s = String(sufijo || '');
+  const tope = QR_CAPACIDAD_M.find((c) => c >= Math.max(b.length, 1)) ?? b.length;
+  const lugar = tope - 1 - s.length;
+  const corta = (lugar > 0 ? b.slice(0, lugar) : '').replace(/-+$/, '');
+  return corta ? `${corta}-${s}` : s;
+}
 // Las que imprimen con QR/.plt propio: con corte, y no planchas de tags (cada
 // trabajo lleva su nombre) ni de rotulos (nombre fijo de plancha).
 function usaNombreDeCorte(t) {
@@ -100,11 +111,11 @@ function separarCortesRepetidos(store) {
     const actual = nombreDeCorte(t);
     if (!compartidos.has(actual)) continue;
     const base = t.cutId || slugCutId(t.name);
-    let nuevo = `${base}-${cutIdSuffix(t.id)}`;
+    let nuevo = cutIdConSufijo(base, cutIdSuffix(t.id));
     // Rarisimo: ese tambien esta tomado → un pedazo mas largo del id.
     if (usados.has(nuevo.toLowerCase())) {
       const largo = String(t.id || '').replace(/[^a-z0-9]/gi, '').slice(-8).toLowerCase() || 'x';
-      nuevo = `${base}-${largo}`;
+      nuevo = cutIdConSufijo(base, largo);
     }
     store.save({ id: t.id, cutId: nuevo });
     usados.add(nuevo.toLowerCase());
@@ -206,5 +217,5 @@ async function syncPullTemplates({ listRemote, pullTemplate, store, hashTemplate
 
 module.exports = {
   syncPullTemplates, sinCamposDePestana, marcarEdicionLocal, tieneCambiosSinCompartir,
-  separarCortesRepetidos, slugCutId, cutIdSuffix,
+  separarCortesRepetidos, slugCutId, cutIdSuffix, cutIdConSufijo,
 };

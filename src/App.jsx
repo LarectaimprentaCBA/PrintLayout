@@ -56,7 +56,7 @@ import { esCorteReservado, avisoCorteReservado } from './lib/cortesReservados.js
 import {
   regenerateGridCuts, needsOwnCutId, ownCutId, stripCutIdentity, buildCutPages, cutForPaper,
   editGeometryShape, repackCarryFor, serpentineShapeNotice, shapeChangeExtras,
-  slugCutId, cutIdSuffix, cutIdTrasRenombre,
+  slugCutId, cutIdSuffix, cutIdTrasRenombre, cutIdConSufijo, esNombrePropioLargo,
 } from './lib/cutRegen.js';
 import { pestanaConJob, pestanaConJobId, choqueGuardarComo } from './lib/jobPaths.js';
 import { customPaperAlAbrir } from './lib/jobPaper.js';
@@ -1700,7 +1700,7 @@ export default function App() {
     const clash = templates.some((t) => t.id !== myId && slugCutId(t.name) === base)
       || esCorteReservado(base); // nombre de una plancha fija (tarjetas-web, plancha1…)
     if (!clash) return { cutId: base, collided: false };
-    return { cutId: `${base}-${cutIdSuffix(myId)}`, collided: true };
+    return { cutId: cutIdConSufijo(base, cutIdSuffix(myId)), collided: true };
   }, [templates]);
 
   // Plantilla recién creada en la lista (Duplicar, Adaptar): su nombre de corte
@@ -1765,6 +1765,28 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, templates, templatesLoading, qrConfig, activeTab?.customPaper]);
+
+  // Trabajos que en 0.1.243/244 quedaron con nombre propio LARGO (fecha de 12
+  // cifras): ese QR la cámara del plotter no lo lee. Pasan a uno corto; las
+  // hojas ya impresas con el QR largo hay que volver a imprimirlas.
+  useEffect(() => {
+    const t = selected;
+    if (!qrConfig || !t || !isSavedTemplate(t) || t.cutIdManual || templatesLoading) return;
+    const stored = templates.find((x) => x.id === t.sourceTemplateId);
+    if (!stored) return;
+    const compartido = stored.cutId || deriveCutId(t).cutId;
+    if (!esNombrePropioLargo(t.cutId, compartido)) return;
+    const viejo = t.cutId;
+    const nuevo = ownCutId(compartido);
+    updateActiveTab((tab) => (tab.template && tab.template.cutId === viejo
+      ? { template: { ...tab.template, cutId: nuevo } }
+      : {}));
+    setToast({
+      kind: 'info',
+      text: `El QR de este trabajo pasa a "${nuevo}" (más corto, para que el plotter lo lea). Si ya imprimiste hojas con el QR anterior, volvé a imprimirlas antes de cortar.`,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.cutId, selected?.sourceTemplateId, templates, templatesLoading, qrConfig]);
 
   // { dirty: false } = cambio automático (el contorno que se recalcula solo):
   // no marca "sin guardar". Lo demás lo pide el usuario y sí marca (M9.8).
