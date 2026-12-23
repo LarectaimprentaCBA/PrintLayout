@@ -1288,7 +1288,10 @@ export default function App() {
     // Primero se elige DÓNDE y recién después se escribe: si ese archivo ya está
     // abierto en OTRA pestaña, guardar encima dejaba las dos apuntando al mismo
     // .pljob (al guardar en una se pisaba lo de la otra). Ahí no se guarda.
-    const elegido = await window.printlayout.jobs.pickSavePath(defaultName);
+    // Si la pestaña ya está guardada, la ventana abre en la carpeta de ese
+    // archivo; si no, en la última carpeta donde se guardó un trabajo.
+    const jobPathActual = tabs.find((t) => t.id === tabId)?.jobPath || null;
+    const elegido = await window.printlayout.jobs.pickSavePath(defaultName, jobPathActual);
     if (elegido?.canceled) return false;
     if (!elegido?.ok || !elegido.path) {
       setToast({ kind: 'error', text: `No se pudo guardar: ${elegido?.error ?? 'error'}` });

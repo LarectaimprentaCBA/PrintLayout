@@ -21,6 +21,13 @@ contextBridge.exposeInMainWorld('printlayout', {
     parsePdf: (id) => ipcRenderer.invoke('stickers:parse-pdf', { id }),
   },
   version: '0.2.0',
+  // Ventana de elegir archivos con carpeta inicial (cada tipo recuerda la suya).
+  // pick → { ok, archivos:[{path,name,type,size,lastModified}] } | { canceled }.
+  // read(path) → bytes de UN archivo recién elegido.
+  files: {
+    pick: (opts) => ipcRenderer.invoke('files:pick', opts),
+    read: (ruta) => ipcRenderer.invoke('files:read', ruta),
+  },
   // Registro de diagnóstico temporal (bugs de uso intermitentes). Fire-and-forget.
   debug: {
     log: (msg) => ipcRenderer.send('debug:log', String(msg)),
@@ -70,11 +77,12 @@ contextBridge.exposeInMainWorld('printlayout', {
     load: (id) => ipcRenderer.invoke('jobs:load', id),
     save: (payload) => ipcRenderer.invoke('jobs:save', payload),
     delete: (id) => ipcRenderer.invoke('jobs:delete', id),
-    saveAs: (payload, defaultName) =>
-      ipcRenderer.invoke('jobs:save-as', { payload, defaultName }),
+    saveAs: (payload, defaultName, currentPath) =>
+      ipcRenderer.invoke('jobs:save-as', { payload, defaultName, currentPath }),
     // Solo el diálogo (no escribe): → { ok, path } | { canceled }.
-    pickSavePath: (defaultName) =>
-      ipcRenderer.invoke('jobs:pick-save-path', { defaultName }),
+    // currentPath = el .pljob que ya tiene la pestaña: la ventana abre en su carpeta.
+    pickSavePath: (defaultName, currentPath) =>
+      ipcRenderer.invoke('jobs:pick-save-path', { defaultName, currentPath }),
     saveToPath: (filePath, payload) =>
       ipcRenderer.invoke('jobs:save-to-path', { path: filePath, payload }),
     openFromFile: () => ipcRenderer.invoke('jobs:open-from-file'),
@@ -126,8 +134,9 @@ contextBridge.exposeInMainWorld('printlayout', {
     deleteMazo: (id) => ipcRenderer.invoke('busca2:delete-mazo', { id }),
   },
   pdf: {
-    save: (defaultName, bytes) =>
-      ipcRenderer.invoke('export:save-pdf', { defaultName, bytes }),
+    // kind (opcional) = memoria de carpeta de esa ventana ('exportar-pdf' si no se dice).
+    save: (defaultName, bytes, kind) =>
+      ipcRenderer.invoke('export:save-pdf', { defaultName, bytes, kind }),
     saveImage: (defaultName, dataUrl) =>
       ipcRenderer.invoke('export:save-image', { defaultName, dataUrl }),
     repair: () => ipcRenderer.invoke('pdf:repair'),

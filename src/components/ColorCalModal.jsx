@@ -979,7 +979,7 @@ function WizardView(props) {
             onClick={() => fileRef.current?.click()}
             className="cursor-pointer rounded border-2 border-dashed border-ink-700 bg-ink-950/40 p-6 text-center text-xs text-ink-400 hover:border-ink-500">
             Arrastrá los 2 escaneos acá, o hacé clic para elegirlos.
-            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => onFiles(e.target.files)} />
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden data-carpeta="color-escaneo" onChange={(e) => onFiles(e.target.files)} />
           </div>
           <div className="text-[11px] text-ink-300">
             <div>1) {scanA ? scanA.name : '—'}</div>
@@ -1018,7 +1018,7 @@ function ImportView({ printers, busy, ipOf, correctDev, setCorrectDev, refDev, s
       <p className="text-xs text-ink-400">¿Ya tenés una calibración hecha (un archivo .cube)? Cargala acá sin repetir todo el proceso.</p>
 
       <label className="block text-xs text-ink-300">Archivo .cube (la tabla de corrección)
-        <input type="file" accept=".cube" onChange={(e) => onCubeFile(e.target.files?.[0])}
+        <input type="file" accept=".cube" data-carpeta="color-archivos" onChange={(e) => onCubeFile(e.target.files?.[0])}
           className="mt-1 block w-full text-xs text-ink-300 file:mr-2 file:rounded file:border-0 file:bg-ink-700 file:px-3 file:py-1.5 file:text-ink-100" />
       </label>
       {cubeInfo && <p className="text-[11px] text-green-300">✓ {cubeInfo.name}</p>}
@@ -1044,11 +1044,11 @@ function ImportView({ printers, busy, ipOf, correctDev, setCorrectDev, refDev, s
       <div className="rounded border border-ink-800 bg-ink-950/40 p-2">
         <p className="mb-1 text-[11px] text-ink-400">Opcional: cargá los informes para ver los números (antes → previsto → real). Si no, se importa igual.</p>
         <label className="block text-[11px] text-ink-400">informe.txt (previsto)
-          <input type="file" accept=".txt" onChange={(e) => readTxt(e.target.files?.[0], setInformeText)} className="mt-0.5 block w-full text-[11px] text-ink-400 file:mr-2 file:rounded file:border-0 file:bg-ink-800 file:px-2 file:py-1 file:text-ink-200" />
+          <input type="file" accept=".txt" data-carpeta="color-archivos" onChange={(e) => readTxt(e.target.files?.[0], setInformeText)} className="mt-0.5 block w-full text-[11px] text-ink-400 file:mr-2 file:rounded file:border-0 file:bg-ink-800 file:px-2 file:py-1 file:text-ink-200" />
         </label>
         {informeText && <span className="text-[10px] text-green-300">✓ previsto cargado</span>}
         <label className="mt-1 block text-[11px] text-ink-400">informe-corregida.txt (real)
-          <input type="file" accept=".txt" onChange={(e) => readTxt(e.target.files?.[0], setInformeCorrText)} className="mt-0.5 block w-full text-[11px] text-ink-400 file:mr-2 file:rounded file:border-0 file:bg-ink-800 file:px-2 file:py-1 file:text-ink-200" />
+          <input type="file" accept=".txt" data-carpeta="color-archivos" onChange={(e) => readTxt(e.target.files?.[0], setInformeCorrText)} className="mt-0.5 block w-full text-[11px] text-ink-400 file:mr-2 file:rounded file:border-0 file:bg-ink-800 file:px-2 file:py-1 file:text-ink-200" />
         </label>
         {informeCorrText && <span className="text-[10px] text-green-300">✓ real cargado</span>}
       </div>
@@ -1092,7 +1092,7 @@ function MedirView({
           <div className="text-xs font-medium text-ink-200">1) Escaneo de la carta de REFERENCIA</div>
           <div className="mt-0.5 text-[11px] text-ink-500">La impresora buena, la que querés imitar.</div>
           <input
-            type="file" accept="image/*"
+            type="file" accept="image/*" data-carpeta="color-escaneo"
             onChange={(e) => setMedRef(e.target.files?.[0] || null)}
             className="mt-1.5 w-full text-xs text-ink-300 file:mr-2 file:rounded file:border file:border-ink-700 file:bg-ink-800 file:px-2 file:py-1 file:text-xs file:text-ink-200"
           />
@@ -1103,7 +1103,7 @@ function MedirView({
           <div className="text-xs font-medium text-ink-200">2) Escaneo de la carta CORREGIDA</div>
           <div className="mt-0.5 text-[11px] text-ink-500">La impresora que estás corrigiendo, ya con la corrección aplicada.</div>
           <input
-            type="file" accept="image/*"
+            type="file" accept="image/*" data-carpeta="color-escaneo"
             onChange={(e) => setMedCor(e.target.files?.[0] || null)}
             className="mt-1.5 w-full text-xs text-ink-300 file:mr-2 file:rounded file:border file:border-ink-700 file:bg-ink-800 file:px-2 file:py-1 file:text-xs file:text-ink-200"
           />

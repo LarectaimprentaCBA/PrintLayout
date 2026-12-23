@@ -39,6 +39,15 @@ const quickPrint = require('./quickprint/service.cjs');
 const revistaMaker = require('./revistamaker.cjs');
 const { correrPsJson } = require('./powershell-utf8.cjs');
 const salida = require('./salida.cjs');
+const { crearUltimasCarpetas, kindValido } = require('./ultimas-carpetas.cjs');
+const { crearElegirArchivos } = require('./elegir-archivos.cjs');
+
+// Cada tipo de ventana de elegir/guardar archivo recuerda su ultima carpeta,
+// aparte (cargar fotos desde Descargas no mueve donde se guardan los trabajos).
+const ultimasCarpetas = crearUltimasCarpetas({
+  archivo: () => path.join(app.getPath('userData'), 'ultimas-carpetas.json'),
+});
+const elegirArchivos = crearElegirArchivos({ carpetas: ultimasCarpetas, dialog });
 
 autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
@@ -462,21 +471,36 @@ ipcMain.handle('jobs:save', (_evt, payload) => {
 });
 ipcMain.handle('jobs:delete', (_evt, id) => jobsStore.remove(id));
 
+// Ventana de elegir archivos para CARGAR (reemplaza la de las <input
+// type="file"> de la pantalla, que no acepta carpeta inicial). Devuelve la
+// lista (nombre, tipo, fecha) sin los bytes; la pantalla los pide de a uno con
+// files:read. Ver electron/elegir-archivos.cjs y src/lib/ventanaArchivos.js.
+ipcMain.handle('files:pick', async (evt, { kind, filtros, multiple, titulo } = {}) => {
+  try {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    return await elegirArchivos.elegir(win, { kind: kindValido(kind, 'cargar'), filtros, multiple: !!multiple, titulo });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('files:read', (_evt, ruta) => elegirArchivos.leer(ruta));
+
 // Guardar trabajo a un archivo .pljob elegido por el usuario via showSaveDialog.
 // El payload va tal cual + savedAt. El archivo es un JSON con todo embebido,
 // auto-contenido (igual que el formato de jobs internos).
 // Diálogo "Guardar trabajo como…": devuelve la ruta elegida o null si se canceló.
-async function elegirRutaGuardarTrabajo(defaultName) {
+// Abre en la carpeta del archivo que ya tiene la pestaña (archivoActual) o, si
+// no está guardado, en la última carpeta donde se guardó un trabajo.
+async function elegirRutaGuardarTrabajo(defaultName, archivoActual) {
   const win = BrowserWindow.getFocusedWindow();
   const safe = String(defaultName || 'trabajo').replace(/[<>:"/\\|?*]/g, '_');
-  const result = await dialog.showSaveDialog(win, {
+  const result = await ultimasCarpetas.guardar(dialog, win, 'guardar-trabajo', {
     title: 'Guardar trabajo como…',
-    defaultPath: `${safe}.pljob`,
     filters: [
       { name: 'PrintLayout Job', extensions: ['pljob', 'json'] },
       { name: 'Todos los archivos', extensions: ['*'] },
     ],
-  });
+  }, { nombre: `${safe}.pljob`, archivoActual });
   if (result.canceled || !result.filePath) return null;
   return result.filePath;
 }
@@ -484,9 +508,9 @@ async function elegirRutaGuardarTrabajo(defaultName) {
 // Solo elegir DÓNDE guardar (sin escribir). La pantalla revisa que ese archivo
 // no esté abierto en otra pestaña y recién ahí lo escribe con jobs:save-to-path
 // (antes jobs:save-as escribía directo y podía pisar el .pljob de otra pestaña).
-ipcMain.handle('jobs:pick-save-path', async (_evt, { defaultName } = {}) => {
+ipcMain.handle('jobs:pick-save-path', async (_evt, { defaultName, currentPath } = {}) => {
   try {
-    const filePath = await elegirRutaGuardarTrabajo(defaultName);
+    const filePath = await elegirRutaGuardarTrabajo(defaultName, currentPath);
     if (!filePath) return { canceled: true };
     return { ok: true, path: filePath };
   } catch (err) {
@@ -494,9 +518,9 @@ ipcMain.handle('jobs:pick-save-path', async (_evt, { defaultName } = {}) => {
   }
 });
 
-ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName }) => {
+ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName, currentPath }) => {
   try {
-    const filePath = await elegirRutaGuardarTrabajo(defaultName);
+    const filePath = await elegirRutaGuardarTrabajo(defaultName, currentPath);
     if (!filePath) {
       return { canceled: true };
     }
@@ -521,7 +545,7 @@ ipcMain.handle('jobs:save-as', async (_evt, { payload, defaultName }) => {
 ipcMain.handle('jobs:open-from-file', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const result = await dialog.showOpenDialog(win, {
+    const result = await ultimasCarpetas.abrir(dialog, win, 'abrir-trabajo', {
       title: 'Abrir trabajo…',
       properties: ['openFile'],
       filters: [
@@ -584,7 +608,7 @@ function leerAssetDataUrl(dir, ref) {
 ipcMain.handle('dobble:import-recipe', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const result = await dialog.showOpenDialog(win, {
+    const result = await ultimasCarpetas.abrir(dialog, win, 'dobble-mazo', {
       title: 'Importar mazo Dobble (recta-dobble-deck.json)…',
       properties: ['openFile'],
       filters: [
@@ -1046,7 +1070,7 @@ ipcMain.handle('fonts:read-system', (_evt, id) => {
 ipcMain.handle('rotulos:font-add', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const pick = await dialog.showOpenDialog(win, {
+    const pick = await ultimasCarpetas.abrir(dialog, win, 'tipografia', {
       title: 'Elegir tipografía (.ttf / .otf)',
       properties: ['openFile'],
       filters: [
@@ -1264,7 +1288,7 @@ ipcMain.handle('rotulos:set-config', (_evt, patch) => {
 ipcMain.handle('rotulos:choose-dir', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const r = await dialog.showOpenDialog(win, {
+    const r = await ultimasCarpetas.abrir(dialog, win, 'carpeta-rotulos', {
       title: 'Carpeta compartida del catálogo de rótulos',
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -1643,13 +1667,14 @@ ipcMain.handle('contour:trace-potrace', async (_evt, arrayBuffer, opts = {}) => 
   });
 });
 
-ipcMain.handle('export:save-pdf', async (evt, { defaultName, bytes }) => {
+// `kind` = qué memoria de carpeta usa ('exportar-pdf' salvo que la pantalla
+// diga otra, p. ej. 'pdf-editado' del editor de PDF).
+ipcMain.handle('export:save-pdf', async (evt, { defaultName, bytes, kind }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
-  const result = await dialog.showSaveDialog(win, {
+  const result = await ultimasCarpetas.guardar(dialog, win, kindValido(kind, 'exportar-pdf'), {
     title: 'Guardar PDF',
-    defaultPath: defaultName ?? 'PrintLayout.pdf',
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
-  });
+  }, { nombre: defaultName ?? 'PrintLayout.pdf' });
   if (result.canceled || !result.filePath) {
     return { canceled: true };
   }
@@ -1667,11 +1692,10 @@ ipcMain.handle('export:save-pdf', async (evt, { defaultName, bytes }) => {
 // como" y escribimos los bytes. Espeja export:save-pdf.
 ipcMain.handle('export:save-image', async (evt, { defaultName, dataUrl }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
-  const result = await dialog.showSaveDialog(win, {
+  const result = await ultimasCarpetas.guardar(dialog, win, 'guardar-imagen', {
     title: 'Guardar imagen',
-    defaultPath: defaultName ?? 'imagen.png',
     filters: [{ name: 'PNG', extensions: ['png'] }],
-  });
+  }, { nombre: defaultName ?? 'imagen.png' });
   if (result.canceled || !result.filePath) {
     return { canceled: true };
   }
@@ -1692,7 +1716,7 @@ ipcMain.handle('pdf:repair', async (evt) => {
   if (!ghostscriptBin()) {
     return { ok: false, error: 'El motor de PDF no está disponible en esta instalación.' };
   }
-  const pick = await dialog.showOpenDialog(win, {
+  const pick = await ultimasCarpetas.abrir(dialog, win, 'reparar-pdf', {
     title: 'Elegí el/los PDF a reparar (Canva / “bloqueado” en Corel)',
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -1745,7 +1769,7 @@ ipcMain.handle('pdf-to-image:save-batch', async (evt, payload) => {
   const files = Array.isArray(payload?.files) ? payload.files : [];
   if (files.length === 0) return { canceled: true };
 
-  const pick = await dialog.showOpenDialog(win, {
+  const pick = await ultimasCarpetas.abrir(dialog, win, 'pdf-a-imagen', {
     title: 'Elegí carpeta donde guardar las imágenes',
     properties: ['openDirectory', 'createDirectory'],
   });
@@ -2212,11 +2236,10 @@ ipcMain.handle('color:write-icc', (_evt, payload) => {
 ipcMain.handle('color:save-icc-as', async (evt, payload) => {
   const { defaultName, bytes } = payload || {};
   const win = BrowserWindow.fromWebContents(evt.sender);
-  const result = await dialog.showSaveDialog(win, {
+  const result = await ultimasCarpetas.guardar(dialog, win, 'perfil-icc', {
     title: 'Guardar perfil de color',
-    defaultPath: defaultName || 'perfil.icc',
     filters: [{ name: 'Perfil de color', extensions: ['icc', 'icm'] }],
-  });
+  }, { nombre: defaultName || 'perfil.icc' });
   if (result.canceled || !result.filePath) return { canceled: true };
   try {
     fs.mkdirSync(path.dirname(result.filePath), { recursive: true });
@@ -2425,7 +2448,7 @@ ipcMain.handle('intake:set-active', (_evt, activo) => {
 ipcMain.handle('intake:choose-dir', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const r = await dialog.showOpenDialog(win, {
+    const r = await ultimasCarpetas.abrir(dialog, win, 'carpeta-pedidos', {
       title: 'Carpeta de salida de pedidos',
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -2474,7 +2497,7 @@ ipcMain.handle('intake:save-rotulo-pdf', (_evt, { dir, numeroPresupuesto, nombre
 ipcMain.handle('dobble:choose-pdf', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const r = await dialog.showOpenDialog(win, {
+    const r = await ultimasCarpetas.abrir(dialog, win, 'dobble-pdf', {
       title: 'Elegí el PDF ya armado del mazo',
       properties: ['openFile'],
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -2539,7 +2562,7 @@ ipcMain.handle('qrcut:force-release', () => {
 ipcMain.handle('qrcut:choose-dir', async () => {
   try {
     const win = BrowserWindow.getFocusedWindow();
-    const r = await dialog.showOpenDialog(win, {
+    const r = await ultimasCarpetas.abrir(dialog, win, 'carpeta-cortes', {
       title: 'Carpeta de cortes (.plt) del corte por QR',
       properties: ['openDirectory', 'createDirectory'],
     });

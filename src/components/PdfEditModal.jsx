@@ -198,7 +198,7 @@ export default function PdfEditModal({ open, onClose }) {
     setGuardando(true); setError(null); setAviso(null);
     try {
       const bytes = await buildEditedPdf(fuentesRef.current, pages);
-      const r = await window.printlayout.pdf.save(`${sinExt(base?.name)}_editado.pdf`, bytes);
+      const r = await window.printlayout.pdf.save(`${sinExt(base?.name)}_editado.pdf`, bytes, 'pdf-editado');
       if (r?.error) setError(`No se pudo guardar: ${r.error}`);
       else if (r?.path) { setAviso({ text: `Guardado: ${pages.length} página${pages.length === 1 ? '' : 's'}`, path: r.path }); setSucio(false); }
     } catch (err) {
