@@ -16,6 +16,7 @@ import { coverObjectPosition, coverCropRect, focalPoint } from '../lib/faceDetec
 import { renderPdfPage1Preview, renderTagArtPreview, renderStickerSheetPreview } from '../lib/pdfPreview.js';
 import { mirrorCutsX, classifyTagCuts, normTagHole, tagBackPlacements } from '../lib/tagSheets.js';
 import { qrMatrix, qrPlacementMm } from '../lib/exportPdf.js';
+import { paperLayout } from '../lib/paperPreview.js';
 import CellSlot from './CellSlot.jsx';
 import { isStickerSheet } from '../lib/stickerSheets.js';
 import ContourTolerancePreview from './ContourTolerancePreview.jsx';
@@ -35,6 +36,8 @@ import {
 } from '../lib/linearBleed.js';
 
 const PX_PER_MM_AT_100 = 3.78;
+// Medida en mm para mostrar: sin decimales si es entera, con coma si no.
+const fmtMm = (v) => (Math.round(v * 10) / 10).toString().replace('.', ',');
 
 // Sangrado de color (stickers por contorno): el sticker con su franja, dibujado
 // ENCIMA de la celda y recortado para no pisar a la vecina. Es la misma imagen y
@@ -261,26 +264,35 @@ export default function LayoutCanvas({
   perfSel = null,
   onSelectPerf,
   onSetPerforations,
+  // "Tamaño de hoja" (customPaper): el papel real donde se imprime. El diseño
+  // va centrado en él a tamaño exacto, y las marcas de la app y el QR van
+  // contra ESTE papel (igual que exportPdf). null = el papel es la plantilla.
+  paper = null,
 }) {
+  const {
+    paperWmm, paperHmm, paperOffXmm, paperOffYmm, hasPaper,
+    boxWmm, boxHmm, paperXmm, paperYmm, tplXmm, tplYmm,
+  } = paperLayout(template, paper);
+
   // QR de corte para la vista previa (SVG). Mismo texto/posición que la
   // impresión (qrMatrix + qrPlacementMm compartidos con exportPdf). Solo en el
   // frente. En SVG la Y va hacia abajo, así que convertimos el borde inferior
-  // (desde abajo) a un borde superior (desde arriba).
+  // (desde abajo) a un borde superior (desde arriba). Coordenadas del PAPEL.
   const qrPreview = useMemo(() => {
     // OJO: este hook corre SIEMPRE (antes del early-return por template null),
     // así que hay que tolerar template ausente sin tocar sus propiedades.
     if (!qr?.text || face === 'back' || !template) return null;
     const { n, cells } = qrMatrix(qr.text);
     const { xLeftMm, yBottomMm, sizeMm } = qrPlacementMm({
-      pageWmm: template.pageWidthMm,
+      pageWmm: paperWmm,
       sizeMm: qr.sizeMm,
       bottomMm: qr.bottomMm,
       centered: qr.centered,
     });
     const moduleMm = sizeMm / n;
-    const yTopMm = template.pageHeightMm - (yBottomMm + sizeMm);
+    const yTopMm = paperHmm - (yBottomMm + sizeMm);
     return { cells, xLeftMm, yTopMm, sizeMm, moduleMm };
-  }, [qr?.text, qr?.sizeMm, qr?.bottomMm, qr?.centered, face, template?.pageWidthMm, template?.pageHeightMm]);
+  }, [qr?.text, qr?.sizeMm, qr?.bottomMm, qr?.centered, face, !!template, paperWmm, paperHmm]);
 
   // Marcas de registro para la vista previa. SOLO cuando las DIBUJA LA APP
   // (grilla rápida / auto-pack, sin PDF de fondo): en las plantillas importadas
@@ -293,8 +305,9 @@ export default function LayoutCanvas({
     if (!(m > 0)) return null;
     const cortes = cutsForPage(template, currentPage ?? 0);
     if (!cortes.length) return null;
-    const W = template.pageWidthMm;
-    const H = template.pageHeightMm;
+    // Contra el PAPEL real (drawRegistrationMarks usa la hoja física).
+    const W = paperWmm;
+    const H = paperHmm;
     const left = m; const right = W - m; const top = m; const bottom = H - m;
     if (right <= left || bottom <= top) return null;
     return {
@@ -302,7 +315,7 @@ export default function LayoutCanvas({
       corners: [[left, top], [right, top], [left, bottom], [right, bottom]],
       W, H,
     };
-  }, [template?.pdfBase64, template?.markMarginMm, template?.markType, template?.pageWidthMm, template?.pageHeightMm, template?.cortes, template?.cortesPorPagina, face, currentPage]);
+  }, [template?.pdfBase64, template?.markMarginMm, template?.markType, paperWmm, paperHmm, template?.cortes, template?.cortesPorPagina, face, currentPage]);
 
   // Zona segura: cada polígono de corte "achicado" hacia adentro por safetyMm
   // (mismo margen que muestra el editor de imágenes). Usamos el motor Clipper que
@@ -349,10 +362,14 @@ export default function LayoutCanvas({
 
     const fit = () => {
       const padding = 64;
+      // Abajo va el paginador ("Hoja 1 de N"): se deja más lugar para que no
+      // tape el QR ni las marcas de abajo (pb-16 en el contenedor).
       const availW = measureEl.clientWidth - padding;
-      const availH = measureEl.clientHeight - padding;
-      const sheetWpx = template.pageWidthMm * PX_PER_MM_AT_100;
-      const sheetHpx = template.pageHeightMm * PX_PER_MM_AT_100;
+      const availH = measureEl.clientHeight - padding - 32;
+      // Encaja la caja que abarca papel + diseño (con "Tamaño de hoja" distinto
+      // el diseño puede salirse del papel y también tiene que verse).
+      const sheetWpx = boxWmm * PX_PER_MM_AT_100;
+      const sheetHpx = boxHmm * PX_PER_MM_AT_100;
       const s = Math.min(availW / sheetWpx, availH / sheetHpx, 1);
       setFitScale(s > 0 ? s : 1);
     };
@@ -363,7 +380,7 @@ export default function LayoutCanvas({
     return () => ro.disconnect();
     // Solo depende del TAMAÑO de hoja (no de cada cambio de cortes/template), así
     // aplicar el contorno no re-suscribe el observer ni recalcula el encaje.
-  }, [template?.id, template?.pageWidthMm, template?.pageHeightMm]);
+  }, [template?.id, boxWmm, boxHmm]);
 
   // Reset zoom cuando cambia la plantilla.
   useEffect(() => {
@@ -504,6 +521,14 @@ export default function LayoutCanvas({
     : (currentPage ?? 0) * (cellsPerPage ?? cells.length);
   const totalPages = pageCount ?? 1;
   const pxPerMm = PX_PER_MM_AT_100 * scale;
+  // Capa en coordenadas del PAPEL, puesta dentro del diseño (por eso va corrida
+  // en negativo cuando el papel es más grande).
+  const paperSvgStyle = {
+    left: -paperOffXmm * pxPerMm,
+    top: -paperOffYmm * pxPerMm,
+    width: paperWmm * pxPerMm,
+    height: paperHmm * pxPerMm,
+  };
   // Sangrado de color: cuánto puede salirse la franja de cada celda sin pisar a
   // la vecina (null si la hoja no lo usa). Sin hook: va después del return de
   // "sin plantilla" y es una cuenta barata.
@@ -526,14 +551,22 @@ export default function LayoutCanvas({
         }}
       >
         <div
-          className="flex min-h-full w-max min-w-full items-center justify-center p-8"
+          className="flex min-h-full w-max min-w-full items-center justify-center p-8 pb-16"
           onClick={(e) => {
             if (e.target === e.currentTarget) onCellClick?.(null);
           }}
         >
+          {/* Caja papel + diseño. El PAPEL real (blanco, con sombra) va abajo y
+              el diseño centrado encima, como sale impreso. Sin "Tamaño de hoja"
+              distinto, papel y diseño coinciden y se ve igual que siempre. */}
+          <div className="relative shrink-0" style={{ width: boxWmm * pxPerMm, height: boxHmm * pxPerMm }}>
           <div
-            className="relative bg-white shadow-2xl"
-            style={{ width: sheetW, height: sheetH }}
+            className="absolute bg-white shadow-2xl"
+            style={{ left: paperXmm * pxPerMm, top: paperYmm * pxPerMm, width: paperWmm * pxPerMm, height: paperHmm * pxPerMm }}
+          />
+          <div
+            className="absolute bg-white"
+            style={{ left: tplXmm * pxPerMm, top: tplYmm * pxPerMm, width: sheetW, height: sheetH }}
           >
             {isTags && face === 'back' && tagBackGiros && previewUrl
               ? tagBackGiros.map((g, gi) => g.rects.map((r, ri) => (
@@ -797,11 +830,42 @@ export default function LayoutCanvas({
                 ))}
               </svg>
             )}
+            {/* Lo que cae afuera del papel no se imprime: oscurecido, y el borde
+                del papel marcado con una línea fina. Las marcas y el QR van
+                después, en coordenadas del PAPEL (corridas del diseño). */}
+            {hasPaper && (
+              <svg
+                viewBox={`0 0 ${template.pageWidthMm} ${template.pageHeightMm}`}
+                preserveAspectRatio="none"
+                // Recortada al diseño (sin overflow-visible): así solo oscurece
+                // la parte del DISEÑO que cae afuera del papel, nunca el papel.
+                className="pointer-events-none absolute inset-0 z-[25] h-full w-full"
+              >
+                <path
+                  fillRule="evenodd"
+                  fill="rgba(15,18,24,0.62)"
+                  d={`M0 0H${template.pageWidthMm}V${template.pageHeightMm}H0Z `
+                    + `M${-paperOffXmm} ${-paperOffYmm}h${paperWmm}v${paperHmm}h${-paperWmm}Z`}
+                />
+                <rect
+                  x={-paperOffXmm}
+                  y={-paperOffYmm}
+                  width={paperWmm}
+                  height={paperHmm}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth={1}
+                  strokeDasharray="4 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+            )}
             {marksPreview && (
               <svg
                 viewBox={`0 0 ${marksPreview.W} ${marksPreview.H}`}
                 preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+                className="pointer-events-none absolute z-[26] overflow-visible"
+                style={paperSvgStyle}
               >
                 {marksPreview.type === 'circle' ? (
                   <>
@@ -829,9 +893,10 @@ export default function LayoutCanvas({
             )}
             {qrPreview && (
               <svg
-                viewBox={`0 0 ${template.pageWidthMm} ${template.pageHeightMm}`}
+                viewBox={`0 0 ${paperWmm} ${paperHmm}`}
                 preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+                className="pointer-events-none absolute z-[26] overflow-visible"
+                style={paperSvgStyle}
               >
                 {/* Quiet zone blanca ~1mm (contraste) */}
                 <rect
@@ -898,6 +963,7 @@ export default function LayoutCanvas({
                 />
               ))}
           </div>
+          </div>
         </div>
       </div>
 
@@ -955,7 +1021,9 @@ export default function LayoutCanvas({
           +
         </button>
         <span className="ml-1 text-ink-500">
-          {Math.round(template.pageWidthMm)} × {Math.round(template.pageHeightMm)} mm
+          {hasPaper
+            ? `Hoja ${fmtMm(paperWmm)} × ${fmtMm(paperHmm)} mm · diseño ${fmtMm(template.pageWidthMm)} × ${fmtMm(template.pageHeightMm)}`
+            : `${Math.round(template.pageWidthMm)} × ${Math.round(template.pageHeightMm)} mm`}
         </span>
       </div>
     </main>

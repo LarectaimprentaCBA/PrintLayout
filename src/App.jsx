@@ -5823,6 +5823,7 @@ export default function App() {
             showBackground={viewingFace !== 'back'}
             showCuts={showCuts}
             showSafety={showSafety}
+            paper={customPaper}
             qr={(selected?.conQr ?? true) && hasCuts(selected) && selected.cutId && qrConfig ? {
               text: cutIdForPage(selected, currentPage) || selected.cutId,
               sizeMm: qrConfig.qrSizeMm,
