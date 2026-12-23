@@ -1757,12 +1757,8 @@ export default function App() {
     updateActiveTab((tab) => (tab.template && tab.template.cutId === viejo
       ? { template: { ...tab.template, cutId: nuevo, cutIdManual: false } }
       : {}));
-    if (selected.cutShape !== 'contour') {
-      setToast({
-        kind: 'info',
-        text: `Este trabajo ya no corta igual que su plantilla: su QR pasa a "${nuevo}" para no pisar el corte de los otros trabajos.`,
-      });
-    }
+    // Sin aviso: pasa seguido (plantillas de 475 que se imprimen en hoja de 472)
+    // y molestaba. El nombre nuevo se ve en el panel del QR.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, templates, templatesLoading, qrConfig, activeTab?.customPaper]);
 
@@ -1781,10 +1777,6 @@ export default function App() {
     updateActiveTab((tab) => (tab.template && tab.template.cutId === viejo
       ? { template: { ...tab.template, cutId: nuevo } }
       : {}));
-    setToast({
-      kind: 'info',
-      text: `El QR de este trabajo pasa a "${nuevo}" (más corto, para que el plotter lo lea). Si ya imprimiste hojas con el QR anterior, volvé a imprimirlas antes de cortar.`,
-    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.cutId, selected?.sourceTemplateId, templates, templatesLoading, qrConfig]);
 
