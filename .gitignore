@@ -35,3 +35,6 @@ electron/templates-config.json
 # Copia de repuesto del PrintHelper dentro del paquete (la hace scripts/copy-helper.cjs
 # en cada build, a partir de helper/PrintHelper.exe)
 electron/bin/
+
+# Herramienta "Vectorizar": potrace + Real-ESRGAN (lo regenera scripts/setup-vectorizar.ps1)
+vectorizar-tools/

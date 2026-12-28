@@ -454,6 +454,8 @@ export default function TopBar({
   onEditStickerCuts,
   onOpenPdfToImage,
   onOpenPdfEdit,
+  onOpenVectorize,
+  onOpenImageTool,
   onRepairPdf,
   onOpenRevistaMaker,
   revistaBusy,
@@ -533,6 +535,9 @@ export default function TopBar({
                 onOpenRotulos && { label: 'Rótulos escolares', hint: 'Cargar tipografías y modelos de rótulo', onClick: onOpenRotulos },
                 onOpenPdfToImage && { label: 'PDF → Imagen', hint: 'Convertir un PDF en imágenes JPG o PNG', onClick: onOpenPdfToImage },
                 onOpenPdfEdit && { label: 'Editar PDF', hint: 'Sacar, ordenar o agregar páginas (guarda una copia)', onClick: onOpenPdfEdit },
+                onOpenVectorize && { label: 'Vectorizar imagen', hint: 'Pasa un logo o un dibujo a vectores (PDF o SVG)', onClick: onOpenVectorize },
+                onOpenImageTool && { label: 'Quitar fondo', hint: 'Deja transparente el fondo de una foto o de un logo', onClick: () => onOpenImageTool('fondo') },
+                onOpenImageTool && { label: 'Mejorar imagen', hint: 'Agranda una imagen chica con IA para que imprima bien', onClick: () => onOpenImageTool('mejorar') },
                 onRepairPdf && { label: 'Reparar PDF', hint: 'Para PDF de Canva que Corel no abre', onClick: onRepairPdf },
                 onOpenRevistaMaker && { label: revistaBusy ? `Revistas — ${revistaBusy}` : 'Revistas', hint: 'Abre RevistaMaker (se instala solo la primera vez)', onClick: onOpenRevistaMaker, disabled: !!revistaBusy },
               ]}

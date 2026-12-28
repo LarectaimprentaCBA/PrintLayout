@@ -71,8 +71,11 @@ export function crearExtractorPaginas(bytes) {
  * Anota en la imagen (vista previa de la página) su página en vectores. La
  * huella ata el vector a ESA vista previa: si la imagen se edita, deja de valer.
  */
-export function adjuntarPaginaPdf(img, base64) {
+export function adjuntarPaginaPdf(img, base64, origen = null) {
   if (!img || !base64) return img;
   img.pdfPage = { base64, pageIndex: 0, key: img.id, huella: huella(img.dataUrl) };
+  // origen 'vectorizar': dibujo de la herramienta Vectorizar (su vista tiene la
+  // misma transparencia que el PDF → en la hoja en blanco también sale en vectores).
+  if (origen) img.pdfPage.origen = origen;
   return img;
 }

@@ -166,6 +166,36 @@ contextBridge.exposeInMainWorld('printlayout', {
   shell: {
     showItem: (p) => ipcRenderer.invoke('shell:show-item', p),
   },
+  // Vectorizar (imagen → vector). cargar/trazar tardan: el avance llega por
+  // onProgreso ({ etapa, pct }). cerrar suelta el motor (y corta lo que esté haciendo).
+  vectorizar: {
+    disponible: () => ipcRenderer.invoke('vectorizar:disponible'),
+    cargar: (bytes, mejorar) => ipcRenderer.invoke('vectorizar:cargar', { bytes, mejorar }),
+    trazar: (grupos) => ipcRenderer.invoke('vectorizar:trazar', { grupos }),
+    guardar: (tipo, nombre, mm) => ipcRenderer.invoke('vectorizar:guardar', { tipo, nombre, mm }),
+    hoja: (mm, lado) => ipcRenderer.invoke('vectorizar:hoja', { mm, lado }),
+    cerrar: () => ipcRenderer.invoke('vectorizar:cerrar'),
+    onProgreso: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('vectorizar:progreso', handler);
+      return () => ipcRenderer.removeListener('vectorizar:progreso', handler);
+    },
+  },
+  // Mejorar imagen / Quitar fondo. procesar aplica las opciones y devuelve la
+  // vista (PNG); el avance llega por onProgreso ({ etapa, pct, mb?, totalMb? }).
+  imagenIA: {
+    disponible: () => ipcRenderer.invoke('imagen:disponible'),
+    cargar: (bytes) => ipcRenderer.invoke('imagen:cargar', { bytes }),
+    procesar: (op, lado) => ipcRenderer.invoke('imagen:procesar', { op, lado }),
+    guardar: (nombre, transparente) => ipcRenderer.invoke('imagen:guardar', { nombre, transparente }),
+    completa: () => ipcRenderer.invoke('imagen:completa'),
+    cerrar: () => ipcRenderer.invoke('imagen:cerrar'),
+    onProgreso: (cb) => {
+      const handler = (_evt, payload) => cb(payload);
+      ipcRenderer.on('imagen:progreso', handler);
+      return () => ipcRenderer.removeListener('imagen:progreso', handler);
+    },
+  },
   revistaMaker: {
     open: () => ipcRenderer.invoke('revistamaker:open'),
     onStatus: (cb) => {

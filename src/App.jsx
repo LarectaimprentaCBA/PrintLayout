@@ -20,6 +20,8 @@ import PdfUploadModal from './components/PdfUploadModal.jsx';
 import PdfImageExtractModal from './components/PdfImageExtractModal.jsx';
 import PdfToImageModal from './components/PdfToImageModal.jsx';
 import PdfEditModal from './components/PdfEditModal.jsx';
+import VectorizeModal from './components/VectorizeModal.jsx';
+import ImageToolsModal from './components/ImageToolsModal.jsx';
 import GridUploadModal from './components/GridUploadModal.jsx';
 import ImagePackModal from './components/ImagePackModal.jsx';
 import MultiSizeModal from './components/MultiSizeModal.jsx';
@@ -74,6 +76,7 @@ import { readImageFiles, readImageFile, readFilesToImages, readPdfPiecesToImages
 import { piecesWorthAsking, placePieces, wholePages } from './lib/pdfPieces.js';
 import { pdfFileBytes } from './lib/pdfUnlock.js';
 import FreeSheet from './components/FreeSheet.jsx';
+import { placeNew } from './lib/freeSheet.js';
 import StickerPdfModal from './components/StickerPdfModal.jsx';
 import { copyImage, clipboardImage, bakedImage } from './lib/imageClipboard.js';
 import { copyToSystem, isOwnClipboard, pastedFiles, pasteFromButton } from './lib/systemClipboard.js';
@@ -236,6 +239,8 @@ export default function App() {
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [pdfToImageOpen, setPdfToImageOpen] = useState(false);
   const [pdfEditOpen, setPdfEditOpen] = useState(false);
+  const [vectorizeOpen, setVectorizeOpen] = useState(false);
+  const [imageToolOpen, setImageToolOpen] = useState(null); // null | 'fondo' | 'mejorar'
   const [intakePanelOpen, setIntakePanelOpen] = useState(false);
   const [mazosPublicadosOpen, setMazosPublicadosOpen] = useState(false);
   const [qrCutPanelOpen, setQrCutPanelOpen] = useState(false);
@@ -1982,6 +1987,50 @@ export default function App() {
       conQr: false,
       freeSheet: { items: [] },
     }, { name: 'Hoja en blanco', forceNew: true });
+  };
+
+  // VECTORIZAR → hoja en blanco. El dibujo (su vista en píxeles + el mismo dibujo
+  // como PDF en vectores, ver VectorizeModal) entra a la medida que se le puso.
+  // Si la pestaña a la vista es una hoja en blanco se suma ahí; si no, se abre
+  // una hoja en blanco nueva con el dibujo.
+  const handleVectorToSheet = (img, que = 'vector') => {
+    const esVector = que === 'vector';
+    const objeto = (paper, cuantasHay) => {
+      const l = placeNew(paper, img, cuantasHay);
+      return {
+        id: `obj_${Date.now().toString(36)}_v${Math.random().toString(36).slice(2, 6)}`,
+        imageId: img.id, x: l.x, y: l.y, w: l.w, h: l.h, rot: 0,
+      };
+    };
+    if (selected?.freeSheet) {
+      layout.addToPool([img]);
+      updateActiveTab((tab) => {
+        if (!tab.template?.freeSheet) return {};
+        const items = tab.template.freeSheet.items || [];
+        const paper = { w: tab.template.pageWidthMm, h: tab.template.pageHeightMm };
+        return {
+          template: { ...tab.template, freeSheet: { ...tab.template.freeSheet, items: [...items, objeto(paper, items.length)] } },
+          isDirty: true,
+        };
+      });
+      setToast({ kind: 'success', text: esVector ? 'El dibujo vectorizado quedó en la hoja. Al exportar o imprimir sale en vectores.' : 'La imagen quedó en la hoja.' });
+      return;
+    }
+    openInTab({
+      name: 'Hoja en blanco',
+      pdfBase64: null,
+      pageWidthMm: 210,
+      pageHeightMm: 297,
+      pageCount: 1,
+      singlePage: true,
+      celdas: [],
+      celdasDorso: [],
+      cortes: [],
+      markMarginMm: 0,
+      conQr: false,
+      freeSheet: { items: [objeto({ w: 210, h: 297 }, 0)] },
+    }, { name: 'Hoja en blanco', forceNew: true, initialLayout: { images: [img] } });
+    setToast({ kind: 'success', text: esVector ? 'El dibujo vectorizado quedó en una hoja en blanco nueva. Al exportar o imprimir sale en vectores.' : 'La imagen quedó en una hoja en blanco nueva.' });
   };
 
   // PDF DE STICKERS DEL CLIENTE: se elige el archivo, la ventana arma los cortes
@@ -5762,6 +5811,8 @@ export default function App() {
           onEditRotulos={selected?.rotulos ? () => { setRotulosPlanchaInit({ ...selected.rotulos, editing: true }); setRotulosPlanchaOpen(true); } : null}
           onOpenPdfToImage={() => setPdfToImageOpen(true)}
           onOpenPdfEdit={() => setPdfEditOpen(true)}
+          onOpenVectorize={() => setVectorizeOpen(true)}
+          onOpenImageTool={(modo) => setImageToolOpen(modo)}
           onRepairPdf={handleRepairPdf}
           onOpenRevistaMaker={handleOpenRevistaMaker}
           revistaBusy={revistaBusy}
@@ -6210,6 +6261,21 @@ export default function App() {
           onClose={() => setPdfEditOpen(false)}
         />
 
+        <VectorizeModal
+          open={vectorizeOpen}
+          onClose={() => setVectorizeOpen(false)}
+          onUseInSheet={handleVectorToSheet}
+          sheetLabel={selected?.freeSheet ? 'Usar en esta hoja' : 'Usar en una hoja en blanco'}
+        />
+
+        <ImageToolsModal
+          open={!!imageToolOpen}
+          modo={imageToolOpen || 'fondo'}
+          onClose={() => setImageToolOpen(null)}
+          onUseInSheet={(img) => handleVectorToSheet(img, 'imagen')}
+          sheetLabel={selected?.freeSheet ? 'Usar en esta hoja' : 'Usar en una hoja en blanco'}
+        />
+
         <IntakePanelModal
           open={intakePanelOpen}
           onClose={() => { setIntakePanelOpen(false); refreshLaRecta(); }}
@@ -6448,6 +6514,8 @@ export default function App() {
           onPickTemplate={(id) => handleSelectTemplate(id)}
           onCreateGrid={() => { setNewTabModalOpen(false); setGridModalOpen(true); }}
           onBlankSheet={handleCreateBlankSheet}
+          onVectorize={() => { setNewTabModalOpen(false); setVectorizeOpen(true); }}
+          onImageTool={(modo) => { setNewTabModalOpen(false); setImageToolOpen(modo); }}
           onStickerPdf={() => stickerPdfInputRef.current?.click()}
           onAutoPack={() => newTabAutoPickerRef.current?.click()}
           onCountPack={() => newTabCountPickerRef.current?.click()}

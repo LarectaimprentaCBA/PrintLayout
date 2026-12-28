@@ -41,6 +41,8 @@ const { correrPsJson } = require('./powershell-utf8.cjs');
 const salida = require('./salida.cjs');
 const { crearUltimasCarpetas, kindValido } = require('./ultimas-carpetas.cjs');
 const { crearElegirArchivos } = require('./elegir-archivos.cjs');
+const { crearVectorizar } = require('./vectorizar.cjs');
+const { crearImagenIA } = require('./imagenIA.cjs');
 
 // Cada tipo de ventana de elegir/guardar archivo recuerda su ultima carpeta,
 // aparte (cargar fotos desde Descargas no mueve donde se guardan los trabajos).
@@ -1758,6 +1760,76 @@ ipcMain.handle('revistamaker:open', async (evt) => {
   if (!r.ok) console.warn('[revistamaker]', r.error);
   return r;
 });
+
+// Herramienta "Vectorizar" (imagen → vector de colores planos). El motor es un
+// proceso de Python que queda abierto mientras la ventana de Vectorizar está
+// abierta (ver electron/vectorizar.cjs y python/vectorize_engine.py). El avance
+// va por 'vectorizar:progreso'.
+const vectorizar = crearVectorizar({
+  pythonBin: PYTHON_BIN,
+  pythonDir: PYTHON_DIR,
+  toolsDir: resolveResourcePath('vectorizar-tools'),
+});
+function avisoVectorizar(evt) {
+  const sender = evt.sender;
+  return (p) => { try { if (!sender.isDestroyed()) sender.send('vectorizar:progreso', p); } catch { /* ventana cerrada */ } };
+}
+ipcMain.handle('vectorizar:disponible', () => vectorizar.disponible());
+ipcMain.handle('vectorizar:cargar', (evt, { bytes, mejorar } = {}) =>
+  vectorizar.cargar({ bytes, mejorar }, avisoVectorizar(evt)));
+ipcMain.handle('vectorizar:trazar', (evt, { grupos } = {}) =>
+  vectorizar.trazar({ grupos }, avisoVectorizar(evt)));
+// Guardar el vector: PDF (para Corel/imprimir) o SVG. Recuerda su carpeta aparte.
+ipcMain.handle('vectorizar:guardar', async (evt, { tipo, nombre, mm } = {}) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  const t = tipo === 'svg' ? 'svg' : 'pdf';
+  const result = await ultimasCarpetas.guardar(dialog, win, 'vectorizar-guardar', {
+    title: t === 'svg' ? 'Guardar vector (SVG)' : 'Guardar vector (PDF)',
+    filters: [t === 'svg' ? { name: 'SVG', extensions: ['svg'] } : { name: 'PDF', extensions: ['pdf'] }],
+  }, { nombre: nombre || `vector.${t}` });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  return vectorizar.guardar({ tipo: t, destino: result.filePath, mm });
+});
+ipcMain.handle('vectorizar:hoja', (_evt, { mm, lado } = {}) => vectorizar.paraHoja({ mm, lado }));
+ipcMain.handle('vectorizar:cerrar', () => { vectorizar.cerrar(); return { ok: true }; });
+// Al salir de la app no queda el motor abierto (ni Real-ESRGAN a mitad de camino).
+app.on('will-quit', () => { try { vectorizar.cerrar(); } catch { /* ya cerrado */ } });
+
+// Herramientas "Mejorar imagen" (agrandar con IA) y "Quitar fondo". Otro proceso
+// de Python que vive mientras su ventana está abierta (ver electron/imagenIA.cjs y
+// python/imagen_engine.py). El avance va por 'imagen:progreso'.
+// El modelo que recorta FOTOS (223 MB) no viene en el instalador: se baja la
+// primera vez a la carpeta de datos de la app (las actualizaciones no lo borran).
+const imagenIA = crearImagenIA({
+  pythonBin: PYTHON_BIN,
+  pythonDir: PYTHON_DIR,
+  toolsDir: resolveResourcePath('vectorizar-tools'),
+  modeloFondo: path.join(app.getPath('userData'), 'modelos', 'ben2-base.onnx'),
+  // El fetch de Chromium: usa los certificados de Windows (pasa por el antivirus).
+  fetch: (url, op) => require('electron').net.fetch(url, op),
+});
+function avisoImagen(evt) {
+  const sender = evt.sender;
+  return (p) => { try { if (!sender.isDestroyed()) sender.send('imagen:progreso', p); } catch { /* ventana cerrada */ } };
+}
+ipcMain.handle('imagen:disponible', () => imagenIA.disponible());
+ipcMain.handle('imagen:cargar', (_evt, { bytes } = {}) => imagenIA.cargar({ bytes }));
+ipcMain.handle('imagen:procesar', (evt, { op, lado } = {}) => imagenIA.procesar({ op, lado }, avisoImagen(evt)));
+// Guardar el resultado: PNG (con su transparencia) o JPG si no la tiene.
+ipcMain.handle('imagen:guardar', async (evt, { nombre, transparente } = {}) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  const result = await ultimasCarpetas.guardar(dialog, win, 'imagen-ia-guardar', {
+    title: 'Guardar imagen',
+    filters: transparente
+      ? [{ name: 'PNG (con transparencia)', extensions: ['png'] }]
+      : [{ name: 'PNG', extensions: ['png'] }, { name: 'JPG', extensions: ['jpg'] }],
+  }, { nombre: nombre || 'imagen.png' });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  return imagenIA.guardar({ destino: result.filePath });
+});
+ipcMain.handle('imagen:completa', () => imagenIA.completa());
+ipcMain.handle('imagen:cerrar', () => { imagenIA.cerrar(); return { ok: true }; });
+app.on('will-quit', () => { try { imagenIA.cerrar(); } catch { /* ya cerrado */ } });
 
 // PDF → Imagen: el renderer rasterizo las paginas y nos manda los bytes raw
 // (ArrayBuffer/Uint8Array vía structured clone). Aca pedimos carpeta destino y
