@@ -22,6 +22,7 @@ const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const intakeService = require('./intake/service.cjs');
 const supabase = require('./intake/supabase.cjs');
+const publicarWeb = require('./intake/publicar-web.cjs');
 const qrCutServer = require('./qrcut/server.cjs');
 const { crearEnsureBaseCut } = require('./qrcut/baseCut.cjs');
 const qrCutRelay = require('./qrcut/relay.cjs');
@@ -1302,103 +1303,19 @@ ipcMain.handle('rotulos:choose-dir', async () => {
 });
 
 // Publica el catálogo de modelos a la web (Supabase: tabla modelos_rotulos +
-// bucket público rotulos-modelos). Reusa la config Supabase del intake. TODO en
-// main: la service key NUNCA sale al renderer ni se loguea. Idempotente (upsert
-// por id, x-upsert en Storage). No corta si un modelo falla: sigue y reporta.
+// bucket público rotulos-modelos, y tipografías). Reusa la config Supabase del
+// intake. TODO en main: la service key NUNCA sale al renderer ni se loguea.
+// El trabajo está en intake/publicar-web.cjs: sube con caché de un año y con la
+// huella del contenido en el nombre (lo que no cambió no se vuelve a subir),
+// después cambia la tabla y recién al final borra el archivo viejo. No corta si
+// un modelo falla: sigue y reporta.
 ipcMain.handle('rotulos:publish-web', async () => {
   try {
     const cfg = intakeService.getConfig();
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    const SIZE_KEYS = ['grande', 'intermedio', 'chico'];
-    const models = rotulosStore.listModels();
-    const result = {
-      total: models.length,
-      publicados: 0,
-      saltados: [],
-      errores: [],
-      // Tipografías (bucket rotulos-fuentes + tabla tipografias_rotulos).
-      fuentesTotal: 0,
-      fuentesPublicadas: 0,
-      fuentesErrores: [],
-    };
-
-    for (let i = 0; i < models.length; i++) {
-      const m = models[i];
-      try {
-        const sizes = {};
-        let anyArt = false;
-        for (const key of SIZE_KEYS) {
-          const s = m.sizes?.[key];
-          if (!s?.arteFile) continue;
-          const ext = (s.ext || 'png').toLowerCase();
-          // PORTABILIDAD: ruta reconstruida desde la base actual (local o compartida).
-          const filePath = path.join(rotulosStore.modelDir(m.id), s.arteFile);
-          if (!fs.existsSync(filePath)) continue;
-          const buf = fs.readFileSync(filePath);
-          const contentType = (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : 'image/png';
-          const objectPath = `${m.id}/${key}.${ext}`;
-          await supabase.uploadPublicObject(cfg, 'rotulos-modelos', objectPath, buf, contentType);
-          sizes[key] = {
-            arte_url: supabase.publicObjectUrl(cfg, 'rotulos-modelos', objectPath),
-            textBox: s.textBox || null,
-            cutMm: s.cutMm || null,
-          };
-          anyArt = true;
-        }
-        if (!anyArt) { result.saltados.push({ nombre: m.nombre || m.id, motivo: 'sin arte' }); continue; }
-
-        // numero = con el que el cliente busca en "Nuevo trabajo" (hoy = nombre).
-        const row = {
-          id: m.id,
-          numero: m.numero || m.nombre || '',
-          nombre: m.nombre || '',
-          sizes,
-          arte_incluye_recuadro: !!m.arteIncluyeRecuadro,
-          activo: true,
-          orden: Number.isFinite(m.orden) ? m.orden : i,
-        };
-        await supabase.upsertModelosRotulos(cfg, [row]); // por modelo → aísla fallas
-        result.publicados += 1;
-      } catch (e) {
-        result.errores.push({ nombre: m.nombre || m.id, error: e.message });
-      }
-    }
-
-    // --- Tipografías: bucket `rotulos-fuentes` + tabla `tipografias_rotulos`. ---
-    const fonts = rotulosStore.listFonts();
-    result.fuentesTotal = fonts.length;
-    for (let i = 0; i < fonts.length; i++) {
-      const fnt = fonts[i];
-      try {
-        const ext = (fnt.ext || 'ttf').toLowerCase();
-        // PORTABILIDAD: ruta reconstruida desde fontsDir() + <id>.<ext> (igual que
-        // rotulos:read-font), no el `archivo` absoluto guardado.
-        const filePath = path.join(rotulosStore.fontsDir(), `${fnt.id}.${ext}`);
-        if (!fs.existsSync(filePath)) {
-          result.fuentesErrores.push({ familia: fnt.familia || fnt.id, error: 'archivo no encontrado' });
-          continue;
-        }
-        const buf = fs.readFileSync(filePath);
-        const contentType = ext === 'otf' ? 'font/otf' : (ext === 'ttc' ? 'font/collection' : 'font/ttf');
-        const objectPath = `${fnt.id}.${ext}`;
-        await supabase.uploadPublicObject(cfg, 'rotulos-fuentes', objectPath, buf, contentType);
-        const row = {
-          id: fnt.id,
-          familia: fnt.familia || fnt.id,
-          archivo_url: supabase.publicObjectUrl(cfg, 'rotulos-fuentes', objectPath),
-          ext,
-          activo: true,
-          orden: Number.isFinite(fnt.orden) ? fnt.orden : i,
-        };
-        await supabase.upsertTipografiasRotulos(cfg, [row]); // por fuente → aísla fallas
-        result.fuentesPublicadas += 1;
-      } catch (e) {
-        result.fuentesErrores.push({ familia: fnt.familia || fnt.id, error: e.message });
-      }
-    }
-
+    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore });
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -1408,9 +1325,10 @@ ipcMain.handle('rotulos:publish-web', async () => {
 // Publica un mazo Dobble a la web /busca2 de una: guarda el PDF ya armado en un
 // lugar estable (userData/busca2-mazos/<id>.pdf), lo registra en el mapa
 // mazo_id→PDF (para que el exportador automático de pedidos lo copie), sube la
-// preview al bucket público `mazos-busca2` (path <id>.png, x-upsert) y hace
-// upsert de la ficha en la tabla `mazos_busca2`. TODO en main: la service key
-// NUNCA sale al renderer ni se loguea. Idempotente (mismo id pisa todo).
+// preview al bucket público `mazos-busca2` (con caché de un año y la huella del
+// contenido en el nombre: <id>-<huella>.png) y hace upsert de la ficha en la
+// tabla `mazos_busca2`; si había una imagen anterior, la borra al final. TODO en
+// main: la service key NUNCA sale al renderer ni se loguea. Idempotente.
 ipcMain.handle('busca2:publish-mazo', async (_evt, payload = {}) => {
   try {
     const { id, nombre, descripcion, orden, pdfBytes, previewDataUrl } = payload;
@@ -1433,26 +1351,22 @@ ipcMain.handle('busca2:publish-mazo', async (_evt, payload = {}) => {
       dobbleMazoPdfMap: { ...(cfg.dobbleMazoPdfMap || {}), [mazoId]: pdfPath },
     });
 
-    // 2) Subir la preview al bucket público (pisa con x-upsert).
-    const previewObjectPath = `${mazoId}.png`;
-    await supabase.uploadPublicObject(
-      cfg, 'mazos-busca2', previewObjectPath, dataUrlToBuffer(previewDataUrl), 'image/png',
-    );
-    const previewUrl = supabase.publicObjectUrl(cfg, 'mazos-busca2', previewObjectPath);
-
-    // 3) Upsert de la ficha del catálogo. precio_id null → la web usa armado-31.
+    // 2) y 3) La preview al bucket público (caché largo, nombre con huella) y
+    // después la ficha del catálogo; al final se borra la preview anterior.
+    // precio_id null → la web usa armado-31.
     const ordenNum = Number.isFinite(Number(orden)) ? Math.floor(Number(orden)) : 0;
-    const row = {
+    const fila = {
       id: mazoId,
       nombre: name,
       // La columna descripcion es NOT NULL → vacío = '' (nunca null).
       descripcion: (descripcion && String(descripcion).trim()) || '',
-      preview_path: previewUrl,
       precio_id: null,
       activo: true,
       orden: ordenNum,
     };
-    await supabase.upsertMazosBusca2(cfg, [row]);
+    const { previewUrl } = await publicarWeb.publicarMazo({
+      supabase, cfg, fila, buf: dataUrlToBuffer(previewDataUrl),
+    });
 
     return { ok: true, previewUrl, pdfPath, id: mazoId };
   } catch (err) {
@@ -1468,7 +1382,23 @@ ipcMain.handle('busca2:list-mazos', async () => {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
     const mazos = await supabase.listMazosBusca2(cfg);
-    return { ok: true, mazos };
+    // sinCache = imágenes publicadas a la vieja (cada visita las baja enteras).
+    return { ok: true, mazos, sinCache: publicarWeb.mazosSinCache(cfg, mazos) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Pasa a caché largo las imágenes de mazos ya publicadas a la vieja (botón del
+// panel "Mazos publicados"). No corre solo.
+ipcMain.handle('busca2:renovar-cache', async () => {
+  try {
+    const cfg = intakeService.getConfig();
+    if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
+      return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
+    }
+    const result = await publicarWeb.renovarMazos({ supabase, cfg });
+    return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1510,9 +1440,8 @@ ipcMain.handle('busca2:delete-mazo', async (_evt, { id } = {}) => {
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    await supabase.deleteMazoBusca2(cfg, mazoId);
-    // La preview es best-effort: si falla el borrado del objeto, no cortamos.
-    try { await supabase.removePublicObject(cfg, 'mazos-busca2', `${mazoId}.png`); } catch (_) { /* ignore */ }
+    // Primero la ficha, después su imagen (best-effort: si falla, no cortamos).
+    await publicarWeb.borrarMazo({ supabase, cfg, id: mazoId });
     // Sacar del mapa mazo_id→PDF (para que no quede colgado).
     const map = { ...(cfg.dobbleMazoPdfMap || {}) };
     if (map[mazoId]) { delete map[mazoId]; intakeService.setConfig({ dobbleMazoPdfMap: map }); }

@@ -132,6 +132,8 @@ contextBridge.exposeInMainWorld('printlayout', {
     listMazos: () => ipcRenderer.invoke('busca2:list-mazos'),
     updateMazo: (id, fields) => ipcRenderer.invoke('busca2:update-mazo', { id, fields }),
     deleteMazo: (id) => ipcRenderer.invoke('busca2:delete-mazo', { id }),
+    // Pasa a caché largo las imágenes de mazos ya publicadas a la vieja.
+    renovarCache: () => ipcRenderer.invoke('busca2:renovar-cache'),
   },
   pdf: {
     // kind (opcional) = memoria de carpeta de esa ventana ('exportar-pdf' si no se dice).

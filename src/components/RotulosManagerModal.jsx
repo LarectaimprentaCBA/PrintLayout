@@ -34,6 +34,24 @@ const extFromFile = (file) => {
   return (file?.name || '').toLowerCase().endsWith('.png') ? 'png' : 'jpg';
 };
 
+// Resumen de los ARCHIVOS de una publicación a la web (arte + tipografías):
+// cuántos se subieron, cuántos ya estaban iguales y con qué caché los devuelve
+// la web. Los datos los arma el main (intake/publicar-web.cjs).
+function resumenArchivos(r) {
+  const n = (c, uno, varios) => `${c} ${c === 1 ? uno : varios}`;
+  const partes = [];
+  if (r.archivosSubidos > 0) partes.push(n(r.archivosSubidos, 'subido', 'subidos'));
+  if (r.archivosSinCambios > 0) {
+    partes.push(n(r.archivosSinCambios, 'ya estaba igual (no se volvió a subir)', 'ya estaban iguales (no se volvieron a subir)'));
+  }
+  if (r.archivosBorrados > 0) partes.push(n(r.archivosBorrados, 'viejo borrado', 'viejos borrados'));
+  if (partes.length === 0) return 'Archivos: ninguno.';
+  const cache = (r.cacheControl && !(r.sinCacheLargo || []).length)
+    ? ` La web los devuelve con caché de un año (${r.cacheControl}).`
+    : '';
+  return `Archivos: ${partes.join(', ')}.${cache}`;
+}
+
 // Caja por defecto en la parte baja del rótulo (el usuario la mueve).
 function defaultBox(cutW, cutH) {
   const w = round2(cutW * 0.8);
@@ -355,7 +373,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   }, [api]);
 
   // Publicar el catálogo de modelos a la web (Supabase). Todo el trabajo con la
-  // service key vive en el main; acá sólo disparamos y mostramos el resumen.
+  // service key vive en el main; acá sólo disparamos y mostramos el resumen
+  // (resumenArchivos: qué se subió, qué no hizo falta y con qué caché quedó).
   const publishWeb = useCallback(async () => {
     if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
     if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
@@ -372,10 +391,14 @@ export default function RotulosManagerModal({ open, onClose }) {
       const detalle = [
         ...(r.errores || []).map((e) => `• ${e.nombre}: ${e.error}`),
         ...(r.fuentesErrores || []).map((e) => `• fuente ${e.familia}: ${e.error}`),
+        ...(r.sinCacheLargo || []).map((e) => `• ${e.archivo}: la web lo devuelve sin caché largo (${e.cacheControl})`),
+        ...(r.avisos || []).map((a) => `• ${a}`),
+        ...(r.soloEnLaWeb || []).map((x) => `• Ojo: ${x.tipo === 'modelo' ? 'el modelo' : 'la tipografía'} «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicado como estaba).`),
       ].join('\n');
+      const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length);
       setFeedback({
-        kind: (r.errores?.length || r.fuentesErrores?.length) ? 'err' : 'ok',
-        text: `Publicación a la web: ${parts.join(', ')}.${detalle ? `\n${detalle}` : ''}`,
+        kind: hayFalla ? 'err' : 'ok',
+        text: `Publicación a la web: ${parts.join(', ')}.\n${resumenArchivos(r)}${detalle ? `\n${detalle}` : ''}`,
       });
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo publicar.' });
@@ -625,7 +648,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                 {publishing ? 'Publicando…' : 'Publicar a la web'}
               </button>
               <span className="text-[10px] text-ink-500">
-                Sube los {models.length} modelo(s) al catálogo online para que los vean los clientes.
+                Sube los {models.length} modelo(s) al catálogo online para que los vean los clientes. Solo se suben los archivos que cambiaron.
               </span>
             </div>
           </div>
@@ -819,7 +842,7 @@ export default function RotulosManagerModal({ open, onClose }) {
             </>
           ) : (
             <>
-              {feedback && <span className={`min-w-0 flex-1 text-[11px] leading-tight ${fbColor}`}>{feedback.text}</span>}
+              {feedback && <span data-aviso="rotulos-resultado" className={`min-w-0 flex-1 whitespace-pre-line text-[11px] leading-tight ${fbColor}`}>{feedback.text}</span>}
               <button
                 type="button"
                 onClick={handleClose}

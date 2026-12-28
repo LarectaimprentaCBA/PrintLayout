@@ -311,26 +311,109 @@ async function listFuentesFotos(cfg) {
 // ---- Rótulos: catálogo de modelos (tabla `modelos_rotulos` + bucket público
 // `rotulos-modelos`). PrintLayout es la fuente de verdad; la web /rotulos lo lee.
 
-// Sube (o pisa, x-upsert) un objeto a un bucket. objectPath = '<modelId>/<size>.<ext>'.
-async function uploadPublicObject(cfg, bucket, objectPath, buffer, contentType) {
+// Caché de lo que se publica para la web: un año, en segundos.
+const CACHE_UN_ANIO = 365 * 24 * 60 * 60; // 31536000
+
+// Segundos de `max-age` de una cabecera cache-control (0 si no trae).
+function maxAgeDe(cacheControl) {
+  const m = /(?:^|[\s,])max-age=(\d+)/i.exec(String(cacheControl || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+// Sube (o pisa, x-upsert) un objeto a un bucket público.
+//
+// CACHÉ: se indica con la cabecera `cache-control: max-age=<segundos>` del
+// pedido (lo mismo que manda la librería oficial de Supabase cuando el cuerpo
+// son bytes). Supabase guarda ese valor y lo devuelve tal cual al pedir el
+// archivo. SIN la cabecera guarda "no-cache": nadie puede guardarlo y cada
+// visita lo baja entero (así se pasó la cuota de la web en 12/2026).
+//
+// OJO: con caché largo, un archivo que cambia y conserva el nombre se sigue
+// viendo viejo. Por eso quien publica le pone la huella del contenido al nombre
+// (ver publicar-web.cjs): archivo distinto = dirección distinta.
+async function uploadPublicObject(cfg, bucket, objectPath, buffer, contentType, { cacheSegundos = 0 } = {}) {
   assertCfg(cfg);
   const url = `${cfg.supabaseUrl}/storage/v1/object/${bucket}/${encodeObjectPath(objectPath)}`;
-  const res = await fetchConTiempo(url, {
-    method: 'POST',
-    headers: {
-      ...authHeaders(cfg),
-      'Content-Type': contentType || 'application/octet-stream',
-      'x-upsert': 'true',
-    },
-    body: buffer,
-  }, TIEMPO_ARCHIVOS_MS);
+  const headers = {
+    ...authHeaders(cfg),
+    'Content-Type': contentType || 'application/octet-stream',
+    'x-upsert': 'true',
+  };
+  if (cacheSegundos > 0) headers['cache-control'] = `max-age=${Math.floor(cacheSegundos)}`;
+  const res = await fetchConTiempo(url, { method: 'POST', headers, body: buffer }, TIEMPO_ARCHIVOS_MS);
   if (!res.ok) throw await readErr(res, `Storage upload (${objectPath})`);
   return true;
+}
+
+// Pide un objeto público como lo pide la web (un GET a su dirección) y dice qué
+// contestó: si está y con qué `cache-control`. Baja 1 solo byte (Range).
+//   - Se mira el GET y no un HEAD: al HEAD Supabase le contesta otra cabecera
+//     que al GET (medido el 28/12/2026 sobre el mismo archivo: "private,
+//     no-cache" al HEAD, "no-cache" al GET). La web usa GET.
+//   - `cache: 'no-store'` + `cache-control: no-cache`: que conteste la web y no
+//     la copia que la propia app pudo haber guardado de un pedido anterior.
+// Devuelve { existe, status, cacheControl, maxAge }.
+async function publicObjectInfo(cfg, bucket, objectPath) {
+  assertCfg(cfg);
+  const res = await fetchConTiempo(publicObjectUrl(cfg, bucket, objectPath), {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'User-Agent': SERVER_UA, Range: 'bytes=0-0', 'Cache-Control': 'no-cache' },
+  });
+  // El cuerpo no interesa (1 byte, o el archivo entero si ignoraron el Range).
+  try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch (_) { /* ignore */ }
+  const cacheControl = res.headers.get('cache-control') || '';
+  return { existe: res.ok, status: res.status, cacheControl, maxAge: maxAgeDe(cacheControl) };
 }
 
 // URL pública de un objeto de un bucket público.
 function publicObjectUrl(cfg, bucket, objectPath) {
   return `${cfg.supabaseUrl}/storage/v1/object/public/${bucket}/${encodeObjectPath(objectPath)}`;
+}
+
+// Lectura simple de una tabla (GET). Devuelve siempre una lista.
+async function leerFilas(cfg, consulta, etiqueta) {
+  assertCfg(cfg);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${consulta}`, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (!res.ok) throw await readErr(res, etiqueta);
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+// Lo que la web tiene publicado HOY (id + direcciones de los archivos). De acá
+// sale qué archivo ya está arriba (no se vuelve a subir) y cuál queda viejo y
+// hay que borrar después de reemplazarlo. Solo leen.
+function listModelosRotulos(cfg) {
+  return leerFilas(cfg, 'modelos_rotulos?select=id,nombre,sizes', 'modelos_rotulos list');
+}
+function listTipografiasRotulos(cfg) {
+  return leerFilas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url', 'tipografias_rotulos list');
+}
+// Cambia SOLO la dirección de los archivos de una fila ya publicada (PATCH por
+// id): para pasar a caché largo algo que está en la web pero no en el catálogo
+// de esta PC, sin tocar nada más de la fila.
+async function cambiarDireccionRotulo(cfg, tabla, id, campos) {
+  assertCfg(cfg);
+  const permitido = { modelos_rotulos: 'sizes', tipografias_rotulos: 'archivo_url' }[tabla];
+  const claves = Object.keys(campos || {});
+  if (!permitido || claves.length !== 1 || claves[0] !== permitido) throw new Error(`cambio no permitido en ${tabla}`);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify(campos),
+  });
+  if (!res.ok) throw await readErr(res, `${tabla} patch`);
+  return true;
+}
+// La ficha de UN mazo (o null si todavía no está publicada).
+async function getMazoBusca2(cfg, id) {
+  const filas = await leerFilas(
+    cfg, `mazos_busca2?id=eq.${encodeURIComponent(id)}&select=id,preview_path`, 'mazos_busca2 get',
+  );
+  return filas[0] || null;
 }
 
 // Upsert de filas del catálogo de modelos de rótulos (PK id, merge-duplicates).
@@ -672,12 +755,19 @@ module.exports = {
   listFuentesFotos,
   upsertConfig,
   // Rótulos
+  CACHE_UN_ANIO,
+  maxAgeDe,
   uploadPublicObject,
+  publicObjectInfo,
   publicObjectUrl,
+  listModelosRotulos,
+  listTipografiasRotulos,
+  cambiarDireccionRotulo,
   upsertModelosRotulos,
   upsertTipografiasRotulos,
   upsertMazosBusca2,
   listMazosBusca2,
+  getMazoBusca2,
   patchMazoBusca2,
   deleteMazoBusca2,
   removePublicObject,

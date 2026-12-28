@@ -79,6 +79,7 @@ const BLOQUEADAS = [
   'paper-presets:sync-push',
   'intake:set-active', 'intake:set-config', 'intake:poll-now', 'intake:publish-catalog', 'intake:publish-config',
   'rotulos:publish-web', 'rotulos:migrate-to-shared',
+  'busca2:publish-mazo', 'busca2:update-mazo', 'busca2:delete-mazo', 'busca2:renovar-cache',
   'qrcut:set-config', 'qrcut:reconnect', 'qrcut:force-release', 'qrcut:allow-firewall',
   'print:open-printer-config', 'print:reset-printer-config',
 ];

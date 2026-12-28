@@ -12,14 +12,20 @@ export default function MazosPublicadosModal({ open, onClose }) {
   const [draft, setDraft] = useState(null); // { nombre, descripcion, orden }
   const [busyId, setBusyId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  // Imágenes publicadas a la vieja (sin caché: cada visita las baja enteras).
+  const [sinCache, setSinCache] = useState(0);
+  const [renovando, setRenovando] = useState(false);
+  const [aviso, setAviso] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const res = await window.printlayout.busca2.listMazos();
-      if (res?.ok) setMazos(Array.isArray(res.mazos) ? res.mazos : []);
-      else setError(res?.error || 'No se pudieron cargar los mazos.');
+      if (res?.ok) {
+        setMazos(Array.isArray(res.mazos) ? res.mazos : []);
+        setSinCache(Number(res.sinCache) || 0);
+      } else setError(res?.error || 'No se pudieron cargar los mazos.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -32,6 +38,7 @@ export default function MazosPublicadosModal({ open, onClose }) {
     setEditId(null);
     setDraft(null);
     setConfirmDeleteId(null);
+    setAviso('');
     load();
   }, [open, load]);
 
@@ -97,6 +104,31 @@ export default function MazosPublicadosModal({ open, onClose }) {
     }
   };
 
+  // Vuelve a subir las imágenes viejas con caché largo (la web las guarda y deja
+  // de bajarlas en cada visita). Todo el trabajo va en el main.
+  const renovarCache = async () => {
+    setRenovando(true);
+    setError('');
+    setAviso('');
+    try {
+      const res = await window.printlayout.busca2.renovarCache();
+      if (!res?.ok) { setError(res?.error || 'No se pudo arreglar.'); return; }
+      const fallas = [
+        ...(res.errores || []).map((e) => `${e.nombre}: ${e.error}`),
+        ...(res.sinCacheLargo || []).map((e) => `${e.archivo}: la web la devuelve sin caché largo (${e.cacheControl})`),
+      ];
+      if (fallas.length) setError(`No quedó todo arreglado:\n• ${fallas.join('\n• ')}`);
+      if (res.renovadas > 0 && !(res.sinCacheLargo || []).length) {
+        setAviso(`Listo: ${res.renovadas === 1 ? '1 imagen quedó' : `${res.renovadas} imágenes quedaron`} con caché de un año.`);
+      }
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRenovando(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div className="flex max-h-[85vh] w-[44rem] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl">
@@ -118,8 +150,34 @@ export default function MazosPublicadosModal({ open, onClose }) {
         </div>
 
         {error && (
-          <div className="mx-4 mt-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
+          <div className="mx-4 mt-3 whitespace-pre-line rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
             {error}
+          </div>
+        )}
+
+        {aviso && (
+          <div className="mx-4 mt-3 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300">
+            {aviso}
+          </div>
+        )}
+
+        {sinCache > 0 && !loading && (
+          <div
+            data-aviso="mazos-sin-cache"
+            className="mx-4 mt-3 flex items-center justify-between gap-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+          >
+            <span>
+              {sinCache === 1 ? 'Hay 1 imagen publicada' : `Hay ${sinCache} imágenes publicadas`} sin caché:
+              cada visita a la web {sinCache === 1 ? 'la' : 'las'} vuelve a bajar entera{sinCache === 1 ? '' : 's'}.
+            </span>
+            <button
+              type="button"
+              onClick={renovarCache}
+              disabled={renovando}
+              className="shrink-0 rounded border border-amber-500/50 px-2 py-1 text-xs text-amber-100 hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              {renovando ? 'Arreglando…' : 'Arreglar ahora'}
+            </button>
           </div>
         )}
 
