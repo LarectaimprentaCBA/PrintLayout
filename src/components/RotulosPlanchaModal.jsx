@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveSizeLayout, resolveScaledOverlay, effectivePad, DEFAULT_BOX_PAD_MM, padForSize } from '../rotulos/textLayout.js';
+import { resolveSizeLayout, resolveScaledOverlay, effectivePad, DEFAULT_BOX_PAD_MM, padForSize, MOTOR_TEXTO, motorDe, motorPara } from '../rotulos/textLayout.js';
 import { makeCanvasMeasure, drawRotuloOverlay } from '../rotulos/drawOverlay.js';
 import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
@@ -22,7 +22,15 @@ function normalizePads(v) {
 const LINE_HEIGHT = 1.15;
 const MIN_PT = 3;
 const MAX_PT = 120;
-const LINE_MODES = [{ v: 'auto', t: 'Auto' }, { v: '1', t: '1 línea' }, { v: '2', t: '2 líneas' }];
+// Renglones del nombre por tamaño. "3" y "4" cortan en los Enter que se
+// escribieron (si faltan, entre palabras).
+const LINE_MODES = [
+  { v: 'auto', t: 'Auto', ayuda: 'Elige sola la cantidad de renglones que deja la letra más grande' },
+  { v: '1', t: '1', ayuda: 'Todo en 1 renglón' },
+  { v: '2', t: '2', ayuda: 'En 2 renglones' },
+  { v: '3', t: '3', ayuda: 'En 3 renglones (corta en los Enter)' },
+  { v: '4', t: '4', ayuda: 'En 4 renglones (corta en los Enter)' },
+];
 
 const PALETTE_KEY = 'rotulos.palette';
 const DEFAULT_PALETTE = ['#000000', '#ffffff', '#e11d2a', '#1d4ed8', '#059669', '#f59e0b'];
@@ -74,7 +82,7 @@ function NumMm({ label, value, onChange }) {
   );
 }
 
-function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox, padMm, onPadChange, text, mode, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange }) {
+function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox, padMm, onPadChange, text, mode, motor = 1, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange }) {
   const DISP_W = 280;
   const cutW = cutMm?.w || 40;
   const cutH = cutMm?.h || 20;
@@ -145,8 +153,8 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
   const measure = useMemo(() => (family ? makeCanvasMeasure(family) : null), [family]);
   const layout = useMemo(() => {
     if (!measure || !textBox) return null;
-    return resolveSizeLayout({ text, mode, boxWmm: Math.max(1, textBox.w - 2 * pad), boxHmm: Math.max(1, textBox.h - 2 * pad), minPt: MIN_PT, maxPt: MAX_PT, lineHeightFactor: LINE_HEIGHT, measurePt: measure });
-  }, [measure, textBox, text, mode, pad]);
+    return resolveSizeLayout({ text, mode, boxWmm: Math.max(1, textBox.w - 2 * pad), boxHmm: Math.max(1, textBox.h - 2 * pad), minPt: MIN_PT, maxPt: MAX_PT, lineHeightFactor: LINE_HEIGHT, measurePt: measure, motor: motorPara(mode, motor) });
+  }, [measure, textBox, text, mode, motor, pad]);
   // Abraza el nombre + aplica la escala de letra (la zona es el máximo; agrandar
   // la lleva hasta el borde del sticker).
   const scaled = useMemo(() => {
@@ -214,11 +222,12 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
               </div>
             );
           })()}
-          <div className="flex overflow-hidden rounded border border-ink-700">
+          <div data-renglones={sizeKey} className="flex items-center overflow-hidden rounded border border-ink-700" title="Renglones del nombre en este tamaño">
+            <span className="bg-ink-900 px-1.5 py-0.5 text-[10px] text-ink-400">Renglones</span>
             {LINE_MODES.map((m) => (
-              <button key={m.v} type="button" onClick={() => onModeChange(m.v)}
+              <button key={m.v} type="button" data-modo={m.v} title={m.ayuda} onClick={() => onModeChange(m.v)}
                 className={`px-2 py-0.5 text-[10px] ${mode === m.v ? 'bg-accent-600 text-white' : 'bg-ink-800 text-ink-300 hover:bg-ink-700'}`}>
-                {m.v === 'auto' && layout && mode === 'auto' ? `Auto (${layout.count})` : m.t}
+                {m.v === 'auto' && layout && mode === 'auto' ? `Auto (${layout.lines.length})` : m.t}
               </button>
             ))}
           </div>
@@ -296,6 +305,9 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   const [text, setText] = useState('');
   const [debouncedText, setDebouncedText] = useState('');
   const [lineModes, setLineModes] = useState({ grande: 'auto', intermedio: 'auto', chico: 'auto' });
+  // Reglas del reparto en renglones: un trabajo nuevo usa las nuevas (hasta 4);
+  // uno ya armado sigue con las que tenía, para que no cambie al reabrirlo.
+  const [motorTexto, setMotorTexto] = useState(MOTOR_TEXTO);
   const [textScales, setTextScales] = useState({});
   const [arteBySize, setArteBySize] = useState({});
   const [family, setFamily] = useState(null);
@@ -360,10 +372,12 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       setText(init.text || '');
       if (init.lineModes) setLineModes(init.lineModes);
       setTextScales(init.textScales || {});
+      setMotorTexto(motorDe(init));
     } else {
       // Trabajo nuevo: no arrastrar el nombre del armado anterior.
       setText('');
       setTextScales({});
+      setMotorTexto(MOTOR_TEXTO);
     }
     Promise.all([api.modelsList(), api.fontsList()]).then(([m, f]) => {
       const ms = Array.isArray(m) ? m : [];
@@ -460,6 +474,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       boxPadMm,
       text,
       lineModes,
+      motorTexto,
       textScales,
       outline,
       boxOverrides,
@@ -557,11 +572,17 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
             </div>
 
             <label className="text-xs text-ink-300">
-              <span className="mb-1 block">Texto (Enter = corte preferido)</span>
+              <span data-ayuda="titulo-texto" className="mb-1 block">
+                {motorTexto === MOTOR_TEXTO ? 'Texto (cada Enter = un renglón, hasta 4)' : 'Texto (Enter = corte preferido)'}
+              </span>
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
                 placeholder={'Luz Martínez\n4° A T.M.'}
                 className="w-full resize-none rounded border border-ink-700 bg-ink-800 px-2 py-1.5 text-sm text-ink-100 outline-none focus:border-accent-500" />
-              <span className="mt-1 block text-[10px] text-ink-500">Cada tamaño decide solo 1 o 2 líneas (Auto). Podés forzarlo en cada tarjeta del preview.</span>
+              <span data-ayuda="renglones" className="mt-1 block text-[10px] text-ink-500">
+                {motorTexto === MOTOR_TEXTO
+                  ? 'En Auto, cada tamaño usa los renglones que dejan la letra más grande. Podés fijarlos en cada vista de la derecha.'
+                  : 'Trabajo armado con las reglas de antes: en Auto, 1 o 2 renglones por tamaño. Podés fijar 3 o 4 en cada vista de la derecha.'}
+              </span>
             </label>
           </div>
 
@@ -586,7 +607,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                       arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={boxColor}
                       drawBox={drawBoxDe(key)} padMm={padForSize(boxPadMm, key)}
                       onPadChange={(v) => setBoxPadMm((prev) => ({ ...normalizePads(prev), [key]: v }))}
-                      text={debouncedText} mode={lineModes[key]} outline={outline}
+                      text={debouncedText} mode={lineModes[key]} motor={motorTexto} outline={outline}
                       onModeChange={(m) => setLineModes((prev) => ({ ...prev, [key]: m }))}
                       onBoxChange={(b) => setOverride(key, b)} onResetBox={() => resetOverride(key)}
                       isOverridden={!!boxOverrides[key]}

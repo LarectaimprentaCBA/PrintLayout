@@ -9,12 +9,120 @@ const norm = (s) => String(s ?? '').replace(/\r/g, '');
 const OVERLAY_MIN_PT = 3;
 const CUT_MARGIN_MM = 0.5; // margen mínimo entre la letra y el borde del sticker
 
+// ---------------------------------------------------------------------------
+// MOTOR DEL REPARTO EN RENGLONES (contrato web §16.2)
+//   motor 1 → las reglas de siempre: 1 o 2 renglones. Es lo que vale cuando no
+//             se pasa `motor`: los pedidos viejos y el texto de las fotos con
+//             marco dan EXACTAMENTE lo mismo que antes.
+//   motor 2 → hasta 4 renglones. Lo usa un pedido cuya receta trae
+//             `overrides.motorTexto = 2` (el cliente ya vio esos renglones).
+// La web copia este archivo tal cual; los casos de docs/rotulos-renglones/ dicen
+// qué tiene que dar.
+export const MOTOR_TEXTO = 2;
+export const MAX_RENGLONES = 4;
+export const MODOS_DE_RENGLONES = ['auto', '1', '2', '3', '4'];
+const HUECOS_MAXIMOS = 59; // tope de lugares donde se prueba cortar (textos larguísimos)
+
+// Qué motor pide una receta: 2 solo si lo dice; cualquier otra cosa, el de siempre.
+export function motorDe(overrides) {
+  return Number(overrides?.motorTexto) === MOTOR_TEXTO ? MOTOR_TEXTO : 1;
+}
+
+// Motor para UN tamaño: "3" y "4" solo existen en el motor nuevo, así que quien
+// los elige a mano los obtiene aunque el trabajo sea de los de antes.
+export function motorPara(mode, motor = 1) {
+  return (mode === '3' || mode === '4') ? MOTOR_TEXTO : (motor === MOTOR_TEXTO ? MOTOR_TEXTO : 1);
+}
+
+// Los renglones que el cliente escribió: uno por Enter, sin los vacíos y con los
+// espacios de más sacados. "Escribió dos Enter" = acá hay 3.
+export function renglonesEscritos(text) {
+  return norm(text).split('\n')
+    .map((s) => s.split(/\s+/).filter(Boolean).join(' '))
+    .filter((s) => s.length > 0);
+}
+
+// Reparto del motor 2 para 3 y 4 renglones.
+//   · Si el cliente escribió `count` renglones o más, se corta SOLO en sus Enter:
+//     los que sobran se juntan (más de 4 renglones se agrupan en 4).
+//   · Si escribió menos, sus Enter se respetan y los cortes que faltan van entre
+//     palabras.
+//   · Entre los repartos posibles gana el que deja el renglón más ancho lo más
+//     corto posible; a igual renglón más ancho, el segundo más ancho, y así. Si
+//     siguen iguales, el que corta antes.
+function repartirEnRenglones(text, count, measurePt) {
+  const escritos = renglonesEscritos(text).map((r) => r.split(' '));
+  const palabras = escritos.flat();
+  const n = Math.min(Math.max(1, Math.floor(Number(count) || 1)), MAX_RENGLONES, palabras.length);
+  if (n <= 1) return [palabras.join(' ')];
+
+  // Un "hueco" i es el lugar entre la palabra i-1 y la i (1 … palabras-1).
+  const enters = [];
+  let pos = 0;
+  for (const r of escritos.slice(0, -1)) { pos += r.length; enters.push(pos); }
+  let fijos; let libres; let faltan;
+  if (escritos.length >= n) {
+    fijos = []; libres = enters; faltan = n - 1;
+  } else {
+    const esEnter = new Set(enters);
+    fijos = enters; faltan = n - escritos.length;
+    libres = [];
+    for (let i = 1; i < palabras.length; i++) if (!esEnter.has(i)) libres.push(i);
+  }
+  if (libres.length > HUECOS_MAXIMOS) {
+    const paso = Math.ceil(libres.length / HUECOS_MAXIMOS);
+    libres = libres.filter((_, i) => i % paso === 0);
+  }
+
+  // Ancho de las palabras [desde, hasta) en un renglón, en milésimas de punto a
+  // cuerpo 10: entero, para que dos repartos iguales empaten de verdad.
+  const medir = (s) => (measurePt ? measurePt(s, 10) : s.length);
+  const anchos = new Map();
+  const ancho = (desde, hasta) => {
+    const clave = desde * 4096 + hasta;
+    let a = anchos.get(clave);
+    if (a === undefined) { a = Math.round(medir(palabras.slice(desde, hasta).join(' ')) * 1000); anchos.set(clave, a); }
+    return a;
+  };
+
+  let mejor = null; let mejorAnchos = null;
+  const probar = (elegidos) => {
+    const cortes = fijos.length ? [...fijos, ...elegidos].sort((a, b) => a - b) : elegidos;
+    const medidas = [];
+    let desde = 0;
+    for (const c of cortes) { medidas.push(ancho(desde, c)); desde = c; }
+    medidas.push(ancho(desde, palabras.length));
+    medidas.sort((a, b) => b - a);
+    if (mejorAnchos) {
+      let i = 0;
+      while (i < medidas.length && medidas[i] === mejorAnchos[i]) i += 1;
+      if (i === medidas.length || medidas[i] > mejorAnchos[i]) return; // igual o peor: queda el anterior
+    }
+    mejor = cortes.slice(); mejorAnchos = medidas;
+  };
+  const elegir = (desdeIndice, elegidos) => {
+    if (elegidos.length === faltan) { probar(elegidos); return; }
+    const quedan = faltan - elegidos.length;
+    for (let i = desdeIndice; i <= libres.length - quedan; i++) elegir(i + 1, [...elegidos, libres[i]]);
+  };
+  elegir(0, []);
+
+  const out = [];
+  let desde = 0;
+  for (const c of mejor) { out.push(palabras.slice(desde, c).join(' ')); desde = c; }
+  out.push(palabras.slice(desde).join(' '));
+  return out;
+}
+
 // Divide el texto en `count` líneas.
 //   count 1 → todo junto (los Enter pasan a ser espacios).
 //   count 2 → si hay Enter(s), corta en el límite de segmento que mejor balancea
 //             (respeta el Enter); si no, balancea por palabras (minimiza el ancho
 //             de la línea más larga).
-export function computeLines(text, count, measurePt) {
+//   count 3 y 4 → solo con `motor` 2 (ver repartirEnRenglones). Con el motor de
+//             siempre, todo lo que no es 1 se reparte en 2, como hasta ahora.
+export function computeLines(text, count, measurePt, motor = 1) {
+  if (motor === MOTOR_TEXTO && count > 2) return repartirEnRenglones(text, count, measurePt);
   const segments = norm(text).split('\n').map((s) => s.trim()).filter((s) => s.length > 0);
   const allWords = segments.join(' ').split(/\s+/).filter(Boolean);
   if (count <= 1 || allWords.length <= 1) {
@@ -45,14 +153,35 @@ export function computeLines(text, count, measurePt) {
 // Resuelve las líneas + tamaño para UN tamaño de rótulo según el modo.
 //   mode 'auto' → prueba 1 y 2 líneas, se queda con el que da MAYOR fontSize.
 //   mode '1' | '2' → esa cantidad fija.
+// Con `motor` 2 (contrato web §16.2):
+//   mode 'auto' → prueba 1 y 2 como siempre, 3 solo si el cliente escribió al
+//                 menos dos Enter y 4 solo si escribió al menos tres. Gana la
+//                 letra más grande; a igual letra, menos renglones.
+//   mode '1' … '4' → esa cantidad fija.
 // Devuelve { count, lines, fontSizePt }.
 export function resolveSizeLayout({
   text, mode = 'auto', boxWmm, boxHmm,
-  minPt = 3, maxPt = 120, lineHeightFactor = 1.15, measurePt,
+  minPt = 3, maxPt = 120, lineHeightFactor = 1.15, measurePt, motor = 1,
 }) {
   const fitFor = (lines) => fitTextIntoBox({
     lines, boxWmm, boxHmm, minPt, maxPt, lineHeightFactor, measurePt,
   });
+
+  if (motor === MOTOR_TEXTO) {
+    const probar = (count) => {
+      const lines = computeLines(text, count, measurePt, MOTOR_TEXTO);
+      return { count, lines, fontSizePt: fitFor(lines).fontSizePt };
+    };
+    const fijo = ['1', '2', '3', '4'].indexOf(mode) + 1;
+    if (fijo) return probar(fijo);
+    const escritos = renglonesEscritos(text).length;
+    const cand = [1, 2];
+    if (escritos >= 3) cand.push(3);
+    if (escritos >= 4) cand.push(4);
+    const probados = cand.map(probar);
+    probados.sort((a, b) => (b.fontSizePt - a.fontSizePt) || (a.count - b.count));
+    return probados[0];
+  }
 
   if (mode === '1' || mode === '2') {
     const count = mode === '1' ? 1 : 2;

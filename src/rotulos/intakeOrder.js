@@ -42,6 +42,17 @@
 // remarcado:true → recién ahí "procesado".
 
 import { existePlancha } from './planchas.js';
+import { MOTOR_TEXTO, motorDe } from './textLayout.js';
+
+// Renglones por tamaño que pide la receta. Una receta SIN motorTexto = 2 es de
+// las reglas de antes: ahí "3" y "4" no existían y todo lo que no era "1" o "2"
+// se armaba en automático. Se deja así, para que el pedido salga con los mismos
+// renglones que vio el cliente (contrato web §16.2).
+export function modosDeLaReceta(ov) {
+  const modos = (ov && ov.lineModes && typeof ov.lineModes === 'object') ? ov.lineModes : {};
+  if (motorDe(ov) === MOTOR_TEXTO) return modos;
+  return Object.fromEntries(Object.entries(modos).map(([k, v]) => [k, (v === '1' || v === '2') ? v : 'auto']));
+}
 
 // Error con código fijo de motivo.
 const fallo = (code, message) => Object.assign(new Error(message), { code });
@@ -95,7 +106,8 @@ export function createRotuloIntakeHandler(deps) {
         // objeto {grande,intermedio,chico} o número; padForSize maneja ambos + default 0.8.
         boxPadMm: ov.boxPadMm ?? undefined,
         outline: ov.outline || null,
-        lineModes: ov.lineModes || {},
+        lineModes: modosDeLaReceta(ov),
+        motorTexto: motorDe(ov), // 2 solo si la receta lo trae
         textScales: ov.textScales || {},
         boxOverrides: ov.boxOverrides || {},
       };

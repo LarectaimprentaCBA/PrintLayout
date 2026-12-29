@@ -1,0 +1,6782 @@
+{
+ "que": "Casos del reparto del nombre de un rótulo en renglones (contrato web §16.2). Ver LEEME.md.",
+ "motorTexto": 2,
+ "ajuste": {
+  "minPt": 3,
+  "maxPt": 120,
+  "lineHeightFactor": 1.15
+ },
+ "archivos": [
+  {
+   "archivo": "textLayout.js",
+   "origen": "src/rotulos/textLayout.js",
+   "sha256": "148404c1fedde33af1f2ea7a17180371b517055d9c8f99ca6605828ed913f385"
+  },
+  {
+   "archivo": "vendor/fitText.js",
+   "origen": "src/rotulos/vendor/fitText.js",
+   "sha256": "e9b34ad983e4daf89109ae663eeba14081926fce6b018df145c11954fdfc8931"
+  },
+  {
+   "archivo": "boxEditing.js",
+   "origen": "src/rotulos/boxEditing.js",
+   "sha256": "670d02f02c2f3d38f0121d1be165d4d2bafe82b7309170cab8e0a71614c44e80"
+  }
+ ],
+ "casosRegla": [
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 24.65
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 19.05
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 24.65
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 24.65
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 24.65
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Juan Pérez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan",
+    "Pérez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 10.47
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 10.47
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Valentina",
+    "Rodríguez Gómez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Valentina",
+    "Rodríguez Gómez"
+   ],
+   "cuerpoPt": 12.06
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 7.74
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Valentina",
+    "Rodríguez Gómez"
+   ],
+   "cuerpoPt": 12.06
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 16.43
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 16.43
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 6.83
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 6.83
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Valentina",
+    "Rodríguez Gómez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 5.92
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Valentina Rodríguez Gómez"
+   ],
+   "cuerpoPt": 5.92
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Valentina",
+    "Rodríguez Gómez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Valentina Rodríguez Gómez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Valentina",
+    "Rodríguez",
+    "Gómez"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 23.8
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 14.03
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 23.8
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 23.8
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 23.8
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Sofía Martínez"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Sofía\nMartínez",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Sofía",
+    "Martínez"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 8.23
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 8.23
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 12.23
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 6.08
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 12.23
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 12.23
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 5.37
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 5.37
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 4.65
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 4.65
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 5.83
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.31
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 7.24
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 10.98
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.8
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.29
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 5.55
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.45
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.1
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.41
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.45
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.62
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.13
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 6.56
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 9.29
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.85
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 9.29
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.28
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.28
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3.71
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3.71
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 15.72
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 11.01
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 15.72
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.43
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 14.79
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 49.3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 49.3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 49.3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 49.3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 49.3
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 8.38
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Ana",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Ana"
+   ],
+   "cuerpoPt": 6.9
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 11.79
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "1",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 11.79
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "2",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 7.39
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.93
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3.7
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 15.8
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "1",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 8.71
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "2",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 15.8
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 16.43
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 12.32
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 7.69
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "1",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 7.69
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "2",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.19
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 6.66
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "1",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 6.66
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "2",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3.45
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3
+  }
+ ],
+ "tipografias": [
+  {
+   "familia": "Cocon",
+   "archivo": "font_mrp973q0_i1e8xw.otf",
+   "noTiene": "",
+   "anchos10": {
+    "5": 5.899993896484375,
+    "Juan Pérez": 49.19989013671875,
+    "3ro B Colegio San José": 104.43977355957031,
+    "Juan Pérez 3ro B": 75.46981811523438,
+    "Colegio San José": 78.16984558105469,
+    "3ro B": 24.049942016601562,
+    "Juan": 21.27996826171875,
+    "Pérez": 25.699935913085938,
+    "3ro": 15.77996826171875,
+    "B": 6.04998779296875,
+    "Colegio": 36.24993896484375,
+    "San José": 39.699920654296875,
+    "Colegio San": 55.52989196777344,
+    "José": 20.419967651367188,
+    "Emma López": 59.449920654296875,
+    "2do A Turno mañana Colegio del Sol": 168.4796600341797,
+    "Emma López 2do A": 88.17985534667969,
+    "Turno mañana Colegio del Sol": 139.74972534179688,
+    "Emma López 2do A Turno mañana": 157.24972534179688,
+    "Colegio del Sol": 70.67985534667969,
+    "2do A": 26.50994873046875,
+    "2do A Turno mañana": 95.57981872558594,
+    "Turno mañana": 66.84988403320312,
+    "Mateo": 29.949951171875,
+    "Fernández 4to C Turno tarde Escuela Belgrano": 214.1995391845703,
+    "Mateo Fernández": 80.68983459472656,
+    "4to C Turno tarde Escuela Belgrano": 163.45965576171875,
+    "Mateo Fernández 4to C": 107.07977294921875,
+    "Turno tarde Escuela Belgrano": 137.06971740722656,
+    "Mateo Fernández 4to C Turno tarde": 163.96963500976562,
+    "Escuela Belgrano": 80.17985534667969,
+    "Fernández": 48.5198974609375,
+    "Fernández 4to C": 74.90983581542969,
+    "Fernández 4to C Turno tarde": 131.79969787597656,
+    "4to C": 24.169952392578125,
+    "4to C Turno tarde": 81.059814453125,
+    "Turno tarde": 54.66987609863281,
+    "Benjamín": 44.519927978515625,
+    "Álvarez Sala de 5 Jardín Arco Iris": 149.5496368408203,
+    "Benjamín Álvarez": 81.16984558105469,
+    "Sala de 5 Jardín Arco Iris": 112.89971923828125,
+    "Benjamín Álvarez Sala": 102.94979858398438,
+    "de 5 Jardín Arco Iris": 91.11976623535156,
+    "Benjamín Álvarez Sala de": 116.89976501464844,
+    "5 Jardín Arco Iris": 77.1697998046875,
+    "Benjamín Álvarez Sala de 5": 125.01974487304688,
+    "Jardín Arco Iris": 69.04981994628906,
+    "Benjamín Álvarez Sala de 5 Jardín": 155.81967163085938,
+    "Arco Iris": 38.24989318847656,
+    "Benjamín Álvarez Sala de 5 Jardín Arco": 179.23960876464844,
+    "Iris": 14.8299560546875,
+    "Álvarez": 34.429931640625,
+    "Álvarez Sala": 56.20988464355469,
+    "Álvarez Sala de": 70.15985107421875,
+    "Álvarez Sala de 5": 78.27983093261719,
+    "Álvarez Sala de 5 Jardín": 109.07975769042969,
+    "Álvarez Sala de 5 Jardín Arco": 132.49969482421875,
+    "Sala": 19.559967041015625,
+    "Sala de": 33.50993347167969,
+    "Sala de 5": 41.629913330078125,
+    "Sala de 5 Jardín": 72.42984008789062,
+    "Sala de 5 Jardín Arco": 95.84977722167969,
+    "de": 11.72998046875,
+    "de 5": 19.849960327148438,
+    "de 5 Jardín": 50.64988708496094,
+    "de 5 Jardín Arco": 74.06982421875,
+    "5 Jardín": 36.699920654296875,
+    "5 Jardín Arco": 60.11985778808594,
+    "Jardín": 28.579940795898438,
+    "Jardín Arco": 51.9998779296875,
+    "Arco": 21.199951171875,
+    "Lucía Gómez": 59.5198974609375,
+    "1ro A": 22.429931640625,
+    "Lucía": 24.969955444335938,
+    "Gómez": 32.3299560546875,
+    "1ro": 13.989959716796875,
+    "A": 6.2199859619140625,
+    "Thiago Núñez": 64.16987609863281,
+    "Sala verde": 48.119903564453125,
+    "Thiago": 32.349945068359375,
+    "Núñez": 29.599945068359375,
+    "verde": 26.339950561523438
+   }
+  },
+  {
+   "familia": "Burbank Big Cd Bd",
+   "archivo": "font_ms4x99sr_5zec2d.otf",
+   "noTiene": "",
+   "anchos10": {
+    "5": 3.9199981689453125,
+    "Juan Pérez": 34.09992980957031,
+    "3ro B Colegio San José": 71.10984802246094,
+    "Juan Pérez 3ro B": 52.01988220214844,
+    "Colegio San José": 53.18989562988281,
+    "3ro B": 16.169952392578125,
+    "Juan": 14.97998046875,
+    "Pérez": 17.369949340820312,
+    "3ro": 10.4599609375,
+    "B": 3.959991455078125,
+    "Colegio": 23.339950561523438,
+    "San José": 28.099945068359375,
+    "Colegio San": 36.459930419921875,
+    "José": 14.979965209960938,
+    "Emma López": 38.619903564453125,
+    "2do A Turno mañana Colegio del Sol": 111.05979919433594,
+    "Emma López 2do A": 57.85987854003906,
+    "Turno mañana Colegio del Sol": 91.81982421875,
+    "Emma López 2do A Turno mañana": 103.31979370117188,
+    "Colegio del Sol": 46.35990905761719,
+    "2do A": 17.489974975585938,
+    "2do A Turno mañana": 62.94989013671875,
+    "Turno mañana": 43.70991516113281,
+    "Mateo": 20.169967651367188,
+    "Fernández 4to C Turno tarde Escuela Belgrano": 143.34971618652344,
+    "Mateo Fernández": 54.10990905761719,
+    "4to C Turno tarde Escuela Belgrano": 109.40977478027344,
+    "Mateo Fernández 4to C": 72.34986877441406,
+    "Turno tarde Escuela Belgrano": 91.16981506347656,
+    "Mateo Fernández 4to C Turno tarde": 110.31979370117188,
+    "Escuela Belgrano": 53.19989013671875,
+    "Fernández": 32.18994140625,
+    "Fernández 4to C": 50.429901123046875,
+    "Fernández 4to C Turno tarde": 88.39982604980469,
+    "4to C": 16.489959716796875,
+    "4to C Turno tarde": 54.45988464355469,
+    "Turno tarde": 36.21992492675781,
+    "Benjamín": 28.839950561523438,
+    "Álvarez Sala de 5 Jardín Arco Iris": 102.59982299804688,
+    "Benjamín Álvarez": 53.34989929199219,
+    "Sala de 5 Jardín Arco Iris": 78.08987426757812,
+    "Benjamín Álvarez Sala": 68.2398681640625,
+    "de 5 Jardín Arco Iris": 63.19990539550781,
+    "Benjamín Álvarez Sala de": 77.94985961914062,
+    "5 Jardín Arco Iris": 53.48991394042969,
+    "Benjamín Álvarez Sala de 5": 83.61985778808594,
+    "Jardín Arco Iris": 47.819915771484375,
+    "Benjamín Álvarez Sala de 5 Jardín": 105.01982116699219,
+    "Arco Iris": 26.419952392578125,
+    "Benjamín Álvarez Sala de 5 Jardín Arco": 121.27980041503906,
+    "Iris": 10.15997314453125,
+    "Álvarez": 22.75994873046875,
+    "Álvarez Sala": 37.64991760253906,
+    "Álvarez Sala de": 47.35990905761719,
+    "Álvarez Sala de 5": 53.0299072265625,
+    "Álvarez Sala de 5 Jardín": 74.42987060546875,
+    "Álvarez Sala de 5 Jardín Arco": 90.68984985351562,
+    "Sala": 13.139968872070312,
+    "Sala de": 22.849960327148438,
+    "Sala de 5": 28.51995849609375,
+    "Sala de 5 Jardín": 49.919921875,
+    "Sala de 5 Jardín Arco": 66.17990112304688,
+    "de": 7.959991455078125,
+    "de 5": 13.629989624023438,
+    "de 5 Jardín": 35.02995300292969,
+    "de 5 Jardín Arco": 51.28993225097656,
+    "5 Jardín": 25.319961547851562,
+    "5 Jardín Arco": 41.57994079589844,
+    "Jardín": 19.64996337890625,
+    "Jardín Arco": 35.909942626953125,
+    "Arco": 14.509979248046875,
+    "Lucía Gómez": 39.0399169921875,
+    "1ro A": 15.539962768554688,
+    "Lucía": 16.269973754882812,
+    "Gómez": 21.019943237304688,
+    "1ro": 9.749969482421875,
+    "A": 4.0399932861328125,
+    "Thiago Núñez": 41.319915771484375,
+    "Sala verde": 32.79994201660156,
+    "Thiago": 20.5699462890625,
+    "Núñez": 18.999969482421875,
+    "verde": 17.90997314453125
+   }
+  },
+  {
+   "familia": "California Vibes",
+   "archivo": "font_mt1yjwlb_xa6yz1.otf",
+   "noTiene": "",
+   "anchos10": {
+    "5": 4.3699951171875,
+    "Juan Pérez": 32.84992980957031,
+    "3ro B Colegio San José": 64.36982727050781,
+    "Juan Pérez 3ro B": 51.94987487792969,
+    "Colegio San José": 45.26988220214844,
+    "3ro B": 16.909957885742188,
+    "Juan": 13.619979858398438,
+    "Pérez": 17.039962768554688,
+    "3ro": 10.829971313476562,
+    "B": 3.8899993896484375,
+    "Colegio": 18.089950561523438,
+    "San José": 24.989944458007812,
+    "Colegio San": 30.84991455078125,
+    "José": 12.22998046875,
+    "Emma López": 32.52995300292969,
+    "2do A Turno mañana Colegio del Sol": 106.67971801757812,
+    "Emma López 2do A": 51.299896240234375,
+    "Turno mañana Colegio del Sol": 87.90977478027344,
+    "Emma López 2do A Turno mañana": 94.9097900390625,
+    "Colegio del Sol": 44.29988098144531,
+    "2do A": 16.5799560546875,
+    "2do A Turno mañana": 60.189849853515625,
+    "Turno mañana": 41.41990661621094,
+    "Mateo": 17.289962768554688,
+    "Fernández 4to C Turno tarde Escuela Belgrano": 144.98965454101562,
+    "Mateo Fernández": 51.7698974609375,
+    "4to C Turno tarde Escuela Belgrano": 110.50971984863281,
+    "Mateo Fernández 4to C": 70.74984741210938,
+    "Turno tarde Escuela Belgrano": 91.52976989746094,
+    "Mateo Fernández 4to C Turno tarde": 110.56973266601562,
+    "Escuela Belgrano": 51.70988464355469,
+    "Fernández": 32.289947509765625,
+    "Fernández 4to C": 51.2698974609375,
+    "Fernández 4to C Turno tarde": 91.08978271484375,
+    "4to C": 16.789962768554688,
+    "4to C Turno tarde": 56.60984802246094,
+    "Turno tarde": 37.62989807128906,
+    "Benjamín": 27.119949340820312,
+    "Álvarez Sala de 5 Jardín Arco Iris": 101.75971984863281,
+    "Benjamín Álvarez": 53.27989196777344,
+    "Sala de 5 Jardín Arco Iris": 75.59977722167969,
+    "Benjamín Álvarez Sala": 66.91984558105469,
+    "de 5 Jardín Arco Iris": 61.95982360839844,
+    "Benjamín Álvarez Sala de": 76.49981689453125,
+    "5 Jardín Arco Iris": 52.379852294921875,
+    "Benjamín Álvarez Sala de 5": 83.05979919433594,
+    "Jardín Arco Iris": 45.81986999511719,
+    "Benjamín Álvarez Sala de 5 Jardín": 104.74974060058594,
+    "Arco Iris": 24.129928588867188,
+    "Benjamín Álvarez Sala de 5 Jardín Arco": 118.80970764160156,
+    "Iris": 10.069961547851562,
+    "Álvarez": 23.969955444335938,
+    "Álvarez Sala": 37.60990905761719,
+    "Álvarez Sala de": 47.18988037109375,
+    "Álvarez Sala de 5": 53.74986267089844,
+    "Álvarez Sala de 5 Jardín": 75.43980407714844,
+    "Álvarez Sala de 5 Jardín Arco": 89.49977111816406,
+    "Sala": 11.449966430664062,
+    "Sala de": 21.029937744140625,
+    "Sala de 5": 27.589920043945312,
+    "Sala de 5 Jardín": 49.27986145019531,
+    "Sala de 5 Jardín Arco": 63.33982849121094,
+    "de": 7.389984130859375,
+    "de 5": 13.949966430664062,
+    "de 5 Jardín": 35.63990783691406,
+    "de 5 Jardín Arco": 49.69987487792969,
+    "5 Jardín": 26.0599365234375,
+    "5 Jardín Arco": 40.119903564453125,
+    "Jardín": 19.499954223632812,
+    "Jardín Arco": 33.55992126464844,
+    "Arco": 11.869979858398438,
+    "Lucía Gómez": 32.2899169921875,
+    "1ro A": 14.159957885742188,
+    "Lucía": 12.929977416992188,
+    "Gómez": 17.169952392578125,
+    "1ro": 8.739974975585938,
+    "A": 3.2299957275390625,
+    "Thiago Núñez": 37.329925537109375,
+    "Sala verde": 31.34991455078125,
+    "Thiago": 17.429962158203125,
+    "Núñez": 17.709976196289062,
+    "verde": 17.7099609375
+   }
+  },
+  {
+   "familia": "Child Chat",
+   "archivo": "font_mufwik8h_4ax1hw.ttf",
+   "noTiene": "éóñáíÁú",
+   "anchos10": {
+    "5": 5.5,
+    "Juan Perez": 51.97993469238281,
+    "3ro B Colegio San Jose": 104.89985656738281,
+    "Juan Perez 3ro B": 79.95989990234375,
+    "Colegio San Jose": 76.91989135742188,
+    "3ro B": 25.059967041015625,
+    "Juan": 22.299972534179688,
+    "Perez": 26.759963989257812,
+    "3ro": 15.269973754882812,
+    "B": 6.8699951171875,
+    "Colegio": 32.80995178222656,
+    "San Jose": 41.18994140625,
+    "Colegio San": 51.579925537109375,
+    "Jose": 22.419967651367188,
+    "Emma Lopez": 57.08992004394531,
+    "2do A Turno manana Colegio del Sol": 160.31979370117188,
+    "Emma Lopez 2do A": 86.05989074707031,
+    "Turno manana Colegio del Sol": 131.34982299804688,
+    "Emma Lopez 2do A Turno manana": 151.38980102539062,
+    "Colegio del Sol": 66.01991271972656,
+    "2do A": 26.049972534179688,
+    "2do A Turno manana": 91.3798828125,
+    "Turno manana": 62.409912109375,
+    "Mateo": 31.419937133789062,
+    "Fernandez 4to C Turno tarde Escuela Belgrano": 216.18971252441406,
+    "Mateo Fernandez": 82.72987365722656,
+    "4to C Turno tarde Escuela Belgrano": 164.87977600097656,
+    "Mateo Fernandez 4to C": 112.9498291015625,
+    "Turno tarde Escuela Belgrano": 134.65982055664062,
+    "Mateo Fernandez 4to C Turno tarde": 170.38975524902344,
+    "Escuela Belgrano": 77.21989440917969,
+    "Fernandez": 48.38993835449219,
+    "Fernandez 4to C": 78.60989379882812,
+    "Fernandez 4to C Turno tarde": 136.04981994628906,
+    "4to C": 27.299957275390625,
+    "4to C Turno tarde": 84.73988342285156,
+    "Turno tarde": 54.519927978515625,
+    "Benjamin": 40.72993469238281,
+    "Alvarez Sala de 5 Jardin Arco Iris": 150.65975952148438,
+    "Benjamin Alvarez": 78.19987487792969,
+    "Sala de 5 Jardin Arco Iris": 113.1898193359375,
+    "Benjamin Alvarez Sala": 99.10983276367188,
+    "de 5 Jardin Arco Iris": 92.27986145019531,
+    "Benjamin Alvarez Sala de": 112.89982604980469,
+    "5 Jardin Arco Iris": 78.4898681640625,
+    "Benjamin Alvarez Sala de 5": 121.31982421875,
+    "Jardin Arco Iris": 70.06986999511719,
+    "Benjamin Alvarez Sala de 5 Jardin": 153.1897735595703,
+    "Arco Iris": 38.199920654296875,
+    "Benjamin Alvarez Sala de 5 Jardin Arco": 177.9297332763672,
+    "Iris": 13.4599609375,
+    "Alvarez": 34.54994201660156,
+    "Alvarez Sala": 55.45989990234375,
+    "Alvarez Sala de": 69.24989318847656,
+    "Alvarez Sala de 5": 77.66989135742188,
+    "Alvarez Sala de 5 Jardin": 109.53984069824219,
+    "Alvarez Sala de 5 Jardin Arco": 134.27980041503906,
+    "Sala": 17.989959716796875,
+    "Sala de": 31.779953002929688,
+    "Sala de 5": 40.199951171875,
+    "Sala de 5 Jardin": 72.06990051269531,
+    "Sala de 5 Jardin Arco": 96.80986022949219,
+    "de": 10.8699951171875,
+    "de 5": 19.289993286132812,
+    "de 5 Jardin": 51.159942626953125,
+    "de 5 Jardin Arco": 75.89990234375,
+    "5 Jardin": 37.36994934082031,
+    "5 Jardin Arco": 62.10990905761719,
+    "Jardin": 28.949951171875,
+    "Jardin Arco": 53.689910888671875,
+    "Arco": 21.819961547851562,
+    "Lucia Gomez": 59.119903564453125,
+    "1ro A": 23.799957275390625,
+    "Lucia": 23.749954223632812,
+    "Gomez": 32.449951171875,
+    "1ro": 14.759963989257812,
+    "A": 6.1199951171875,
+    "Thiago Nunez": 61.16993713378906,
+    "Sala verde": 46.93992614746094,
+    "Thiago": 29.5799560546875,
+    "Nunez": 28.66998291015625,
+    "verde": 26.02996826171875
+   }
+  }
+ ],
+ "casosTipografias": [
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 8.37,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 12.33,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 12.33,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 5.46,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 4.73,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 10.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.19,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.45,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.03,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 11.89,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.03,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.19,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.45,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 9.37,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 12.49,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.34,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3.76,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.2,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 11.39,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 15.02,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 7.43,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 6.44,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Cocon"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 12.2,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 18.12,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 7.96,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 8.62,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 5.62,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.87,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.89,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 5.15,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.46,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 9.8,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 14.13,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 6.39,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 5.54,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de 5",
+    "Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 24.65,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 23.33,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Burbank Big Cd Bd"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 13.12,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 18.56,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Pérez 3ro B Colegio San José"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Pérez\n3ro B\nColegio San José",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan Pérez",
+    "3ro B",
+    "Colegio",
+    "San José"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 9.24,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 6.02,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Emma López 2do A Turno mañana Colegio del Sol"
+   ],
+   "cuerpoPt": 5.22,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Emma López 2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Emma López\n2do A\nTurno mañana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Emma López",
+    "2do A",
+    "Turno mañana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 5.18,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernández 4to C Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.5,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernández",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernández 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 9.95,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala",
+    "de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 14.41,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 6.49,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Benjamín Álvarez Sala de 5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 5.63,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala de",
+    "5 Jardín Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Benjamín Álvarez Sala de 5 Jardín Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Benjamín",
+    "Álvarez Sala",
+    "de 5 Jardín",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 24.65,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Lucía Gómez 1ro A"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Lucía Gómez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Lucía",
+    "Gómez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 24.65,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Núñez Sala verde"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Thiago Núñez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Núñez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "California Vibes"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Juan Perez 3ro B Colegio San Jose"
+   ],
+   "cuerpoPt": 8.16,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio San Jose"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio",
+    "San Jose"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio San Jose"
+   ],
+   "cuerpoPt": 12.53,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio San Jose"
+   ],
+   "cuerpoPt": 12.53,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio",
+    "San Jose"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Juan Perez 3ro B Colegio San Jose"
+   ],
+   "cuerpoPt": 5.33,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio San Jose"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio",
+    "San Jose"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Juan Perez 3ro B Colegio San Jose"
+   ],
+   "cuerpoPt": 4.62,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio San Jose"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Juan Perez\n3ro B\nColegio San Jose",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Juan Perez",
+    "3ro B",
+    "Colegio",
+    "San Jose"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana Colegio del Sol"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Emma Lopez",
+    "2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Emma Lopez",
+    "2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 11.2,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Emma Lopez",
+    "2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana Colegio del Sol"
+   ],
+   "cuerpoPt": 4.19,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Emma Lopez",
+    "2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana Colegio del Sol"
+   ],
+   "cuerpoPt": 3.45,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Emma Lopez 2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Emma Lopez\n2do A\nTurno manana\nColegio del Sol",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Emma Lopez",
+    "2do A",
+    "Turno manana",
+    "Colegio del Sol"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernandez 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernandez",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernandez 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Mateo",
+    "Fernandez 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.27,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernandez",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 11.38,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernandez 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 12.27,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernandez 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 4.19,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernandez",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernandez 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Mateo Fernandez 4to C",
+    "Turno tarde Escuela Belgrano"
+   ],
+   "cuerpoPt": 3.45,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Mateo Fernandez",
+    "4to C Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Mateo\nFernandez\n4to C\nTurno tarde\nEscuela Belgrano",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Mateo",
+    "Fernandez 4to C",
+    "Turno tarde",
+    "Escuela Belgrano"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Benjamin Alvarez Sala",
+    "de 5 Jardin Arco Iris"
+   ],
+   "cuerpoPt": 7.39,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala de 5",
+    "Jardin Arco Iris"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala",
+    "de 5 Jardin",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Benjamin Alvarez Sala",
+    "de 5 Jardin Arco Iris"
+   ],
+   "cuerpoPt": 9.74,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala de 5",
+    "Jardin Arco Iris"
+   ],
+   "cuerpoPt": 12.41,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala",
+    "de 5 Jardin",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Benjamin Alvarez Sala de 5 Jardin Arco Iris"
+   ],
+   "cuerpoPt": 4.38,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala de 5",
+    "Jardin Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala",
+    "de 5 Jardin",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Benjamin Alvarez Sala de 5 Jardin Arco Iris"
+   ],
+   "cuerpoPt": 3.8,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala de 5",
+    "Jardin Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Benjamin Alvarez Sala de 5 Jardin Arco Iris",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Benjamin",
+    "Alvarez Sala",
+    "de 5 Jardin",
+    "Arco Iris"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Lucia Gomez 1ro A"
+   ],
+   "cuerpoPt": 14.79,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro A"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Lucia Gomez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.31,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro A"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Lucia Gomez 1ro A"
+   ],
+   "cuerpoPt": 8.38,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Lucia Gomez 1ro A"
+   ],
+   "cuerpoPt": 6.9,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Lucia Gomez\n\n1ro A",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Lucia",
+    "Gomez",
+    "1ro",
+    "A"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Nunez Sala verde"
+   ],
+   "cuerpoPt": 11.75,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 4.93,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande típico",
+   "anchoMm": 46,
+   "altoMm": 6,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3.7,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Nunez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 15.76,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 16.43,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "grande alto",
+   "anchoMm": 34,
+   "altoMm": 20,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 12.32,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Nunez Sala verde"
+   ],
+   "cuerpoPt": 7.66,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "intermedio típico",
+   "anchoMm": 30,
+   "altoMm": 3.4,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "auto",
+   "renglones": [
+    "Thiago Nunez Sala verde"
+   ],
+   "cuerpoPt": 6.64,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "3",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  },
+  {
+   "texto": "Thiago Nunez\nSala verde",
+   "recuadro": "chico típico",
+   "anchoMm": 26,
+   "altoMm": 2.8,
+   "modo": "4",
+   "renglones": [
+    "Thiago",
+    "Nunez",
+    "Sala",
+    "verde"
+   ],
+   "cuerpoPt": 3,
+   "tipografia": "Child Chat"
+  }
+ ]
+}

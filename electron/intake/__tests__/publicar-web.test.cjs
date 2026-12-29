@@ -245,9 +245,9 @@ async function main() {
 
     // La fila es la de siempre, salvo las direcciones.
     const filaA = falso.tablas.modelos_rotulos.get('rot_a');
-    // (y la marca por tamaño, que es nueva: contrato §16.1; se prueba en P)
+    // (y la marca y la demasía por tamaño, que son nuevas: contrato §16.1; se prueban en P y S)
     const sinUrl = (f) => JSON.parse(JSON.stringify(f, (k, v) => (k === 'arte_url' ? undefined : v)));
-    const sinMarcaPorTamano = (f) => ({ ...f, sizes: Object.fromEntries(Object.entries(f.sizes).map(([k, s]) => { const { arte_incluye_recuadro: _, ...resto } = s; return [k, resto]; })) });
+    const sinMarcaPorTamano = (f) => ({ ...f, sizes: Object.fromEntries(Object.entries(f.sizes).map(([k, s]) => { const { arte_incluye_recuadro: _, demasia_mm: __, ...resto } = s; return [k, resto]; })) });
     igual(sinMarcaPorTamano(sinUrl(filaA)), sinUrl(filaAntes), 'la fila del modelo no cambia en nada más (textBox, cutMm, nombre, orden…)');
     const filaB = falso.tablas.modelos_rotulos.get('rot_b');
     igual([filaB.numero, filaB.nombre, filaB.orden, filaB.activo, filaB.arte_incluye_recuadro, Object.keys(filaB.sizes).sort()], ['51-B', '51', 1, true, false, ['chico', 'grande']], 'modelo de 2 tamaños: fila correcta');
@@ -1377,13 +1377,46 @@ async function main() {
     igual([a.sizes.grande.arte_incluye_recuadro, a.sizes.intermedio.arte_incluye_recuadro, a.sizes.chico.arte_incluye_recuadro], [true, false, true], 'cada tamaño lleva su marca en sizes[k].arte_incluye_recuadro: el mediano "no" aunque el modelo diga "sí"; el que no tiene la suya, la del modelo');
     igual([b.sizes.grande.arte_incluye_recuadro, b.sizes.chico.arte_incluye_recuadro], [false, true], 'y al revés: un tamaño "sí" en un modelo que dice "no"');
     igual([a.arte_incluye_recuadro, b.arte_incluye_recuadro], [true, false], 'la columna del modelo se sigue publicando igual, para la web vieja');
-    igual([Object.keys(a.sizes.intermedio).sort(), a.sizes.intermedio.textBox, a.sizes.intermedio.cutMm], [['arte_incluye_recuadro', 'arte_url', 'cutMm', 'textBox'], { x: 5, y: 6, w: 7, h: 8 }, { w: 40, h: 20 }], 'y lo demás del tamaño no cambia');
+    igual([Object.keys(a.sizes.intermedio).sort(), a.sizes.intermedio.textBox, a.sizes.intermedio.cutMm], [['arte_incluye_recuadro', 'arte_url', 'cutMm', 'demasia_mm', 'textBox'], { x: 5, y: 6, w: 7, h: 8 }, { w: 40, h: 20 }], 'y lo demás del tamaño no cambia');
     // El tamaño cuyo archivo falta en esta PC queda como está publicado (no se le inventa una marca).
     const publicadoAntes = copia(a.sizes.chico);
     fs.rmSync(cat.archivo('models', 'rot_a', 'chico.png'));
     cat.modelos[0].sizes.chico.arteIncluyeRecuadro = false;
     r = await publicar(cat);
     igual(falso.tablas.modelos_rotulos.get('rot_a').sizes.chico, publicadoAntes, 'el tamaño cuyo archivo falta en esta PC queda tal cual estaba publicado');
+    igual(falso.roturas, [], 'sin roturas');
+  }
+
+  // ================================================================ S
+  console.log('\nS) ENTREGA 3, punto 8: la demasía de cada arte (sizes[k].demasia_mm, contrato §16.1)');
+  {
+    const { falso, publicar } = await mundo('m13');
+    const cat = armarCatalogo('cat13');
+    let r = await publicar(cat);
+    igual([r.publicados, r.errores], [2, []], 'se publican los 2 modelos');
+    const filas = [...falso.tablas.modelos_rotulos.values()];
+    const tamanos = filas.flatMap((f) => Object.values(f.sizes));
+    ok(tamanos.length === 5 && tamanos.every((s) => s.demasia_mm === 1), `cada tamaño publicado lleva demasia_mm = 1 (${tamanos.length} tamaños)`);
+    ok(tamanos.every((s) => typeof s.demasia_mm === 'number' && s.arte_url && 'textBox' in s && s.cutMm && typeof s.arte_incluye_recuadro === 'boolean'), 'es un número, y va junto a lo de siempre');
+    ok(filas.every((f) => !('demasia_mm' in f)), 'va por tamaño, no en la fila del modelo');
+    igual(pw.DEMASIA_MM, 1, 'el dato sale de una sola constante');
+    // Es la misma demasía con la que PrintLayout imprime: si un día cambia allá, tiene que cambiar acá.
+    const fuenteDe = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', '..', rel), 'utf8');
+    const numero = (rel, re) => Number((re.exec(fuenteDe(rel)) || [])[1]);
+    igual([numero('src/rotulos/exportRotulos.js', /^const BLEED_MM = ([\d.]+);/m), numero('src/rotulos/detectarRecuadro.js', /^export const SANGRADO_MM = ([\d.]+);/m)], [pw.DEMASIA_MM, pw.DEMASIA_MM], 'y es la demasía con la que se imprime el arte (exportRotulos) y con la que se guarda (detectarRecuadro)');
+    ok(/centerCoverRect\(s\.wPx, s\.hPx, cutW \+ 2 \* BLEED_MM, cutH \+ 2 \* BLEED_MM\)/.test(fuenteDe('src/rotulos/exportRotulos.js')), 'el PDF pone TODO arte cubriendo el corte + esa demasía por lado (por eso vale para todos)');
+    // Volver a publicar sin cambios no reescribe las filas.
+    falso.limpiarRegistro();
+    r = await publicar(cat);
+    igual(falso.tablas.modelos_rotulos.get('rot_a').sizes.grande.demasia_mm, 1, 'al publicar de nuevo sigue ahí');
+    // Un tamaño cuyo archivo falta en esta PC queda como estaba publicado, sin inventarle el dato.
+    const viejo = falso.tablas.modelos_rotulos.get('rot_a');
+    const sinDato = { ...viejo.sizes.chico }; delete sinDato.demasia_mm;
+    falso.ponerFila('modelos_rotulos', { ...viejo, sizes: { ...viejo.sizes, chico: sinDato } });
+    fs.rmSync(cat.archivo('models', 'rot_a', 'chico.png'));
+    r = await publicar(cat);
+    const despues = falso.tablas.modelos_rotulos.get('rot_a');
+    ok(!('demasia_mm' in despues.sizes.chico) && despues.sizes.grande.demasia_mm === 1, 'el tamaño cuyo archivo falta en esta PC queda tal cual estaba publicado (la web toma 0 si falta, como dice el contrato)');
     igual(falso.roturas, [], 'sin roturas');
   }
 

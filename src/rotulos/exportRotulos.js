@@ -7,7 +7,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { MM_TO_PT } from './vendor/fitText.js';
-import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize } from './textLayout.js';
+import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorPara } from './textLayout.js';
 import { makeCanvasMeasure, renderOverlayPng } from './drawOverlay.js';
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { dibujaRecuadro } from './marcaRecuadro.js';
@@ -57,6 +57,7 @@ export async function buildRotulosPlanchaPdf({
   noBox = false,
   text,
   lineModes = {},
+  motorTexto = 1, // 2 = reparto nuevo, hasta 4 renglones (contrato web §16.2)
   textScales = {},
   outline = null,
   boxPadMm = 0.8, // número (global) u objeto {grande,intermedio,chico}
@@ -108,6 +109,7 @@ export async function buildRotulosPlanchaPdf({
         text, mode: lineModes[key] || 'auto',
         boxWmm: Math.max(1, s.textBox.w - 2 * pad), boxHmm: Math.max(1, s.textBox.h - 2 * pad),
         minPt, maxPt, lineHeightFactor, measurePt,
+        motor: motorPara(lineModes[key] || 'auto', motorTexto),
       });
       const { drawLayout, box, drawZone } = resolveScaledOverlay({
         zone: s.textBox, layout, scale: textScales[key] || 1, padMm: pad,

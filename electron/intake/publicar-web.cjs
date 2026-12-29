@@ -527,6 +527,12 @@ async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recie
 // Siendo muchos, la publicación solo los apaga si llega `confirmaMuchos`, que la
 // pantalla manda después de una confirmación aparte que nombra la cantidad.
 const MUCHOS_MODELOS = 5;
+
+// Demasía del arte publicado, en mm por lado (contrato §16.1, `demasia_mm`).
+// PrintLayout imprime SIEMPRE el arte cubriendo el corte + 1 mm por lado
+// (BLEED_MM de src/rotulos/exportRotulos.js): con este dato la web lo dibuja en
+// el mismo lugar y del mismo tamaño que sale impreso.
+const DEMASIA_MM = 1;
 function sonMuchos(seApagan, activos) {
   const n = Number(seApagan) || 0;
   return n > MUCHOS_MODELOS || (n > 0 && n * 4 > (Number(activos) || 0));
@@ -638,6 +644,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
         nuevos[t.key] = {
           arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null,
           arte_incluye_recuadro: typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : !!m.arteIncluyeRecuadro,
+          demasia_mm: DEMASIA_MM,
         };
       }
       // El tamaño cuyo archivo falta en esta PC queda como está publicado.
@@ -991,6 +998,7 @@ module.exports = {
   BUCKET_FUENTES,
   BUCKET_MAZOS,
   UN_DIA_MS,
+  DEMASIA_MM,
   huella,
   tieneHuella,
   rutaEnBucket,

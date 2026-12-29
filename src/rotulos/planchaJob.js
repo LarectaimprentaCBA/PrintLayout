@@ -14,7 +14,7 @@
 
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { cellsToRoundedRectCuts } from '../lib/grid.js';
-import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize } from './textLayout.js';
+import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorDe, motorPara } from './textLayout.js';
 import { makeCanvasMeasure, drawRotuloOverlay } from './drawOverlay.js';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { buildRotulosPlanchaPdf, centerCoverRect } from './exportRotulos.js';
@@ -64,12 +64,14 @@ export function buildRotulosTemplate(planchaId, spec) {
 function layoutFor(spec, size, textBox, drawBox, measurePt) {
   const outlineMm = (spec.outline?.enabled && spec.outline.widthMm > 0) ? spec.outline.widthMm : 0;
   const pad = effectivePad(drawBox ? padForSize(spec.boxPadMm, size) : 0, outlineMm, textBox);
+  const mode = spec.lineModes?.[size] || 'auto';
   const layout = resolveSizeLayout({
     text: spec.text,
-    mode: spec.lineModes?.[size] || 'auto',
+    mode,
     boxWmm: Math.max(1, textBox.w - 2 * pad),
     boxHmm: Math.max(1, textBox.h - 2 * pad),
     minPt: MIN_PT, maxPt: MAX_PT, lineHeightFactor: LINE_HEIGHT, measurePt,
+    motor: motorPara(mode, motorDe(spec)), // sin spec.motorTexto = 2, las reglas de siempre
   });
   return { layout, pad };
 }
@@ -163,7 +165,7 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estrict
       model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
       family: inputs.family,
       color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, boxPadMm: spec.boxPadMm,
-      text: spec.text, lineModes: spec.lineModes, outline: spec.outline, textScales: spec.textScales,
+      text: spec.text, lineModes: spec.lineModes, motorTexto: motorDe(spec), outline: spec.outline, textScales: spec.textScales,
       planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
     });
   } catch (err) {

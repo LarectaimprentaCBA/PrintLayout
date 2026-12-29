@@ -1,0 +1,10 @@
+{
+  "nota": "Juego inicial de tipografías de sellos. Todas libres: se pueden repartir con la app y publicar en la web. La licencia de cada una está en esta misma carpeta.",
+  "tipografias": [
+    { "id": "arimo", "familia": "Arimo", "archivo": "Arimo-Regular.ttf", "licencia": "LICENCIA-Arimo-OFL.txt" },
+    { "id": "arimo-negrita", "familia": "Arimo negrita", "archivo": "Arimo-Bold.ttf", "licencia": "LICENCIA-Arimo-OFL.txt" },
+    { "id": "tinos-cursiva", "familia": "Tinos cursiva", "archivo": "Tinos-Italic.ttf", "licencia": "LICENCIA-Tinos-OFL.txt" },
+    { "id": "comic-neue-negrita", "familia": "Comic Neue negrita", "archivo": "ComicNeue-Bold.ttf", "licencia": "LICENCIA-ComicNeue-OFL.txt" },
+    { "id": "chewy", "familia": "Chewy", "archivo": "Chewy-Regular.ttf", "licencia": "LICENCIA-Chewy-Apache-2.0.txt" }
+  ]
+}
