@@ -188,6 +188,35 @@ console.log('C. El dibujo');
   ok(frenados > 0, `cuando achicar más no agranda la letra, no se achica (${frenados} casos)`);
   const panda = (mas) => R.armarSello({ aparato: '901', orientacion: 'horizontal', nombre: 'Lucía Páez', dibujo: Q.Q05, tipografia: TIP['arimo-negrita'], ...mas });
   ok(panda().renglones[0].cuerpo_pt >= 12 && panda().dibujo.ancho > 20, 'el dibujo cede lugar: el nombre llega a 12 pt y el dibujo sigue grande');
+  // Números exactos: la regla de 12 pt y 70 % (contrato 17.1) y la separación vertical de 2 mm.
+  ok(R.LETRA_COMODA_PT === 12 && R.DIBUJO_CEDE === 0.7 && R.SEPARACION_VERTICAL_MAX_MM === 2 && R.SEPARACION_MM === 0.8 && R.MARGEN_MM === 0.5, 'los números de las reglas');
+  const de = (aparato, orientacion, nombre, q, t) => { const a = R.armarSello({ aparato, orientacion, nombre, dibujo: Q[q], tipografia: TIP[t] }); return [a.renglones[0].cuerpo_pt, a.dibujo.ancho, a.dibujo.y, a.renglones[0].base_y, a.dibujo_achicado]; };
+  const exacto = (p, v, m) => { const a = de(...p); ok(igual(a, v), `${m}: ${p.join(' ')} (${JSON.stringify(a)})`); };
+  exacto(['910', 'horizontal', 'Mariano', 'Q25', 'comic-neue-negrita'], [12, 8.26, 1.87, 7.3949, { pleno_mm: [11, 11], quedo_mm: [8.26, 8.26], para_que_entre: false, para_el_nombre: true }], 'cede lo justo para 12 pt');
+  exacto(['910', 'horizontal', 'Mariano', 'Q01', 'comic-neue-negrita'], [11.9, 8.38, 2.142, 7.3833, { pleno_mm: [11.94, 10.99], quedo_mm: [8.38, 7.72], para_que_entre: false, para_el_nombre: true }], 'se frena en el 70 % aunque no llegue a 12 pt');
+  exacto(['901', 'horizontal', 'Lucía Páez', 'Q05', 'arimo-negrita'], [12, 23.11, 2.435, 6.6314, { pleno_mm: [31.93, 14], quedo_mm: [23.11, 10.13], para_que_entre: true, para_el_nombre: true }], 'los dos motivos');
+  exacto(['901', 'vertical', 'Emma', 'Q05', 'chewy'], [17.5, 14, 11.5261, 24.293, null], 'vertical con 2 mm entre dibujo y texto, a pleno');
+  {
+    // Los motivos, contra otra forma de saberlo: subir el mínimo del dibujo y ver si entra.
+    const malos = { nulo: 0, entre: 0, nombre: 0, medidas: 0, resuelto: 0 }; const hubo = { entre: 0, nombre: 0, solo: 0 };
+    for (let i = 0; i < 3000; i++) {
+      const p = pedidoAlAzar(); if (!p.dibujo) continue;
+      if (p.orientacion === 'horizontal' && p.datos.some((d) => d.relleno !== 'ninguno')) continue; // el mínimo cambia dónde va el relleno
+      const a = R.armarSello(p); if (!a.entra) continue;
+      const M2 = R.MARGEN_MM * 2; const W = a.ancho_mm - M2; const H = a.alto_mm - M2; const r = p.dibujo.ancho / p.dibujo.alto;
+      const pleno = Math.floor(Math.max(Math.min(W, H * r), Math.min(H, W / r)) * 100 + 1e-6) / 100; const lado = Math.max(a.dibujo.ancho, a.dibujo.alto);
+      const con = (m) => R.armarSello({ ...p, config: { letra_min_pt: 8, dibujo_min_mm: m } }).entra; const q = a.dibujo_achicado;
+      if ((q === null) !== (pleno - lado < 0.005)) { malos.nulo += 1; continue; }
+      if (JSON.stringify(R.resueltoDe(a)).includes('achicado')) malos.resuelto += 1;
+      if (!q) continue;
+      if (Math.abs(Math.max(...q.pleno_mm) - pleno) > 0.006 || Math.abs(Math.max(...q.quedo_mm) - lado) > 0.006) malos.medidas += 1;
+      if (q.para_que_entre === con(pleno)) malos.entre += 1;
+      if (q.para_el_nombre !== con(Math.round(lado * 100 + 1) / 100)) malos.nombre += 1;
+      hubo.entre += q.para_que_entre; hubo.nombre += q.para_el_nombre; hubo.solo += q.para_que_entre && !q.para_el_nombre;
+    }
+    ok(Object.values(malos).every((v) => v === 0) && hubo.entre > 100 && hubo.nombre > 100 && hubo.solo > 3, `avisa que se achicó, de cuánto a cuánto y por qué (${JSON.stringify(malos)} ${JSON.stringify(hubo)})`);
+    ok(armar({ nombre: 'Ana' }).dibujo_achicado === null, 'sin dibujo no hay nada para avisar');
+  }
   const v59 = (m) => R.armarSello({ aparato: '910', orientacion: 'vertical', nombre: 'Mariano', dibujo: Q.Q59, tipografia: TIP['comic-neue-negrita'], config: { dibujo_min_mm: m } }).entra;
   const h05 = (m) => R.armarSello({ aparato: '910', orientacion: 'horizontal', nombre: 'Mariano', dibujo: Q.Q05, tipografia: TIP['comic-neue-negrita'], config: { dibujo_min_mm: m } }).entra;
   ok(v59(21.24) && !v59(21.26) && h05(13.24) && !h05(13.26), 'lo más grande que puede llegar a ser: 21,24 mm (Q59 vertical) y 13,24 mm (Q05), medidos a mano');

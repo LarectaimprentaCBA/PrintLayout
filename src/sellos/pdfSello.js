@@ -41,8 +41,48 @@ export async function abrirTipografia(bytes) {
   return { font, metricas };
 }
 
+// Un punto de una curva o de una recta, para recorrer un contorno.
+function puntosDe(contorno) {
+  const out = []; let x = 0; let y = 0;
+  for (const p of contorno) {
+    if (p[0] === 'C') for (let i = 1; i <= 8; i++) {
+      const t = i / 8; const s = 1 - t;
+      out.push([s * s * s * x + 3 * s * s * t * p[1] + 3 * s * t * t * p[3] + t * t * t * p[5], s * s * s * y + 3 * s * s * t * p[2] + 3 * s * t * t * p[4] + t * t * t * p[6]]);
+    } else if (p[0] !== 'Z') out.push([p[1], p[2]]);
+    if (p[0] !== 'Z') { x = p[p.length - 2]; y = p[p.length - 1]; }
+  }
+  return out;
+}
+const areaDe = (l) => l.reduce((s, [x, y], i) => { const [a, b] = l[(i + 1) % l.length]; return s + (x * b - a * y) / 2; }, 0);
+const cajaDe = (l) => [Math.min(...l.map((p) => p[0])), Math.min(...l.map((p) => p[1])), Math.max(...l.map((p) => p[0])), Math.max(...l.map((p) => p[1]))];
+const adentro = ([x, y], l) => l.reduce((si, [ax, ay], i) => {
+  const [bx, by] = l[(i + 1) % l.length];
+  return (ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !si : si;
+}, false);
+
+// Hay letras hechas de partes que se pisan entre sí (la C y la cedilla de la Ç). Con la
+// regla par-impar quedaría un agujerito ahí: cada parte, con sus huecos, va como trazo propio.
+export function partesQueSePisan(pasos) {
+  const contornos = [];
+  for (const p of pasos) { if (p[0] === 'M') contornos.push([]); contornos[contornos.length - 1].push(p); }
+  if (contornos.length < 2) return [pasos];
+  const c = contornos.map((k) => { const l = puntosDe(k); return { k, l, area: areaDe(l), caja: cajaDe(l) }; });
+  const mayor = c.reduce((a, b) => (Math.abs(b.area) > Math.abs(a.area) ? b : a));
+  const llenos = c.filter((x) => x.area * mayor.area > 0);
+  const huecos = c.filter((x) => x.area * mayor.area <= 0);
+  const sePisan = llenos.some((a, i) => llenos.slice(i + 1).some((b) => a.caja[0] < b.caja[2] && b.caja[0] < a.caja[2] && a.caja[1] < b.caja[3] && b.caja[1] < a.caja[3]));
+  if (!sePisan) return [pasos];
+  const partes = new Map(llenos.map((x) => [x, [...x.k]]));
+  for (const h of huecos) {
+    const suyo = llenos.filter((x) => adentro(h.l[0], x.l)).sort((a, b) => Math.abs(a.area) - Math.abs(b.area))[0];
+    if (!suyo) return [pasos]; // no se entiende cómo está hecha: queda como vino
+    partes.get(suyo).push(...h.k);
+  }
+  return [...partes.values()];
+}
+
 // Los contornos de un texto, con la primera letra arrancando en (x, base) mm: una lista
-// de pasos por letra. Cada letra va como trazo propio porque hay vecinas que se pisan
+// de pasos por letra (o por parte, si la letra tiene partes que se pisan). Cada letra va como trazo propio porque hay vecinas que se pisan
 // ("TI" en Chewy): juntas en un trazo, el programa que lo relea con la regla par-impar
 // dejaría un agujerito blanco donde se pisan.
 function contornosDeTexto(tipografia, texto, x, base, esc) {
@@ -73,7 +113,7 @@ function contornosDeTexto(tipografia, texto, x, base, esc) {
         px = ex; py = ey;
       } else if (command === 'closePath') pasos.push(['Z']);
     }
-    if (pasos.length) letras.push(pasos);
+    if (pasos.length) letras.push(...partesQueSePisan(pasos));
     pluma += medida[0] * esc;
   }
   return letras;

@@ -33,6 +33,11 @@ Si entra, `r.entra` es `true` y trae:
 
 - `ancho_mm`, `alto_mm`: el diseño.
 - `dibujo`: `{ x, y, ancho, alto }` en mm, o `null`.
+- `dibujo_achicado`: `null` si el dibujo va a pleno (o no hay dibujo). Si no, `pleno_mm` y `quedo_mm` (`[ancho, alto]`) y el motivo, que puede ser uno o los dos:
+  - `para_que_entre`: a pleno, el texto no entraba a la letra mínima. **Es el único que se le avisa al cliente.**
+  - `para_el_nombre`: el dibujo cedió lugar para que el nombre se acercara a 12 pt.
+
+  Es sólo para avisar: no cambia el diseño y no va en `resuelto`.
 - `renglones`: por cada uno `tipo` (`nombre`, `dato` o `relleno`), `texto`, `cuerpo_pt`, `x` y `base_y` (dónde arranca la primera letra, sobre la línea de base, en mm desde arriba a la izquierda). Con relleno `puntos` trae además `puntos` (cuántos) y `puntos_x` (dónde arranca el primero).
 
 El tipo `relleno` es un renglón sin texto (`texto: ''`): ahí van los puntos o el espacio en blanco del dato de arriba cuando no entran a su lado. En ese caso el renglón del dato sale con `relleno: 'ninguno'`. Se dibuja igual que los demás: los puntos desde `puntos_x`, sobre `base_y`.

@@ -411,6 +411,7 @@ function probar(ctx, nombre) {
   let dibujo = null;
   let caja = { x: MARGEN_MM, y: MARGEN_MM, ancho: anchoArea, alto: altoArea };
   let l100 = 0;
+  let tope100 = 0; // el dibujo más grande con el que este texto entra a la letra mínima
   if (ctx.proporcion) {
     // A pleno: todo el alto del área (horizontal) o todo el ancho (vertical). Y de
     // ahí para abajo, lo justo para que el texto entre a la letra mínima.
@@ -418,12 +419,15 @@ function probar(ctx, nombre) {
       ? mayorDibujo(ctx.proporcion, anchoArea - SEPARACION_MM - minimo.ancho, altoArea)
       : mayorDibujo(ctx.proporcion, anchoArea, altoArea - SEPARACION_MM - minimo.alto);
     if (l100 < ctx.dibujoMin100) return { entra: false, falla: 'dibujo' };
+    tope100 = l100;
     const letraCon = (l) => { const c = lugares(ctx, l).caja; return mayorCuerpo(ctx, nombre, c.ancho, c.alto); };
     const piso = Math.min(l100, Math.max(ctx.dibujoMin100, Math.ceil(l100 * DIBUJO_CEDE - EPS)));
     const meta = Math.min(ctx.comoda10, letraCon(piso));
     if (meta > letraCon(l100)) {
-      // El dibujo más grande con el que el nombre llega a `meta` (achicarlo nunca
-      // achica la letra: vale buscar por mitades).
+      // El dibujo más grande con el que el nombre llega a `meta`, buscando por mitades.
+      // Achicar el dibujo casi siempre agranda la letra o la deja igual, pero en casos
+      // contados la baja 0,1 pt: con más ancho el dato crece y le saca alto al nombre. Por
+      // eso `si` es siempre un tamaño probado, aunque alguna vez no sea el más grande.
       let si = piso;
       let no = l100;
       while (no - si > 1) {
@@ -436,7 +440,7 @@ function probar(ctx, nombre) {
   }
   const n10 = mayorCuerpo(ctx, nombre, caja.ancho, caja.alto);
   if (!n10) return { entra: false, falla: 'dibujo' }; // no debería pasar: el dibujo ya dejó lugar
-  return { entra: true, nombre, dibujo, caja, l100, n10 };
+  return { entra: true, nombre, dibujo, caja, l100, tope100, n10 };
 }
 
 // Todas las formas de repartir `partes` en dos renglones (medidos). Primero las más
@@ -453,7 +457,18 @@ function cortes(ctx, partes, faltan) {
 
 const redondear = (v) => Math.round(v * 10000) / 10000;
 
-function armado(ctx, c) {
+// Si el dibujo no va a pleno (lo más grande que admite el diseño, sin contar el texto),
+// de cuánto a cuánto pasó y por qué. `tope100`: el dibujo más grande con el que el texto
+// entra a la letra mínima, con el corte del nombre que mejor le venga.
+function achique(ctx, l100, tope100) {
+  if (!ctx.proporcion) return null;
+  const pleno100 = mayorDibujo(ctx.proporcion, ctx.ancho - 2 * MARGEN_MM, ctx.alto - 2 * MARGEN_MM);
+  if (l100 >= pleno100) return null;
+  const medidas = (l) => medidasDelDibujo(ctx.proporcion, l).map((v) => Math.round(v * 100) / 100);
+  return { pleno_mm: medidas(pleno100), quedo_mm: medidas(l100), para_que_entre: tope100 < pleno100, para_el_nombre: l100 < tope100 };
+}
+
+function armado(ctx, c, tope100) {
   const b = bloque(ctx, c.nombre, c.n10, c.caja.ancho);
   let arriba = c.caja.y + (c.caja.alto - b.alto) / 2;
   let dibujoY = c.dibujo ? c.dibujo.y : 0;
@@ -503,6 +518,7 @@ function armado(ctx, c) {
     dibujo: c.dibujo ? {
       x: redondear(c.dibujo.x), y: redondear(dibujoY), ancho: redondear(c.dibujo.ancho), alto: redondear(c.dibujo.alto),
     } : null,
+    dibujo_achicado: achique(ctx, c.l100, tope100),
     renglones,
   };
 }
@@ -569,10 +585,13 @@ function buscarSalidas(p) {
  * @param {object} p.tipografia       Lo que devuelve leerMetricas (o su forma en datos).
  * @param {{letra_min_pt?:number, dibujo_min_mm?:number}} [p.config]  `config_sellos`.
  *
- * @returns Si entra: `{ entra:true, motor, aparato, orientacion, ancho_mm, alto_mm, dibujo, renglones }`,
+ * @returns Si entra: `{ entra:true, motor, aparato, orientacion, ancho_mm, alto_mm, dibujo, dibujo_achicado, renglones }`,
  *   con `dibujo` = `{x, y, ancho, alto}` o null y cada renglón
  *   `{ tipo:'nombre'|'dato'|'relleno', texto, cuerpo_pt, x, base_y, ancho, relleno?, puntos?, puntos_x? }`
  *   (`x`, `base_y`: dónde arranca la primera letra, sobre la línea de base). El tipo
+ *   `dibujo_achicado` es null si el dibujo va a pleno; si no, `{ pleno_mm:[ancho, alto],
+ *   quedo_mm:[ancho, alto], para_que_entre, para_el_nombre }`: se achicó para que el texto
+ *   entre a la letra mínima, para que el nombre se acerque a LETRA_COMODA_PT, o las dos.
  *   'relleno' (con `texto` vacío) es el renglón propio de los puntos o el espacio en
  *   blanco del dato de arriba, cuando no quedan ESPACIO_PARA_ESCRIBIR_MM a su lado.
  *   Si no entra: `{ entra:false, motor, motivo, salidas, combinacion, ... }` con `motivo` =
@@ -666,6 +685,7 @@ function armar(p, conSalidas) {
   const leGana = (a, b) => (comoda(a) !== comoda(b) ? comoda(a) > comoda(b) : a.l100 !== b.l100 ? a.l100 > b.l100 : a.n10 > b.n10);
   let mejor = null;
   let falla = null;
+  let tope100 = 0;
   for (const nombre of candidatos) {
     const c = probar(ctx, nombre);
     if (!c.entra) {
@@ -674,10 +694,11 @@ function armar(p, conSalidas) {
       if (!falla || peso[c.falla] > peso[falla]) falla = c.falla;
       continue;
     }
+    tope100 = Math.max(tope100, c.tope100);
     if (!mejor || leGana(c, mejor)) mejor = c;
   }
   if (!mejor) return noEntra('no_entra', { falla, ...salidas() });
-  return armado(ctx, mejor);
+  return armado(ctx, mejor, tope100);
 }
 
 // --- Lo que se guarda en el pedido (`resuelto`) y cómo se compara -----------------

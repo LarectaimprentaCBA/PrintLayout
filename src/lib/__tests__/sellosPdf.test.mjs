@@ -122,6 +122,15 @@ function abrirPdf(doc) {
   return Buffer.concat(partes.map((s) => Buffer.from(decodePDFRawStream(s).decode()))).toString('latin1');
 }
 
+{
+  // Una letra de dos partes que se pisan, una con hueco: cada parte con lo suyo.
+  const cuadro = (x, y, l, hueco) => (hueco ? [['M', x, y], ['L', x, y + l], ['L', x + l, y + l], ['L', x + l, y], ['Z']] : [['M', x, y], ['L', x + l, y], ['L', x + l, y + l], ['L', x, y + l], ['Z']]);
+  const aro = cuadro(0, 0, 10); const agujero = cuadro(2, 2, 6, true); const pata = cuadro(8, 8, 9);
+  const r = P.partesQueSePisan([...aro, ...agujero, ...pata]);
+  ok(r.length === 2 && JSON.stringify(r[0]) === JSON.stringify([...aro, ...agujero]) && JSON.stringify(r[1]) === JSON.stringify(pata), 'partes que se pisan: cada una con su hueco');
+  ok(P.partesQueSePisan([...aro, ...agujero, ...cuadro(20, 0, 5)]).length === 1, 'si no se pisan (una tilde), la letra sigue siendo un solo trazo');
+}
+
 console.log('B. El PDF por dentro');
 const PERMITIDAS = new Set(['q', 'Q', 'cm', 'k', 'K', 'm', 'l', 'c', 'h', 'f', 'f*', 'S', 'w', 'J', 'j', 'M']);
 const hechos = [];
@@ -217,12 +226,18 @@ console.log('D. Leído por otros programas');
         execFileSync(gs, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=pgmraw', '-r600', '-o', path.join(dir, 'x.pgm'), path.join(dir, 'x.pdf')]);
         return fs.readFileSync(path.join(dir, 'x.pgm'));
       };
-      const TODO = ['VALENTINA MARTINA', 'MATÍAS THIAGO', 'Carlotta Ottavia', 'ABCDEFGHIJKLMNÑOPQR', 'STUVWXYZÁÉÍÓÚÜ', 'abcdefghijklmnñopqr', 'stuvwxyzáéíóúü', '0123456789°.,-ªº'];
+      const todas = (t) => { let s = ''; for (let cp = 33; cp < 0x250; cp++) { const g = t.metricas.glifo(cp); if (g && g[3] > g[1]) s += String.fromCodePoint(cp); } return s.match(/.{1,24}/gu); };
+      const TODO = ['VALENTINA MARTINA', 'Çç FRANÇOISE Gonçalves', 'MATÍAS THIAGO', 'Carlotta Ottavia', 'ABCDEFGHIJKLMNÑOPQR', 'STUVWXYZÁÉÍÓÚÜ', 'abcdefghijklmnñopqr', 'stuvwxyzáéíóúü', '0123456789°.,-ªº'];
       let huecos = 0;
       for (const [id, t] of Object.entries(tip)) {
-        const lamina = { entra: true, ancho_mm: 110, alto_mm: 80, dibujo: null, renglones: TODO.map((texto, i) => ({ texto, cuerpo_pt: 20, x: 2, base_y: 9 * (i + 1), puntos: 0 })) };
+        const lamina = { entra: true, ancho_mm: 160, alto_mm: 290, dibujo: null, renglones: [...TODO, ...todas(t)].map((texto, i) => ({ texto, cuerpo_pt: 20, x: 2, base_y: 9 * (i + 1), puntos: 0 })) };
         const [uno, dos] = [await ver(lamina, t, 'f'), await ver(lamina, t, 'f*')];
-        ok(uno.equals(dos) && uno.some((v, i) => i > 50 && v < 128), `${id}: las dos reglas de relleno dan lo mismo, letra por letra`);
+        ok(uno.equals(dos) && uno.some((v, i) => i > 50 && v < 128), `${id}: las dos reglas de relleno dan lo mismo en todas sus letras`);
+        // Contra el renglón entero en un trazo (como vienen las letras): puede cambiar algún píxel suelto del borde, nunca una zona.
+        const entero = await ver(lamina, t, 'f', true); const ancho = Number(/^P5\s+(?:#.*\s+)?(\d+)/.exec(entero.subarray(0, 200).toString('latin1'))[1]);
+        const distinto = (i) => uno[i] !== entero[i]; let sueltos = 0; let zonas = 0;
+        for (let i = 200; i < uno.length - 2 * ancho - 2; i++) if (distinto(i)) { sueltos += 1; if (distinto(i + 1) && distinto(i + ancho) && distinto(i + ancho + 1)) zonas += 1; }
+        ok(uno.length === entero.length && zonas === 0, `${id}: separar las letras no cambia lo que se ve, huecos incluidos (${sueltos} píxeles sueltos, ${zonas} zonas)`);
         if (!uno.equals(await ver(lamina, t, 'f*', true))) huecos += 1;
       }
       ok(huecos > 0, `(y con el renglón en un solo trazo no daba lo mismo en ${huecos} tipografías)`);
