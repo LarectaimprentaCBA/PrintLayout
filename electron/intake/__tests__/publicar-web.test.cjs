@@ -1100,7 +1100,7 @@ async function main() {
     // L1: antes de publicar, la comparación dice cuáles se apagan (con nombre) y no escribe nada.
     falso.limpiarRegistro();
     let c = await comparar();
-    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], muchos: true, catalogoVacio: false, fuentesActivas: 2, fuentesSeApagan: [], fuentesMuchas: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
+    igual(c, { listasDeCopia: [], enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], muchos: true, catalogoVacio: false, fuentesActivas: 2, fuentesSeApagan: [], fuentesMuchas: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
     ok(falso.registro.length > 0 && falso.registro.every((x) => x.op === 'leer'), 'comparar solo lee');
 
     // L2: publicar SIN confirmar no apaga nada; lo informa.
@@ -1609,6 +1609,19 @@ async function main() {
     igual([r.fuentesApagadas, r.fuentesSinApagarPorque, activas().length], [[], 'muchos', 8], 'muchas de una vez sin la confirmación aparte: ninguna');
     r = await publicar(cat, anot, { apagarFuentes: otras, confirmaMuchos: true });
     igual([r.fuentesApagadas.length, activas().sort(), r.soloEnLaWeb], [6, ['font_x', 'font_y'], []], 'con la confirmación aparte, las 6; quedan las de esta PC');
+
+    // La lista de esta PC se leyó de la copia anterior (.bak): no se sabe qué falta de verdad.
+    falso.ponerFila('tipografias_rotulos', { ...T.get('font_x'), id: 'font_nueva', familia: 'La última que cargué' });
+    const deCopia = { ...cat, store: { ...cat.store, estadoFonts: () => 'bak', estadoModels: () => 'ok' } };
+    c = await pw.compararConLaWeb({ supabase, cfg, store: deCopia.store });
+    igual([c.fuentesSeApagan, c.listasDeCopia], [[], ['tipografías']], 'índice leído del .bak: no propone apagar ninguna y lo dice');
+    r = await publicar(deCopia, anot, { apagarFuentes: ['font_nueva'], confirmaMuchos: true });
+    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, T.get('font_nueva').activo], [[], 'copia', true], 'y aunque se lo pidan, no la apaga');
+    c = await pw.compararConLaWeb({ supabase, cfg, store: { ...cat.store, listModels: () => cat.store.listModels().slice(1), estadoModels: () => 'bak' } });
+    igual([c.seApagan, c.listasDeCopia], [[], ['modelos']], 'con la lista de modelos, lo mismo');
+    c = await pw.compararConLaWeb({ supabase, cfg, store: { ...cat.store, estadoFonts: () => 'ok', estadoModels: () => 'ok' } });
+    igual([c.fuentesSeApagan.map((x) => x.id), c.listasDeCopia], [['font_nueva'], []], 'con la lista sana sí la propone');
+    T.delete('font_nueva');
 
     // Una PC sin ninguna tipografía no puede dejar la web sin letras.
     const vacio = { ...cat, store: { ...cat.store, listFonts: () => [] } };

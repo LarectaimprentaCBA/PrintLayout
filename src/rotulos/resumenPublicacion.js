@@ -73,6 +73,10 @@ export function lineasApagados(r, { sinApagar = false } = {}) {
     out.push(`• Ojo: no se ${uno ? `apagó el modelo ${nombres}` : `apagó ninguno de los ${sin.length} modelos que esta PC no tiene (${nombres})`}: apagar tantos de una vez se confirma aparte y esa confirmación no llegó. ${uno ? 'Sigue ACTIVO' : 'Siguen ACTIVOS'} en la web. Tocá «Publicar a la web» de nuevo.`);
     return out;
   }
+  if (sin.length && r.sinApagarPorque === 'copia') {
+    out.push(`• Ojo: ${sin.length === 1 ? 'sigue activo en la web' : 'siguen activos en la web'} ${enumerar(sin.map((x) => `«${x.nombre}»`))}. No se apagó nada porque la lista de modelos de esta PC estaba dañada y se leyó la copia anterior: puede ser que sí los tengas.`);
+    return out;
+  }
   const porque = NO_SE_APAGO_PORQUE[r.sinApagarPorque];
   if (sin.length && !porque && sinApagar) {
     const uno = sin.length === 1;
@@ -109,7 +113,9 @@ export function lineasFuentesApagadas(r, { sinApagar = false } = {}) {
   if (sin.length === 0) return out;
   const uno = sin.length === 1;
   const sigue = `${uno ? `la tipografía ${nombres(sin)} sigue ACTIVA` : `las tipografías ${nombres(sin)} siguen ACTIVAS`} en la web y esta PC no ${uno ? 'la' : 'las'} tiene: los pedidos que ${uno ? 'la' : 'las'} elijan no se van a poder armar`;
-  const porque = r.fuentesSinApagarPorque === 'muchos'
+  const porque = r.fuentesSinApagarPorque === 'copia'
+    ? ' No se apagó porque la lista de tipografías de esta PC estaba dañada y se leyó la copia anterior: puede ser que sí la tengas.'
+    : r.fuentesSinApagarPorque === 'muchos'
     ? ' No se apagó porque son muchas de una vez y faltó la confirmación aparte. Tocá «Publicar a la web» de nuevo.'
     : NO_SE_APAGO_PORQUE[r.fuentesSinApagarPorque]
       ? ` No se apagó porque antes tienen que quedar publicadas todas las de esta PC, y ${NO_SE_APAGO_PORQUE[r.fuentesSinApagarPorque].replace('ninguno', 'ninguna')}.`

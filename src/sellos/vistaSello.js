@@ -1,5 +1,6 @@
 // Para mostrar un sello en pantalla TAL CUAL sale en el PDF: los mismos trazos. Sin React.
-import { APARATOS, armarSello, enMayusculas } from './armadoSello.js';
+import { APARATOS, armarSello } from './armadoSello.js';
+import { armarSugerido, motivoDe } from './comprobarSugerido.js';
 import { trazosDelSello } from './pdfSello.js';
 
 const n = (v) => String(Math.round(v * 1000) / 1000);
@@ -15,10 +16,6 @@ export function caminos(trazos) {
   }));
 }
 
-const NO_ENTRA = {
-  ancho: 'no entra a lo ancho', alto: 'no entra a lo alto', dibujo: 'no entra con ese dibujo',
-};
-
 /**
  * Un sugerido con un nombre de prueba, armado con las reglas.
  * → { ok:true, ancho, alto, caminos, detalle } | { ok:false, ancho, alto, motivo }
@@ -30,17 +27,8 @@ export function vistaDeSugerido({ sugerido, nombre, tipografia, dibujo, medidas 
   const base = { ancho, alto };
   if (!tipografia) return { ok: false, ...base, motivo: 'falta la tipografía' };
   if (sugerido.dibujo_id && !dibujo) return { ok: false, ...base, motivo: 'falta el dibujo' };
-  const datos = (sugerido.datos || []).filter((d) => String(d.texto || '').trim());
-  const r = armarSello({
-    aparato: sugerido.aparato, orientacion: sugerido.orientacion, nombre: sugerido.mayusculas ? enMayusculas(nombre) : nombre,
-    datos, dibujo: dibujo ? medidas : null, tipografia: tipografia.metricas,
-  });
-  if (!r.entra) {
-    const motivo = r.motivo === 'sin_nombre' ? 'escribí un nombre de prueba'
-      : r.motivo === 'letra_que_falta' ? `la tipografía no tiene ${r.faltan.join(' ')}`
-        : `${NO_ENTRA[r.falla] || 'no entra'} con letra de 8 pt`;
-    return { ok: false, ...base, motivo };
-  }
+  const r = armarSugerido({ sugerido, nombre, metricas: tipografia.metricas, medidas: dibujo ? medidas : null });
+  if (!r.entra) return { ok: false, ...base, motivo: motivoDe(r) };
   const nombres = r.renglones.filter((x) => x.tipo === 'nombre'); const dato = r.renglones.find((x) => x.tipo === 'dato');
   const detalle = [
     `Nombre: ${mm(nombres[0].cuerpo_pt)} pt${nombres.length > 1 ? `, en ${nombres.length} renglones` : ''}`,

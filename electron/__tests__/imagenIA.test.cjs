@@ -275,6 +275,13 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   await espera(100);
   ok(!fs.existsSync(dest3) && !fs.existsSync(`${dest3}.part`), 'y no deja nada a medias');
   lento = false;
+  {
+    // Un error de disco sale como error, no suelto ni esperando para siempre.
+    const w = descargas.abrirEscritura(path.join(TMP, 'no-existe', 'x.part')); let mal = 0;
+    try { for (let i = 0; i < 50; i++) await w.escribir(Buffer.alloc(200000)); } catch { mal += 1; }
+    try { await w.cerrar(); } catch { mal += 1; }
+    await w.descartar(); ok(mal === 2, 'si el disco no deja escribir, lo dice');
+  }
 
   // Una pieza con el tamaño y la huella bien pero que no es un modelo (disco
   // dañado después de bajarla): se baja de nuevo UNA vez y, si sigue mal, avisa.

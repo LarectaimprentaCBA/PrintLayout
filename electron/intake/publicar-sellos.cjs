@@ -14,11 +14,13 @@
 //
 // Qué se apaga en la web:
 //   - lo apagado (o borrado) en esta PC;
-//   - los sugeridos que usan un dibujo o una tipografía que queda apagado;
+//   - los sugeridos que usan un dibujo o una tipografía que queda apagado, o que ya no se
+//     pueden armar (por ejemplo, porque cambió su dibujo);
 //   - lo AJENO: activo en la web y desconocido en esta PC. Sólo si se confirmó.
 // La web nunca queda sin tipografías.
 const fs = require('node:fs');
 const W = require('./publicar-web.cjs');
+const { cargarMotor } = require('../sellos/motor.cjs');
 
 const TABLA = { dibujos: 'dibujos_sellos', tipografias: 'tipografias_sellos', sugeridos: 'sugeridos_sellos' };
 const TIPOS = Object.keys(TABLA);
@@ -40,20 +42,27 @@ const nombreDe = (tipo, f) => String((tipo === 'tipografias' ? f.familia : tipo 
 const estable = (v) => (Array.isArray(v) ? v.map(estable) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, estable(v[k])])) : v ?? null);
 const esIgual = (fila, web) => !!web && Object.keys(fila).every((k) => JSON.stringify(estable(fila[k])) === JSON.stringify(estable(web[k])));
 
-/** Lo que tiene esta PC, con sus archivos leídos. */
-function leerLocal(catalogo) {
+/** Lo que tiene la galería, con sus archivos leídos. Si la carpeta deja de responder, lanza. */
+async function leerLocal(catalogo) {
+  const motor = await cargarMotor();
   const conArchivo = (x, ruta, bucket, ext, contentType) => {
     if (x.activo === false) return { x };
     let buf = null;
-    try { buf = fs.readFileSync(ruta); } catch (_) { /* falta */ }
+    try { buf = fs.readFileSync(ruta); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (!buf || !buf.length) return { x, falta: true };
     return { x, archivo: { bucket, ruta: `${x.id}-${W.huella(buf)}.${ext}`, buf, contentType } };
   };
-  return {
-    dibujos: catalogo.listar().map((d) => conArchivo(d, catalogo.rutaDe(d), W.BUCKET_SELLOS_DIBUJOS, 'svg', 'image/svg+xml')),
-    tipografias: catalogo.tipografias().map((t) => conArchivo(t, catalogo.rutaDeTipografia(t), W.BUCKET_SELLOS_FUENTES, 'ttf', 'font/ttf')),
+  const dibujos = catalogo.listar(); const letras = catalogo.tipografias();
+  const local = {
+    dibujos: dibujos.map((d) => conArchivo(d, catalogo.rutaDe(d), W.BUCKET_SELLOS_DIBUJOS, 'svg', 'image/svg+xml')),
+    tipografias: letras.map((t) => conArchivo(t, catalogo.rutaDeTipografia(t), W.BUCKET_SELLOS_FUENTES, 'ttf', 'font/ttf')),
     sugeridos: catalogo.todosLosSugeridos().map((x) => ({ x })),
+    // '' se puede armar · un motivo · null no se puede saber
+    motivo: (s) => catalogo.motivoNoEntra(s, motor, { letras, dibujos }),
   };
+  // Un archivo que no aparece puede ser la red que se cortó: si las listas tampoco están, lanza.
+  if ([...local.dibujos, ...local.tipografias].some((l) => l.falta)) { catalogo.listar(); catalogo.tipografias(); catalogo.todosLosSugeridos(); }
+  return local;
 }
 
 /**
@@ -61,14 +70,14 @@ function leerLocal(catalogo) {
  * `apagar` = null → todo lo ajeno (para mostrarlo); si no, los ids que se confirmaron.
  */
 function planear({ local, web, urlDe, apagar = null }) {
-  const plan = { escribir: {}, apagan: [], ajenos: [], iguales: 0, nuevos: [], cambian: [], noSePublican: [], faltan: [], archivos: [] };
+  const plan = { escribir: {}, apagan: [], ajenos: [], iguales: 0, nuevos: [], cambian: [], prenden: [], noSePublican: [], faltan: [], archivos: [] };
   const quedaActivo = { dibujos: new Set(), tipografias: new Set() };
   const confirmado = (tipo, id) => apagar === null || apagar.has(`${tipo}/${id}`);
   const poner = (tipo, fila) => {
     const w = web[tipo].get(String(fila.id));
     if (esIgual(fila, w)) { plan.iguales += 1; return; }
     (plan.escribir[tipo] ||= []).push(fila);
-    (w ? plan.cambian : plan.nuevos).push({ tipo, id: fila.id, nombre: nombreDe(tipo, fila) });
+    (!w ? plan.nuevos : w.activo === false ? plan.prenden : plan.cambian).push({ tipo, id: fila.id, nombre: nombreDe(tipo, fila) });
   };
   const apaga = (tipo, w, porque) => plan.apagan.push({ tipo, id: String(w.id), nombre: nombreDe(tipo, w), porque });
 
@@ -106,21 +115,31 @@ function planear({ local, web, urlDe, apagar = null }) {
     if (s.dibujo_id && !quedaActivo.dibujos.has(String(s.dibujo_id))) return 'usa un dibujo apagado o sin su archivo';
     return '';
   };
+  const filaDe = (x) => ({
+    id: x.id, nombre: x.nombre, aparato: String(x.aparato), orientacion: x.orientacion, tipografia_id: x.tipografia_id,
+    mayusculas: !!x.mayusculas, datos: x.datos || [], dibujo_id: x.dibujo_id || null, activo: true, orden: Math.round(Number(x.orden) || 0),
+  });
   const conocidos = new Set();
   for (const { x } of local.sugeridos) {
     conocidos.add(String(x.id));
     const w = web.sugeridos.get(String(x.id));
-    const mal = x.activo === false ? '' : problema(x);
+    let mal = x.activo === false ? '' : problema(x);
+    if (!mal && x.activo !== false) {
+      const m = local.motivo(x);
+      if (m) mal = `no se puede armar, ${m}`;
+      else if (m === null && !(w && w.activo !== false && esIgual(filaDe(x), w))) {
+        plan.noSePublican.push({ id: x.id, nombre: x.nombre, porque: `falta el archivo de su tipografía y no se puede comprobar si entra${w && w.activo !== false ? '; en la web queda como está' : ''}` });
+        continue;
+      }
+    }
     if (mal) plan.noSePublican.push({ id: x.id, nombre: x.nombre, porque: mal });
     if (x.activo === false || mal) { if (w && w.activo !== false) apaga('sugeridos', w, mal || 'apagado'); continue; }
-    poner('sugeridos', {
-      id: x.id, nombre: x.nombre, aparato: String(x.aparato), orientacion: x.orientacion, tipografia_id: x.tipografia_id,
-      mayusculas: !!x.mayusculas, datos: x.datos || [], dibujo_id: x.dibujo_id || null, activo: true, orden: Math.round(Number(x.orden) || 0),
-    });
+    poner('sugeridos', filaDe(x));
   }
   for (const [id, w] of web.sugeridos) {
     if (conocidos.has(id) || w.activo === false) continue;
-    const mal = problema(w);
+    const m = problema(w) ? '' : local.motivo(w);
+    const mal = problema(w) || (m ? `no se puede armar, ${m}` : '');
     if (local.sugeridos.length > 0) plan.ajenos.push({ tipo: 'sugeridos', id, nombre: nombreDe('sugeridos', w) });
     if (mal) apaga('sugeridos', w, mal);
     else if (local.sugeridos.length > 0 && confirmado('sugeridos', id)) apaga('sugeridos', w, 'ajeno');
@@ -134,11 +153,18 @@ function planear({ local, web, urlDe, apagar = null }) {
 const SIN_TIPOGRAFIAS = 'La web quedaría sin ninguna tipografía de sellos: no se publicó nada. Prendé al menos una.';
 const urlCon = (supabase, cfg) => (bucket, ruta) => supabase.publicObjectUrl(cfg, bucket, ruta);
 
-/** Antes de publicar: qué cambiaría. Sólo lee. */
+/**
+ * Antes de publicar: qué cambiaría. Sólo lee. `apagan` es lo que se apaga sin tildar nada;
+ * `ajenos`, lo que se apagaría sólo si se confirma, y `arrastran`, lo demás que se iría con eso.
+ */
 async function compararSellos({ supabase, cfg, catalogo }) {
-  const p = planear({ local: leerLocal(catalogo), web: await leerWeb(supabase, cfg), urlDe: urlCon(supabase, cfg) });
+  const datos = { local: await leerLocal(catalogo), web: await leerWeb(supabase, cfg), urlDe: urlCon(supabase, cfg) };
+  const p = planear({ ...datos, apagar: new Set() });
+  const clave = (a) => `${a.tipo}/${a.id}`; const ya = new Set([...p.apagan, ...p.ajenos].map(clave));
+  const arrastran = planear(datos).apagan.filter((a) => !ya.has(clave(a)));
+  const seVan = new Set(p.apagan.map(clave));
   return {
-    nuevos: p.nuevos, cambian: p.cambian, iguales: p.iguales, apagan: p.apagan, ajenos: p.ajenos, muchos: p.muchos,
+    nuevos: p.nuevos, cambian: p.cambian, prenden: p.prenden, arrastran, iguales: p.iguales, apagan: p.apagan, ajenos: p.ajenos.filter((a) => !seVan.has(clave(a))), muchos: p.muchos,
     noSePublican: p.noSePublican, faltan: p.faltan, sinTipografias: p.sinTipografias,
   };
 }
@@ -149,11 +175,11 @@ async function compararSellos({ supabase, cfg, catalogo }) {
  *   | { publicado: false, aMedias: true, ... }  (falló y además no se pudo volver atrás)
  */
 async function publicarSellos({ supabase, cfg, catalogo, anotador = W.crearAnotador(null), apagar = [], confirmaMuchos = false }) {
-  const local = leerLocal(catalogo);
+  const local = await leerLocal(catalogo);
   const urlDe = urlCon(supabase, cfg);
   const pedidos = new Set(apagar.map(String));
   const res = {
-    publicado: false, motivo: '', errores: [], nuevos: [], cambian: [], iguales: 0, apagados: [], ajenosActivos: [], sinApagarPorque: null,
+    publicado: false, motivo: '', errores: [], nuevos: [], cambian: [], prenden: [], iguales: 0, apagados: [], ajenosActivos: [], sinApagarPorque: null,
     noSePublican: [], faltan: [], archivosSubidos: 0, archivosSinCambios: 0, archivosBorrados: 0, archivosEnEspera: 0, avisos: [],
   };
   const planCon = (web) => {
@@ -230,7 +256,7 @@ async function publicarSellos({ supabase, cfg, catalogo, anotador = W.crearAnota
   }
   const apagadosIds = new Set(plan.apagan.map((a) => `${a.tipo}/${a.id}`));
   return {
-    ...res, publicado: true, nuevos: plan.nuevos, cambian: plan.cambian, iguales: plan.iguales, apagados: plan.apagan,
+    ...res, publicado: true, nuevos: plan.nuevos, cambian: plan.cambian, prenden: plan.prenden, iguales: plan.iguales, apagados: plan.apagan,
     ajenosActivos: plan.ajenos.filter((a) => !apagadosIds.has(`${a.tipo}/${a.id}`)), noSePublican: plan.noSePublican, faltan: plan.faltan,
   };
 }

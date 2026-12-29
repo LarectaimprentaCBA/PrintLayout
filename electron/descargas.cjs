@@ -46,6 +46,27 @@ function asegurar(pieza, destino, { fetch, onProgreso = null } = {}) {
   return e.promesa;
 }
 
+// Un archivo que se va escribiendo. Un error (disco lleno, o cortar con una escritura
+// pendiente) queda anotado y sale por `escribir` o `cerrar`: suelto cerraba la app.
+function abrirEscritura(ruta) {
+  const s = fs.createWriteStream(ruta);
+  let error = null; const esperan = new Set();
+  const soltar = () => { for (const f of esperan) f(); esperan.clear(); };
+  s.on('error', (e) => { error ||= e; soltar(); }); s.on('drain', soltar); s.on('close', soltar);
+  return {
+    async escribir(trozo) {
+      if (error) throw error;
+      if (!s.write(trozo) && !error) await new Promise((r) => esperan.add(r));
+      if (error) throw error;
+    },
+    async cerrar() {
+      if (!error) await new Promise((r) => { esperan.add(r); s.end(r); });
+      if (error) throw error;
+    },
+    descartar: () => new Promise((r) => { if (s.closed) r(); else { s.once('close', r); s.destroy(); } }),
+  };
+}
+
 function cancelar(destino) {
   const e = enCurso.get(destino);
   if (e) e.corte.abort();
@@ -61,7 +82,7 @@ async function bajar(pieza, destino, fetch, estado) {
       fs.mkdirSync(path.dirname(destino), { recursive: true });
       const res = await fetch(url, { redirect: 'follow', signal: estado.corte.signal });
       if (!res.ok || !res.body) throw new Error(`el servidor respondió ${res.status}`);
-      salida = fs.createWriteStream(parte);
+      salida = abrirEscritura(parte);
       const huella = crypto.createHash('sha256');
       const lector = res.body.getReader();
       let bajado = 0;
@@ -73,14 +94,14 @@ async function bajar(pieza, destino, fetch, estado) {
         const trozo = Buffer.from(value);
         huella.update(trozo);
         bajado += trozo.length;
-        if (!salida.write(trozo)) await new Promise((r) => salida.once('drain', r));
+        await salida.escribir(trozo);
         const ahora = Date.now();
         if (ahora - ultimoAviso > 250) {
           ultimoAviso = ahora;
           avisar({ pct: Math.min(99, (bajado / pieza.bytes) * 100), mb: Math.round(bajado / 1e6), totalMb: Math.round(pieza.bytes / 1e6) });
         }
       }
-      await new Promise((ok, mal) => { salida.on('error', mal); salida.end(ok); });
+      await salida.cerrar();
       salida = null;
       if (bajado !== pieza.bytes || huella.digest('hex') !== pieza.sha256) {
         throw new Error('el archivo llegó incompleto o cambiado');
@@ -89,7 +110,7 @@ async function bajar(pieza, destino, fetch, estado) {
       avisar({ pct: 100, mb: Math.round(pieza.bytes / 1e6), totalMb: Math.round(pieza.bytes / 1e6) });
       return { ok: true, path: destino };
     } catch (err) {
-      if (salida) await new Promise((r) => salida.destroy().once('close', r));
+      if (salida) await salida.descartar();
       try { fs.unlinkSync(parte); } catch (_) { /* no llegó a crearse */ }
       if (estado.corte.signal.aborted) return { ok: false, cancelado: true, error: 'Cancelado.' };
       ultimoError = err.message || String(err);
@@ -101,4 +122,4 @@ async function bajar(pieza, destino, fetch, estado) {
   };
 }
 
-module.exports = { MODELO_FONDO, asegurar, cancelar, estaBajada };
+module.exports = { MODELO_FONDO, asegurar, cancelar, estaBajada, abrirEscritura };

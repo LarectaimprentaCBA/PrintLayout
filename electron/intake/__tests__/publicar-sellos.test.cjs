@@ -19,6 +19,7 @@ let cuantos = 0;
 const svg = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10">\n<path fill="#000" d="M0 0L${n} 0L9 9Z"/>\n</svg>\n`;
 const entrada = (codigo, n = 5) => ({ codigo, origen: `o${codigo}${n}`, svg: svg(n), ancho: 8.065, alto: 7.426, avisos: [] });
 
+const ajeno2 = (e) => ({ ...e.T('dibujos')[0], id: 'x1', codigo: 'X1' });
 async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
   const web = crearSupabaseFalso(); await web.abrir();
   web.estado.ahora = Date.parse('2027-01-04T12:00:00Z');
@@ -39,10 +40,12 @@ async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
   };
 }
 
+let motor;
 (async () => {
+  motor = await require('../../sellos/motor.cjs').cargarMotor();
   console.log('A. Primera publicación, y otra sin cambios');
   let e = await escena();
-  e.catalogo.guardarSugerido({ nombre: 'Con dibujo', aparato: '910', orientacion: 'horizontal', tipografia_id: 'arimo', datos: [], dibujo_id: 'dib_q02' });
+  e.catalogo.guardarSugerido({ nombre: 'Con dibujo', aparato: '910', orientacion: 'horizontal', tipografia_id: 'arimo', datos: [], dibujo_id: 'dib_q02' }, motor);
   let c = await e.comparar();
   ok(c.nuevos.length === 3 + 5 + 8 && e.escrituras() === 0 && e.web.archivosDe('sellos-dibujos').length === 0, 'comparar dice qué es nuevo y no escribe nada');
   let r = await e.publicar();
@@ -73,7 +76,9 @@ async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
   r = await e.publicar();
   const q2 = e.T('dibujos').find((x) => x.id === 'dib_q02');
   ok(r.apagados.length === 2 && q2.activo === false && e.web.objetos.has(`sellos-dibujos/${q2.svg_url.split('/').pop()}`) && !e.activos('sugeridos').some((x) => /^sug_[a-z0-9]{8}/.test(x)), 'queda apagado, con su ficha y su archivo');
-  e.catalogo.editar('dib_q02', { activo: true }); r = await e.publicar();
+  e.catalogo.editar('dib_q02', { activo: true }); c = await e.comparar();
+  ok(c.prenden.map((x) => x.tipo).sort().join() === 'dibujos,sugeridos' && !c.cambian.length && !c.nuevos.length && !c.apagan.length, 'lo que se vuelve a prender va aparte de lo que cambia');
+  r = await e.publicar(); ok(r.prenden.length === 2 && !r.cambian.length, 'y en el resumen también');
   ok(e.activos('dibujos').length === 3 && e.activos('sugeridos').length === 8, 'prenderlo lo devuelve, con su sugerido');
   e.catalogo.editarTipografia('chewy', { activo: false }); r = await e.publicar();
   ok(e.activos('tipografias').length === 4 && e.activos('sugeridos').length === 6 && r.noSePublican.length === 2, 'apagar una tipografía saca los sugeridos que la usan');
@@ -95,7 +100,7 @@ async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
     const antes = JSON.parse(e.foto());
     e.catalogo.aplicar({ entradas: [entrada('Q03', 8), entrada('Q04')] }); e.catalogo.editar('dib_q01', { activo: false });
     e.catalogo.editarTipografia('chewy', { familia: 'Chewy 2' });
-    e.catalogo.guardarSugerido({ nombre: 'Nuevo', aparato: '901', orientacion: 'vertical', tipografia_id: 'arimo', datos: [], dibujo_id: 'dib_q04' });
+    e.catalogo.guardarSugerido({ nombre: 'Nuevo', aparato: '901', orientacion: 'vertical', tipografia_id: 'arimo', datos: [], dibujo_id: 'dib_q04' }, motor);
     e.web.fallar({ status: 500, ...falla }); r = await e.publicar();
     ok(r.publicado === false && !r.aMedias && r.errores.length > 0 && r.motivo, `${que}: lo dice`);
     ok(['dibujos', 'tipografias', 'sugeridos'].map((t) => e.activos(t).join()).join('|') === activosAntes
@@ -122,6 +127,32 @@ async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
   r = await e.publicar({ apagar: ['dibujos/x1', 'dibujos/x2'], confirmaMuchos: true });
   ok(r.publicado && e.activos('dibujos').length === 2 && (await e.comparar()).ajenos.length === 0, 'una PC sin dibujos no apaga los de la web'); await e.fin();
 
+  e = await escena(); await e.publicar();
+  e.web.ponerFila('dibujos_sellos', ajeno2(e)); e.web.ponerFila('sugeridos_sellos', { ...e.T('sugeridos')[0], id: 'sx', nombre: 'Ajeno', dibujo_id: 'x1' });
+  c = await e.comparar();
+  ok(!c.apagan.length && c.ajenos.map((x) => x.id).join() === 'x1,sx' && !c.arrastran.length, 'lo que sólo se apaga con la casilla no figura en "se apagan"');
+  r = await e.publicar(); ok(!r.apagados.length && e.activos('sugeridos').includes('sx'), 'y sin tildarla no se apaga nada'); await e.fin();
+
+  console.log('D2. Sugeridos que no se pueden armar');
+  e = await escena();
+  e.catalogo.aplicar({ entradas: [{ ...entrada('Q02', 2), ancho: 6, alto: 200 }] });
+  e.catalogo.guardarSugerido({ nombre: 'Justo', aparato: '910', orientacion: 'horizontal', tipografia_id: 'arimo', datos: [{ texto: 'Escuela Normal', relleno: 'puntos' }], dibujo_id: 'dib_q02' }, motor);
+  await e.publicar(); ok(e.activos('sugeridos').length === 8, 'entra y se publica');
+  e.catalogo.aplicar({ entradas: [entrada('Q02', 3)] });
+  c = await e.comparar();
+  ok(c.noSePublican.length === 1 && c.noSePublican[0].nombre === 'Justo' && /no se puede armar, no entra/.test(c.noSePublican[0].porque) && c.apagan.length === 1, `cambió su dibujo y ya no entra: se nombra (${JSON.stringify(c.noSePublican)})`);
+  r = await e.publicar(); ok(r.publicado && e.activos('sugeridos').length === 7 && e.activos('dibujos').length === 3, 'no se publica; lo demás sí');
+  { const f = path.join(e.base, 'sugeridos-index.json'); const l = JSON.parse(fs.readFileSync(f, 'utf8')); l[0].datos = [{ texto: '漢', relleno: 'ninguno' }]; fs.writeFileSync(f, JSON.stringify(l)); }
+  r = await e.publicar(); ok(r.noSePublican.some((x) => /no tiene 漢/.test(x.porque)) && e.activos('sugeridos').length === 6, 'una letra que la tipografía no tiene: tampoco');
+  { const t = e.catalogo.tipografias().find((x) => x.id === 'chewy'); fs.rmSync(e.catalogo.rutaDeTipografia(t)); }
+  const usanChewy = e.catalogo.sugeridos().filter((x) => x.tipografia_id === 'chewy'); const f0 = JSON.stringify(e.T('sugeridos'));
+  { const f = path.join(e.base, 'sugeridos-index.json'); const l = JSON.parse(fs.readFileSync(f, 'utf8')); l.find((x) => x.id === usanChewy[0].id).nombre = 'Otro nombre'; fs.writeFileSync(f, JSON.stringify(l)); }
+  r = await e.publicar({ catalogo: crearCatalogo(e.base) }); ok(r.noSePublican.some((x) => x.nombre === 'Otro nombre' && /como está/.test(x.porque)) && JSON.stringify(e.T('sugeridos')) === f0, 'si no se puede comprobar, lo publicado queda como está'); await e.fin();
+
+  console.log('D3. Sin internet');
+  e = await escena(); await e.web.cerrar();
+  { let m = ''; try { await e.comparar(); } catch (x) { m = x.message; } ok(/no hay conexión con la web/.test(m) && !/fetch/i.test(m), `en castellano (${m})`); }
+
   console.log('E. Archivos que faltan y tipografías');
   e = await escena(); await e.publicar(); e.web.ponerFila('dibujos_sellos', { ...e.T('dibujos')[0], id: 'x1' });
   fs.rmSync(e.catalogo.rutaDe(e.catalogo.listar()[0])); const q1 = JSON.stringify(e.T('dibujos')[0]);
@@ -137,7 +168,7 @@ async function escena(dibujos = ['Q01', 'Q02', 'Q03']) {
 
   console.log('F. Otra PC en el medio');
   e = await escena(); await e.publicar(); e.catalogo.editar('dib_q01', { nombre: 'Huellas' });
-  e.web.cuando({ metodo: 'GET', ruta: /rest\/v1\/tipografias_sellos/, saltear: 1 }, () => { e.web.ponerFila('sugeridos_sellos', { ...e.T('sugeridos')[0], id: 'otra', nombre: 'De otra PC' }); });
+  e.web.cuando({ metodo: 'GET', ruta: /rest\/v1\/sugeridos_sellos/, saltear: 1 }, () => { e.web.ponerFila('sugeridos_sellos', { ...e.T('sugeridos')[0], id: 'otra', nombre: 'De otra PC' }); });
   r = await e.publicar(); ok(r.publicado && e.activos('sugeridos').includes('otra') && r.ajenosActivos.length === 1 && e.T('dibujos')[0].nombre === 'Huellas', 'lo que publicó otra PC mientras tanto no se pisa y se informa'); await e.fin();
 
   fs.rmSync(dir, { recursive: true, force: true });

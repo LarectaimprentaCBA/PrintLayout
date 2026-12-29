@@ -50,6 +50,8 @@ function limpiarCaja(b) {
 //                      | { conservar: true } }
 //     conservar = ese tamaño no cambia: queda el archivo y lo anotado en `previo`
 //                 (el tamaño que no vino en la carpeta y el modelo ya tenía).
+//                 Con `aunqueFalte`, también si su archivo no está: el tamaño sigue en
+//                 el modelo, para volver a cargarle la imagen.
 //   previo: el modelo como está hoy en el índice (o null si es nuevo)
 //   escribir(ruta, buffer): async, la escritura con reintentos del main
 //   aBuffer(dataUrl): Buffer
@@ -63,7 +65,7 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
     if (!s) continue;
     if (s.conservar) {
       const p = previo?.sizes?.[key];
-      if (p?.arteFile && fs.existsSync(path.join(dir, p.arteFile))) {
+      if (p?.arteFile && (s.aunqueFalte || fs.existsSync(path.join(dir, p.arteFile)))) {
         savedSizes[key] = { ...p, artePath: path.join(dir, p.arteFile) };
         keepFiles.add(p.arteFile);
       }
@@ -148,8 +150,39 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
   return { lista: out, tocados };
 }
 
+// ¿La imagen está entera? Casi siempre alcanza con mirar cómo termina. Si no termina
+// como corresponde puede ser que tenga algo pegado atrás (algunos programas lo hacen) o
+// que esté cortada: ahí sí se recorre.
+async function pngEntero(fd, size) {
+  const c = Buffer.alloc(12);
+  if (size >= 20) { await fd.read(c, 0, 12, size - 12); if (c.toString('latin1', 4, 8) === 'IEND') return true; }
+  for (let o = 8; o + 12 <= size;) {
+    await fd.read(c, 0, 8, o);
+    if (c.toString('latin1', 4, 8) === 'IEND') return true;
+    o += 12 + c.readUInt32BE(0);
+  }
+  return false;
+}
+async function jpgEntero(fd, size) {
+  const c = Buffer.alloc(2);
+  if (size >= 4) { await fd.read(c, 0, 2, size - 2); if (c[0] === 0xff && c[1] === 0xd9) return true; }
+  const b = Buffer.alloc(size); await fd.read(b, 0, size, 0);
+  for (let o = 2; o + 4 <= size;) {
+    if (b[o] !== 0xff) return false;
+    const m = b[o + 1];
+    if (m === 0xff) { o += 1; continue; } // relleno
+    if (m === 0xd9) return true;
+    o += 2 + b.readUInt16BE(o + 2);
+    if (m !== 0xda) continue;
+    // Los datos de la imagen: hasta la próxima marca que no sea FF00 ni de reinicio.
+    while (o + 1 < size && !(b[o] === 0xff && b[o + 1] !== 0 && b[o + 1] !== 0xff && !(b[o + 1] >= 0xd0 && b[o + 1] <= 0xd7))) o += 1;
+    if (o + 1 < size && b[o + 1] === 0xd9) return true;
+  }
+  return false;
+}
+
 // Los artes que no se pueden usar: falta el archivo, está vacío, cortado o no es una
-// imagen. Mira sólo el principio y el final de cada uno.
+// imagen. De los sanos mira sólo el principio y el final.
 // → [{ id, key, motivo }]
 async function artesConProblema(models, modelDir) {
   const out = [];
@@ -164,12 +197,11 @@ async function artesConProblema(models, modelDir) {
         const { size } = await fd.stat();
         if (size === 0) motivo = 'El archivo del dibujo está vacío.';
         else {
-          const punta = Buffer.alloc(Math.min(12, size)); const cola = Buffer.alloc(Math.min(12, size));
-          await fd.read(punta, 0, punta.length, 0); await fd.read(cola, 0, cola.length, size - cola.length);
+          const punta = Buffer.alloc(Math.min(12, size)); await fd.read(punta, 0, punta.length, 0);
           const png = punta.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
           const jpg = punta[0] === 0xff && punta[1] === 0xd8;
           if (!png && !jpg) motivo = 'El archivo del dibujo está dañado: no es una imagen.';
-          else if (png && cola.toString('latin1').indexOf('IEND') < 0) motivo = 'El archivo del dibujo está cortado.';
+          else if (!await (png ? pngEntero : jpgEntero)(fd, size)) motivo = 'El archivo del dibujo está cortado.';
         }
       } catch (err) {
         motivo = err.code === 'ENOENT' ? 'Falta el archivo del dibujo.' : `No se puede leer el archivo del dibujo (${err.code || err.message}).`;

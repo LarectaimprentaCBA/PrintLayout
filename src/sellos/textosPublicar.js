@@ -8,23 +8,23 @@ const conTipo = (l) => l.map((x) => ({ nombre: `${TIPO[x.tipo][0]} ${x.nombre}` 
 
 /** Antes: qué va a cambiar. → { nada, bloqueo, lineas, ajenos: { ids, texto, muchos } | null } */
 export function planDePublicacion(c) {
-  const propios = c.apagan.filter((a) => a.porque !== 'ajeno');
   const lineas = [
     c.nuevos.length ? `Entran a la web: ${contar(c.nuevos)}.` : '',
     c.cambian.length ? `Cambian: ${nombres(conTipo(c.cambian))}.` : '',
-    propios.length ? `Se apagan (el cliente deja de verlos; no se borra nada): ${nombres(conTipo(propios))}.` : '',
+    c.prenden.length ? `Se vuelven a prender (estaban apagados en la web): ${nombres(conTipo(c.prenden))}.` : '',
+    c.apagan.length ? `Se apagan (el cliente deja de verlos; no se borra nada): ${nombres(conTipo(c.apagan))}.` : '',
     ...c.noSePublican.map((x) => `El sugerido «${x.nombre}» no se publica: ${x.porque}.`),
     c.faltan.length ? `Falta el archivo en esta PC de ${nombres(conTipo(c.faltan))}: en la web queda como está.` : '',
     c.iguales ? `${c.iguales} ya ${c.iguales === 1 ? 'está igual' : 'están iguales'}: no se vuelven a subir.` : '',
   ].filter(Boolean);
   const n = c.ajenos.length;
   return {
-    nada: !c.nuevos.length && !c.cambian.length && !c.apagan.length,
+    nada: !c.nuevos.length && !c.cambian.length && !c.prenden.length && !c.apagan.length,
     bloqueo: c.sinTipografias ? 'La web quedaría sin ninguna tipografía de sellos. Prendé al menos una para poder publicar.' : '',
     lineas,
     ajenos: n ? {
       ids: c.ajenos.map((a) => `${a.tipo}/${a.id}`), muchos: !!c.muchos,
-      texto: `La web tiene ${n === 1 ? 'prendido 1 que esta PC no tiene' : `prendidos ${n} que esta PC no tiene`}: ${nombres(conTipo(c.ajenos))}.`,
+      texto: `La web tiene ${n === 1 ? 'prendido 1 que esta PC no tiene' : `prendidos ${n} que esta PC no tiene`}: ${nombres(conTipo(c.ajenos))}. ${n === 1 ? 'Sigue prendido' : 'Siguen prendidos'} salvo que tildes la casilla.${c.arrastran.length ? ` Si la tildás se apagan también, porque los usan: ${nombres(conTipo(c.arrastran))}.` : ''}`,
       casilla: n === 1 ? 'Apagarlo también en la web' : `Apagar también esos ${n} en la web`,
       confirmar: `Vas a apagar ${n} de una vez en la web: ${contar(c.ajenos)}.\n\nSi se cargaron desde otra PC, no lo hagas.\n\n¿Apagarlos?`,
     } : null,
@@ -36,6 +36,7 @@ export function resumenSellos(r) {
   if (!r.publicado) return { kind: 'err', text: [r.motivo, ...r.errores.map((e) => `• ${e.nombre}: ${e.error}`), r.aMedias ? '' : 'La web quedó como estaba.'].filter(Boolean).join('\n') };
   const cambios = [
     r.nuevos.length ? `Entraron: ${contar(r.nuevos)}.` : '', r.cambian.length ? `Cambiaron: ${nombres(conTipo(r.cambian))}.` : '',
+    r.prenden.length ? `Se volvieron a prender: ${nombres(conTipo(r.prenden))}.` : '',
     r.apagados.length ? `Se apagaron: ${nombres(conTipo(r.apagados))}.` : '',
   ].filter(Boolean);
   const ojo = [

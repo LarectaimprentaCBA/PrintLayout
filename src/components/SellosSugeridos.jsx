@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { APARATOS } from '../sellos/armadoSello.js';
+import { NOMBRE_COMUN, NOMBRE_CORTO, motivoDeSugerido } from '../sellos/comprobarSugerido.js';
 import { vistaDeSugerido } from '../sellos/vistaSello.js';
 import { BOTON, BOTON_PRINCIPAL, CAMPO, CampoConLista, Dibujo, Interruptor, SelloVista } from './SellosPiezas.jsx';
 
@@ -26,7 +27,7 @@ function Opciones({ valor, opciones, onChange }) {
   );
 }
 
-export default function SellosSugeridos({ sugeridos, tipografias, dibujos, svgs, fuentes, leidos, prueba, onPrueba, draft, onDraft, ocupado, onGuardar, onBorrar, onMover }) {
+export default function SellosSugeridos({ sugeridos, tipografias, dibujos, svgs, fuentes, leidos, prueba, onPrueba, draft, noSirve, onDraft, ocupado, onGuardar, onBorrar, onMover }) {
   const vistaDe = (s) => {
     const d = dibujos.find((x) => x.id === s.dibujo_id);
     try {
@@ -34,6 +35,10 @@ export default function SellosSugeridos({ sugeridos, tipografias, dibujos, svgs,
     } catch (e) { return { ok: false, ancho: 25, alto: 12, motivo: e.message }; }
   };
   const vistas = useMemo(() => new Map(sugeridos.map((s) => [s.id, vistaDe(s)])), [sugeridos, tipografias, dibujos, fuentes, prueba, leidos]); // eslint-disable-line react-hooks/exhaustive-deps
+  const noEntra = (s, nombre) => {
+    const d = dibujos.find((x) => x.id === s.dibujo_id); const t = fuentes[s.tipografia_id];
+    try { return t && (!s.dibujo_id || d) ? motivoDeSugerido({ sugerido: s, metricas: t.metricas, medidas: d, nombre }) : ''; } catch (e) { return e.message; }
+  };
   const probar = (
     <label className="flex items-center gap-2 text-[11px] text-ink-300">Nombre de prueba
       <input data-prueba value={prueba} onChange={(e) => onPrueba(e.target.value)} className={`${CAMPO} !w-44`} />
@@ -76,6 +81,8 @@ export default function SellosSugeridos({ sugeridos, tipografias, dibujos, svgs,
           <div className="flex min-h-[15rem] flex-col items-center justify-center gap-2 rounded bg-ink-950/60 p-4">
             <SelloVista vista={vista} ancho={480} alto={260} />
             <div data-detalle className="text-[11px] text-ink-300">{vista.ok ? vista.detalle : `No se puede armar: ${vista.motivo}.`}</div>
+            {noSirve && <div data-no-sirve className="text-[11px] text-red-300">No se puede guardar: ni con un nombre corto («{NOMBRE_CORTO}») se puede armar, {noSirve}. Acortá un dato, sacá el dibujo o pasalo al 901.</div>}
+            {!noSirve && noEntra(draft, NOMBRE_COMUN) && <div data-solo-cortos className="text-[11px] text-amber-300">Sólo sirve para nombres cortos: «{NOMBRE_COMUN}» {noEntra(draft, NOMBRE_COMUN)}.</div>}
             {ojo && <div className="text-[11px] text-amber-300">{ojo}</div>}
           </div>
           <div className="text-[11px] text-ink-300">Dibujo (opcional)
@@ -102,6 +109,7 @@ export default function SellosSugeridos({ sugeridos, tipografias, dibujos, svgs,
             <div className="flex min-w-0 flex-1 flex-col gap-1 text-[11px] text-ink-400">
               <div className="text-xs text-ink-100">{s.nombre}</div>
               <div>{s.aparato} {s.orientacion} · {tipografias.find((t) => t.id === s.tipografia_id)?.familia || 'sin tipografía'}</div>
+              {noEntra(s) && <div className="text-red-300">No se puede armar: {noEntra(s)}. No se publica.</div>}
               {usaApagado(s, tipografias, dibujos) && <div className="text-amber-300">{usaApagado(s, tipografias, dibujos)}</div>}
               <div className="mt-auto flex flex-wrap items-center gap-1">
                 <button type="button" className={BOTON} disabled={ocupado || i === 0} title="Mostrarlo antes" onClick={() => onMover(i, -1)}>↑</button>

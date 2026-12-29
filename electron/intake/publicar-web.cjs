@@ -563,7 +563,9 @@ function sonMuchos(seApagan, activos) {
 async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [], apagarFuentes = [], confirmaMuchos = false }) {
   const models = store.listModels();
   const fonts = store.listFonts();
-  const aApagar = new Set((apagar || []).map(String));
+  // Con una lista leída de la copia anterior no se sabe qué falta de verdad: no se apaga.
+  const deCopia = listasDeCopia(store);
+  const aApagar = new Set(deCopia.includes('modelos') ? [] : (apagar || []).map(String));
   const result = {
     total: models.length,
     publicados: 0,
@@ -819,7 +821,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   // así la web siempre queda con alguna.
   const idsFuentes = new Set(fonts.map((f) => String(f.id)));
   try { for (const f of store.listFonts()) idsFuentes.add(String(f.id)); } catch (_) { /* queda la lista del principio */ }
-  const pedidasFuentes = new Set((apagarFuentes || []).map(String));
+  const fuentesDeCopia = deCopia.includes('tipografías');
+  const pedidasFuentes = new Set(fuentesDeCopia ? [] : (apagarFuentes || []).map(String));
   const fuentesActivas = [...fuentesWeb.values()].filter((f) => f.activo !== false);
   const nFuentes = fuentesActivas.filter((f) => pedidasFuentes.has(String(f.id)) && !idsFuentes.has(String(f.id))).length;
   const noApagarFuentes = nFuentes === 0 ? null
@@ -827,7 +830,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       : result.faltanArchivos.some((f) => f.tipo === 'tipografía') ? 'faltan'
         : result.fuentesPublicadas === 0 ? 'nada'
           : (sonMuchos(nFuentes, fuentesActivas.length) && confirmaMuchos !== true) ? 'muchos' : null;
-  result.fuentesSinApagarPorque = noApagarFuentes;
+  result.fuentesSinApagarPorque = fuentesDeCopia ? 'copia' : noApagarFuentes;
+  if (deCopia.includes('modelos')) result.sinApagarPorque = 'copia';
   for (const [id, filaVieja] of fuentesWeb) {
     if (idsFuentes.has(id)) continue;
     const item = { tipo: 'tipografía', nombre: filaVieja.familia || id, id };
@@ -884,6 +888,9 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   return result;
 }
 
+// Las listas de esta PC que estaban dañadas y se leyeron de su copia anterior (.bak).
+const listasDeCopia = (store) => [store.estadoModels?.() === 'bak' && 'modelos', store.estadoFonts?.() === 'bak' && 'tipografías'].filter(Boolean);
+
 // ANTES de publicar: qué modelos tiene ACTIVOS la web que el catálogo de esta PC
 // no tiene. Son los que la publicación va a apagar si el operador confirma.
 // Lo mismo con las tipografías. Solo lee.
@@ -891,12 +898,13 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
 //     fuentesActivas, fuentesSeApagan: [{ id, nombre }], fuentesMuchas }
 // (muchos: apagarlos pide una confirmación aparte → sonMuchos)
 async function compararConLaWeb({ supabase, cfg, store }) {
+  const deCopia = listasDeCopia(store); // de ésas no se ofrece apagar nada
   const models = store.listModels();
   const ids = new Set(models.map((m) => String(m.id)));
   const activos = (await supabase.listModelosRotulos(cfg)).filter((f) => f.activo !== false);
   // Sin modelos en esta PC no se apaga nada (un catálogo que no cargó no puede
   // dejar la web sin modelos): la lista va vacía, igual que al publicar.
-  const seApagan = models.length === 0 ? [] : activos
+  const seApagan = models.length === 0 || deCopia.includes('modelos') ? [] : activos
     .filter((f) => !ids.has(String(f.id)))
     .map((f) => ({ id: String(f.id), nombre: String(f.nombre || f.id) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
@@ -904,11 +912,12 @@ async function compararConLaWeb({ supabase, cfg, store }) {
   const idsF = new Set(fonts.map((f) => String(f.id)));
   const fActivas = (await supabase.listTipografiasRotulos(cfg)).filter((f) => f.activo !== false);
   // Sin ninguna tipografía en esta PC no se apaga ninguna (la web quedaría sin letras).
-  const fuentesSeApagan = fonts.length === 0 ? [] : fActivas
+  const fuentesSeApagan = fonts.length === 0 || deCopia.includes('tipografías') ? [] : fActivas
     .filter((f) => !idsF.has(String(f.id)))
     .map((f) => ({ id: String(f.id), nombre: String(f.familia || f.id) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
   return {
+    listasDeCopia: deCopia,
     enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, muchos: sonMuchos(seApagan.length, activos.length), catalogoVacio: models.length === 0,
     fuentesActivas: fActivas.length, fuentesSeApagan, fuentesMuchas: sonMuchos(fuentesSeApagan.length, fActivas.length),
   };

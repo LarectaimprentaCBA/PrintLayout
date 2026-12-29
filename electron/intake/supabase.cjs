@@ -22,6 +22,12 @@ function errorTiempo(ms) {
   return Object.assign(new Error(`la web no respondió en ${Math.round(ms / 1000)} s (timeout)`), { code: 'TIMEOUT' });
 }
 
+// "fetch failed" o "net::ERR_…" no le dicen nada a quien está en el mostrador.
+function errorSinConexion(err) {
+  const codigo = err?.cause?.code || err?.code || /ERR_[A-Z_]+/.exec(err?.message || '')?.[0] || '';
+  return Object.assign(new Error('no hay conexión con la web: revisá internet y probá de nuevo'), { code: 'SIN_CONEXION', detalle: codigo, cause: err });
+}
+
 function fetchConTiempo(url, opts = {}, ms) {
   if (!(ms > 0)) ms = TIEMPO_MS;
   const signal = opts.signal
@@ -31,7 +37,7 @@ function fetchConTiempo(url, opts = {}, ms) {
   const limite = new Promise((_, reject) => { timer = setTimeout(() => reject(errorTiempo(ms)), ms + 1000); });
   const pedido = net.fetch(url, signal ? { ...opts, signal } : opts).catch((err) => {
     if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw errorTiempo(ms);
-    throw err;
+    throw errorSinConexion(err);
   });
   return Promise.race([pedido, limite]).finally(() => clearTimeout(timer));
 }

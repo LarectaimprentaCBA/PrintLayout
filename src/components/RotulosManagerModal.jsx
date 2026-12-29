@@ -22,7 +22,8 @@ import { medirCatalogo, cambiosVigentes } from '../rotulos/medirCatalogo.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
 import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './RotulosRevisar.jsx';
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, cartelDePublicar, decidirApagar } from '../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, decidirApagar } from '../rotulos/avisosModelos.js';
+import { ponerImagen, preguntaPorLosSinImagen, slotDeArte, tamanoSinImagen } from '../rotulos/imagenQueVuelve.js';
 
 // Marcas cambiadas solas que ya se avisaron en esta PC ("id/tamaño").
 const MARCAS_AVISADAS_KEY = 'rotulos.marcasAvisadas';
@@ -63,36 +64,11 @@ const extFromFile = (file) => {
   return (file?.name || '').toLowerCase().endsWith('.png') ? 'png' : 'jpg';
 };
 
-// El tamaño que se edita, a partir de un arte preparado (prepararArte).
-// `original` = la imagen como la eligió el operador: se guarda en `fuente` con
-// el giro aplicado, para poder girarla otra vez sin perder calidad.
-// `previo` = el tamaño como estaba (si se está cambiando la imagen): conserva
-// su recuadro y su marca "el arte ya trae el recuadro". En un tamaño nuevo, la
-// marca se termina de decidir con los demás tamaños a la vista (marcasSolas).
-function slotDeArte(p, original, previo) {
-  const incluye = typeof previo?.incluye === 'boolean' ? previo.incluye : false;
-  return {
-    dataUrl: p.dataUrl,
-    ext: p.ext,
-    wPx: p.wPx,
-    hPx: p.hPx,
-    textBox: previo?.textBox || p.textBox,
-    incluye,
-    thumb: p.thumb,
-    tipo: p.tipo,
-    confianza: p.confianza,
-    notas: p.notas,
-    vertical: p.vertical,
-    detectado: { textBox: p.textBox, incluye },
-    fuente: { dataUrl: original.dataUrl, ext: original.ext, giro: p.giro },
-  };
-}
-
 // La marca "el arte ya trae el recuadro" que el operador todavía no tocó se pone
 // sola al subir (o girar) una imagen: marcaRecuadro.js → marcasAlSubir.
 // `prev` = el borrador como estaba; `slots` = con la imagen nueva ya puesta.
 function marcasSolas(prev, slots, sizeKey) {
-  return marcasAlSubir(slots, sizeKey, { modeloNuevo: !prev.id && !prev.lote, yaEstaba: !!prev.slots[sizeKey] });
+  return marcasAlSubir(slots, sizeKey, { modeloNuevo: !prev.id && !prev.lote, yaEstaba: !!(prev.slots[sizeKey] || prev.sinImagen?.[sizeKey]) });
 }
 
 // Cuando en un tamaño hay dos recuadros para elegir (el de antes y el que
@@ -682,10 +658,12 @@ export default function RotulosManagerModal({ open, onClose }) {
     setSeApagan(null);
     setFeedback({ kind: 'ok', text: 'Mirando qué tiene la web…' });
     let cartel = null;
+    let deCopia = '';
     try {
       const c = await api.webComparar();
       if (!c?.ok) { setFeedback({ kind: 'err', text: c?.error || 'No se pudo leer lo que tiene la web: no se publicó nada.' }); return; }
       cartel = cartelDePublicar(c);
+      deCopia = avisoListaDeCopia(c);
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo leer lo que tiene la web: no se publicó nada.' });
       return;
@@ -693,6 +671,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       setPublishing(false);
     }
     setFeedback(null);
+    if (deCopia && !window.confirm(deCopia)) return;
     if (cartel) { setSeApagan(cartel); return; }
     if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
     await publicarAhora([]);
@@ -780,7 +759,12 @@ export default function RotulosManagerModal({ open, onClose }) {
       setFeedback(null);
       const a = avisoBorrarFuente(f.familia, enWeb);
       if (!window.confirm(a.pregunta)) return;
-      await api.fontRemove(f.id);
+      // La web se toca recién cuando se sabe que de la PC se borró de verdad.
+      const b = await api.fontRemove(f.id);
+      if (!b?.ok) {
+        setFeedback({ kind: 'err', text: `NO se borró «${f.familia}» de esta PC: ${b?.error || 'sin detalle'}. En la web no se tocó nada.` });
+        return;
+      }
       await refresh();
       if (a.ofrecer && window.confirm(a.ofrecer)) {
         const r = await api.fontApagarWeb(f.id);
@@ -805,11 +789,14 @@ export default function RotulosManagerModal({ open, onClose }) {
     setFeedback(null);
     try {
       const slots = { grande: null, intermedio: null, chico: null };
+      const sinImagen = {}; // tamaños cuyo archivo no se pudo leer: se guarda lo que tenían
       for (const key of SIZE_KEYS) {
         const s = m.sizes?.[key];
         if (s?.arteFile) {
           const r = await api.readImage({ modelId: m.id, arteFile: s.arteFile });
-          if (r?.ok) {
+          if (!r?.ok) {
+            sinImagen[key] = tamanoSinImagen(s, { incluye: incluyeRecuadroDe(m, key), obligatorio: esObligatorio(m, key), cajaPorDefecto: defaultBox(sizeDef(key).cutW, sizeDef(key).cutH) });
+          } else {
             const incluye = incluyeRecuadroDe(m, key);
             slots[key] = {
               dataUrl: r.dataUrl,
@@ -821,12 +808,12 @@ export default function RotulosManagerModal({ open, onClose }) {
               obligatorio: esObligatorio(m, key),
               deteccion: s.deteccion || null,
               // Como está guardado: para saber, al guardar, qué tocó el operador.
-              guardado: s.textBox ? { textBox: s.textBox, incluye } : null,
+              guardado: s.textBox ? { textBox: s.textBox, incluye, wPx: s.wPx || null, hPx: s.hPx || null } : null,
             };
           }
         }
       }
-      setDraft({ id: m.id, nombre: m.nombre, revisar, slots });
+      setDraft({ id: m.id, nombre: m.nombre, revisar, slots, sinImagen });
     } finally { setBusy(false); }
   };
 
@@ -840,12 +827,13 @@ export default function RotulosManagerModal({ open, onClose }) {
       const original = { dataUrl: String(reader.result), ext: extFromFile(file) };
       try {
         const p = await prepararArte(original.dataUrl, sizeKey, { giro: 'auto', ext: original.ext });
+        const poner = (d) => ponerImagen({ key: sizeKey, antes: d.slots[sizeKey] || d.sinImagen?.[sizeKey] || null, p, original, nombreNuevo: EL_NUEVO });
         setDraft((prev) => {
           if (!prev) return prev;
-          const antes = prev.slots[sizeKey];
-          const slots = { ...prev.slots, [sizeKey]: { ...(antes || {}), ...slotDeArte(p, original, antes), alterna: null } };
-          return { ...prev, slots: marcasSolas(prev, slots, sizeKey) };
+          return { ...prev, slots: marcasSolas(prev, { ...prev.slots, [sizeKey]: poner(prev).slot }, sizeKey) };
         });
+        const aviso = draft ? poner(draft).aviso : '';
+        setFeedback(aviso ? { kind: 'aviso', text: aviso } : null);
       } catch (e) {
         setFeedback({ kind: 'err', text: e.message || 'No se pudo leer la imagen.' });
       }
@@ -1187,11 +1175,16 @@ export default function RotulosManagerModal({ open, onClose }) {
         };
         if (!thumbSrc) thumbSrc = slot.dataUrl;
       }
+      // Los que siguen sin su imagen no se sacan del modelo sin preguntar.
+      const sin = preguntaPorLosSinImagen(draft);
+      if (sin.claves.length && !window.confirm(sin.pregunta)) {
+        for (const key of sin.claves) { sizes[key] = { conservar: true, aunqueFalte: true }; marcas[key] = !!draft.sinImagen[key].incluye; }
+      }
       if (Object.keys(sizes).length === 0) {
         setFeedback({ kind: 'err', text: 'Subí al menos una imagen antes de guardar.' });
         return;
       }
-      const thumb = thumbSrc ? await makeThumb(thumbSrc) : null;
+      const thumb = (thumbSrc && await makeThumb(thumbSrc)) || models.find((x) => x.id === draft.id)?.thumb || null;
       const r = await api.modelSave({
         id: draft.id,
         nombre: draft.nombre.trim() || 'Modelo',
@@ -1222,7 +1215,8 @@ export default function RotulosManagerModal({ open, onClose }) {
         pedidos ? `\n${pedidos}` : '',
       ].filter(Boolean).join('\n');
       if (!window.confirm(pregunta)) return;
-      await api.modelRemove(m.id);
+      const b = await api.modelRemove(m.id);
+      if (!b?.ok) setFeedback({ kind: 'err', text: `NO se borró el modelo «${m.nombre}»: ${b?.error || 'sin detalle'}.` });
       await refresh();
     } finally { ocupadoRef.current = false; }
   };
@@ -1451,7 +1445,7 @@ export default function RotulosManagerModal({ open, onClose }) {
               </button>
             </div>
             <span className="mt-1 block text-[10px] text-ink-500">
-              Si apunta a una carpeta de red, varias PC comparten los mismos modelos y tipografías (lectura y escritura). Vacío = solo esta PC. Podés pegar la ruta de red directo.
+              Si apunta a una carpeta de red, varias PC comparten los mismos modelos y tipografías (lectura y escritura). Vacío = solo esta PC. Podés pegar la ruta de red directo. Los sellos escolares van en la carpeta de al lado, «Sellos».
             </span>
             <div className="mt-2 flex items-center gap-2">
               <button type="button" onClick={migrateToShared} disabled={!cfg.rotulosSharedDir}

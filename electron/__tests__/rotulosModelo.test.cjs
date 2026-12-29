@@ -226,9 +226,9 @@ try {
       igual(listarRespaldos(C).map((x) => x.nombre).filter((n) => /-080000/.test(n)).map((n) => Number(/-080000-(\d+)/.exec(n)?.[1] || 1)), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], 'las copias del mismo segundo salen en orden');
 
       // Artes con problema.
-      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40), Buffer.from([0, 0, 0, 0]), Buffer.from('IEND'), Buffer.from([1, 2, 3, 4])]);
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([0, 0, 0, 28]), Buffer.alloc(36), Buffer.from([0, 0, 0, 0]), Buffer.from('IEND'), Buffer.from([1, 2, 3, 4])]);
       const D = path.join(TMP, 'artes'); fs.mkdirSync(D);
-      const M = [['bien.png', png], ['bien.jpg', Buffer.from([0xff, 0xd8, 1, 2, 3])], ['vacio.png', Buffer.alloc(0)], ['cortado.png', png.subarray(0, 30)], ['texto.png', Buffer.from('hola, no soy una imagen')], ['falta.png', null]].map(([n, b]) => { if (b) fs.writeFileSync(path.join(D, n), b); return { id: n, sizes: { grande: { arteFile: n } } }; });
+      const M = [['bien.png', png], ['bien.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xd9])], ['vacio.png', Buffer.alloc(0)], ['cortado.png', png.subarray(0, 30)], ['texto.png', Buffer.from('hola, no soy una imagen')], ['falta.png', null]].map(([n, b]) => { if (b) fs.writeFileSync(path.join(D, n), b); return { id: n, sizes: { grande: { arteFile: n } } }; });
       igual((await artesConProblema(M, () => D)).map((x) => [x.id, x.motivo]), [
         ['vacio.png', 'El archivo del dibujo está vacío.'], ['cortado.png', 'El archivo del dibujo está cortado.'],
         ['texto.png', 'El archivo del dibujo está dañado: no es una imagen.'], ['falta.png', 'Falta el archivo del dibujo.'],

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { abrirTipografia } from '../sellos/pdfSello.js';
 import { leerDibujoSvg } from '../sellos/svgDibujo.js';
+import { motivoDeSugerido } from '../sellos/comprobarSugerido.js';
 import { letrasQueFaltan, nombreDeTipografia, vistaDeSugerido } from '../sellos/vistaSello.js';
 import { planDePublicacion, resumenSellos } from '../sellos/textosPublicar.js';
 import SellosDibujos, { prepararCarpeta } from './SellosDibujos.jsx';
@@ -11,6 +12,7 @@ import { BOTON, BOTON_PRINCIPAL, Interruptor, SelloVista, TextoEditable } from '
 // web. Los archivos y la web los toca el proceso principal (electron/sellos/ipc.cjs).
 
 const SOLAPAS = [['dibujos', 'Dibujos'], ['tipografias', 'Tipografías'], ['sugeridos', 'Sugeridos']];
+const fechaDe = (x) => new Date(x.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const COLOR = { ok: 'text-green-300', aviso: 'text-amber-300', err: 'text-red-300' };
 
 export default function SellosManagerModal({ open, onClose }) {
@@ -24,6 +26,9 @@ export default function SellosManagerModal({ open, onClose }) {
   const [draft, setDraft] = useState(null);
   const [prueba, setPrueba] = useState('Valentina');
   const [plan, setPlan] = useState(null);
+  const [respaldos, setRespaldos] = useState(null);
+  const [lugar, setLugar] = useState(null); // { base, compartida }
+  const [vuelta, setVuelta] = useState(0);
   const [apagarAjenos, setApagarAjenos] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
@@ -46,15 +51,16 @@ export default function SellosManagerModal({ open, onClose }) {
   useEffect(() => {
     if (!open || !api) return undefined;
     const mio = ++turno.current;
-    setMensaje(null); setPlan(null); setRev(null); setProgreso(null); setDraft(null);
+    setMensaje(null); setPlan(null); setRev(null); setProgreso(null); setDraft(null); setRespaldos(null); setDatos(null);
     (async () => {
       const r = await pedir(() => api.estado());
       if (!r || turno.current !== mio) return;
-      poner(r);
+      poner(r); setLugar({ base: r.base, compartida: r.compartida });
+      if (r.traido) setMensaje({ kind: 'ok', text: `La galería ahora es compartida (${r.base}). De esta PC entraron: ${r.traido.dibujos} dibujos, ${r.traido.tipografias} tipografías y ${r.traido.sugeridos} sugeridos. Lo que ya estaba quedó como estaba.` });
       await traerSvgs();
     })();
     return () => { turno.current += 1; };
-  }, [open, api, pedir, traerSvgs]);
+  }, [open, api, pedir, traerSvgs, vuelta]);
 
   // Las tipografías se abren una vez cada una.
   useEffect(() => {
@@ -90,12 +96,18 @@ export default function SellosManagerModal({ open, onClose }) {
   }, [rev, draft, onClose]);
   useEffect(() => {
     if (!open) return undefined;
-    const tecla = (e) => { if (e.key !== 'Escape' || ocupado) return; if (plan) setPlan(null); else cerrar(); };
+    const tecla = (e) => { if (e.key !== 'Escape' || ocupado) return; if (respaldos) setRespaldos(null); else if (plan) setPlan(null); else cerrar(); };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [open, ocupado, plan, cerrar]);
+  }, [open, ocupado, plan, respaldos, cerrar]);
 
   if (!open) return null;
+
+  // Un sugerido que no se puede armar no se guarda (el proceso principal lo comprueba igual).
+  const dibujoDelDraft = draft?.dibujo_id ? datos?.dibujos.find((d) => d.id === draft.dibujo_id) : null;
+  const letraDelDraft = draft && fuentes[draft.tipografia_id];
+  let noSirve = '';
+  if (letraDelDraft) { try { noSirve = motivoDeSugerido({ sugerido: draft, metricas: letraDelDraft.metricas, medidas: dibujoDelDraft }); } catch (e) { noSirve = e.message; } }
 
   const cargarCarpeta = async () => {
     setMensaje(null);
@@ -129,7 +141,10 @@ export default function SellosManagerModal({ open, onClose }) {
     try { t = await abrirTipografia(a.bytes); } catch (e) { setMensaje({ kind: 'err', text: `No sirve para sellos: ${e.message}.` }); return; }
     const faltan = letrasQueFaltan(t.metricas);
     if (faltan.length && !window.confirm(`A esta tipografía le faltan: ${faltan.join(' ')}\n\nLos sellos que lleven esas letras no se van a poder armar.\n\n¿Agregarla igual?`)) return;
-    const r = await pedir(() => api.tipografiaAgregar({ familia: nombreDeTipografia(t.font, a.nombre), bytes: a.bytes }));
+    const familia = nombreDeTipografia(t.font, a.nombre);
+    const av = await pedir(() => api.tipografiaAviso({ familia, bytes: a.bytes }));
+    if (!av || !window.confirm(av.aviso)) return;
+    const r = await pedir(() => api.tipografiaAgregar({ familia, bytes: a.bytes }));
     if (r) { poner(r); setMensaje({ kind: 'ok', text: `Agregada: ${r.tipografia.familia}.` }); }
   };
   const editarTipografia = async (t, cambios) => {
@@ -160,7 +175,7 @@ export default function SellosManagerModal({ open, onClose }) {
   const mirarWeb = async () => {
     setMensaje(null); setApagarAjenos(false);
     const c = await pedir(() => api.webComparar());
-    if (c) setPlan(planDePublicacion(c));
+    if (c) { poner(c.estado); setPlan(planDePublicacion(c)); }
   };
   const publicar = async () => {
     const apagar = plan.ajenos && apagarAjenos ? plan.ajenos.ids : [];
@@ -171,6 +186,15 @@ export default function SellosManagerModal({ open, onClose }) {
     if (r) setMensaje(resumenSellos(r.resultado));
   };
 
+  const verRespaldos = async () => { setMensaje(null); const r = await pedir(() => api.respaldos()); if (r) setRespaldos(r.respaldos); };
+  const volverA = async (x) => {
+    if (!window.confirm(`¿Volver a la galería de sellos del ${fechaDe(x)}?\n\nVuelven los dibujos, las tipografías y los sugeridos tal como estaban, para todas las PC. Antes se guarda una copia de lo de ahora. La web no cambia hasta que publiques.`)) return;
+    const r = await pedir(() => api.respaldoVolver(x.nombre));
+    if (!r) return;
+    setRespaldos(null); poner(r.estado); await traerSvgs();
+    setMensaje(r.faltan.length ? { kind: 'aviso', text: `Se volvió al ${fechaDe(x)}, pero falta el archivo de: ${r.faltan.join(', ')}.` } : { kind: 'ok', text: `Se volvió al ${fechaDe(x)}. En la web todavía no cambió nada.` });
+  };
+
   const trabajando = !!(rev || progreso || draft);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -179,6 +203,7 @@ export default function SellosManagerModal({ open, onClose }) {
           <div>
             <h3 className="text-sm font-semibold text-ink-100">Sellos escolares</h3>
             <p className="mt-0.5 text-xs text-ink-400">Los dibujos, las tipografías y los sellos sugeridos que el cliente ve en la web.</p>
+            {lugar && <p data-lugar className="mt-0.5 text-[10px] text-ink-500">{lugar.compartida ? 'Galería compartida entre las PC' : 'Galería sólo de esta PC'}: {lugar.base}</p>}
           </div>
           <div className="flex overflow-hidden rounded-md border border-ink-700 bg-ink-800">
             {SOLAPAS.map(([id, t]) => (
@@ -187,6 +212,11 @@ export default function SellosManagerModal({ open, onClose }) {
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-4">
+          {!datos && (
+            <div data-sin-galeria className="py-16 text-center text-xs text-ink-300">
+              {mensaje?.kind === 'err' ? (<><p className="mx-auto max-w-xl text-red-300">{mensaje.text}</p><button type="button" data-accion="reintentar" className={`${BOTON} mt-4`} disabled={ocupado} onClick={() => setVuelta((v) => v + 1)}>Probar de nuevo</button></>) : 'Abriendo la galería…'}
+            </div>
+          )}
           {datos && solapa === 'dibujos' && (
             <SellosDibujos dibujos={datos.dibujos} svgs={svgs} metricas={metricas} rev={rev} progreso={progreso} ocupado={ocupado || !metricas}
               onCargar={cargarCarpeta} onCambiarRev={(c) => setRev((r) => ({ ...r, ...c }))} onEditar={editarDibujo} />
@@ -211,9 +241,24 @@ export default function SellosManagerModal({ open, onClose }) {
           )}
           {datos && solapa === 'sugeridos' && (
             <SellosSugeridos sugeridos={datos.sugeridos} tipografias={datos.tipografias} dibujos={datos.dibujos} svgs={svgs} fuentes={fuentes} leidos={leidos} prueba={prueba} onPrueba={setPrueba}
-              draft={draft} onDraft={(d) => { setMensaje(null); setDraft(d); }} ocupado={ocupado} onGuardar={guardarSugerido} onBorrar={borrarSugerido} onMover={moverSugerido} />
+              draft={draft} noSirve={noSirve} onDraft={(d) => { setMensaje(null); setDraft(d); }} ocupado={ocupado} onGuardar={guardarSugerido} onBorrar={borrarSugerido} onMover={moverSugerido} />
           )}
         </div>
+        {respaldos && (
+          <div data-respaldos className="border-t border-ink-700 bg-ink-950/60 p-4 text-[11px] text-ink-200">
+            <div className="mb-2 flex items-center justify-between"><span className="font-medium">Respaldos de la galería. Se guarda uno por día al primer cambio, y otro antes de cada carga de carpeta.</span><button type="button" className={BOTON} onClick={() => setRespaldos(null)}>Cerrar respaldos</button></div>
+            {respaldos.length === 0 ? <p className="text-ink-400">Todavía no hay ninguno.</p> : (
+              <ul className="max-h-44 divide-y divide-ink-800 overflow-y-auto">
+                {respaldos.map((x) => (
+                  <li key={x.nombre} data-respaldo={x.nombre} className="flex items-center gap-3 py-1"><span className="w-36">{fechaDe(x)}</span>
+                    <span className="flex-1 text-ink-400">{x.dibujos === null ? 'Dañado: no se puede usar' : `${x.dibujos} dibujos, ${x.tipografias} tipografías, ${x.sugeridos} sugeridos`}</span>
+                    <button type="button" className={BOTON} disabled={ocupado || x.dibujos === null} onClick={() => volverA(x)}>Volver a este</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {plan && (
           <div data-plan className="border-t border-amber-500/40 bg-amber-500/10 p-4 text-[11px] text-amber-100">
             <div className="mb-1 font-medium">{plan.bloqueo || (plan.nada && !plan.ajenos ? 'La web ya está igual que esta PC.' : 'Esto va a cambiar en la web:')}</div>
@@ -239,11 +284,12 @@ export default function SellosManagerModal({ open, onClose }) {
           ) : draft ? (
             <>
               <button type="button" className={BOTON} disabled={ocupado} onClick={() => setDraft(null)}>Cancelar</button>
-              <button type="button" data-accion="guardar-sugerido" className={BOTON_PRINCIPAL} disabled={ocupado} onClick={() => guardarSugerido(draft)}>Guardar sugerido</button>
+              <button type="button" data-accion="guardar-sugerido" className={BOTON_PRINCIPAL} disabled={ocupado || !!noSirve} title={noSirve || undefined} onClick={() => guardarSugerido(draft)}>Guardar sugerido</button>
             </>
           ) : (
             <>
-              <button type="button" data-accion="publicar" disabled={ocupado || !datos || !!progreso || !!plan} onClick={mirarWeb} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar a la web…</button>
+              <button type="button" data-accion="respaldos" className={BOTON} disabled={ocupado || !!progreso || !!plan} onClick={verRespaldos}>Respaldos…</button>
+              <button type="button" data-accion="publicar" disabled={ocupado || !!respaldos || !datos || !!progreso || !!plan} onClick={mirarWeb} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar a la web…</button>
               <button type="button" className={BOTON} disabled={ocupado} onClick={cerrar}>Cerrar</button>
             </>
           )}

@@ -184,7 +184,7 @@ async function bajarInstalador(info, destDir, onProgreso = () => {}) {
   const total = Number(res.headers.get('content-length')) || info.size || 0;
 
   const parcial = `${dest}.part`;
-  const out = fs.createWriteStream(parcial);
+  const out = require('./descargas.cjs').abrirEscritura(parcial);
   const hash = crypto.createHash('sha512');
   let bajado = 0;
   let ultimoAviso = 0;
@@ -198,16 +198,16 @@ async function bajarInstalador(info, destDir, onProgreso = () => {}) {
       hash.update(buf);
       bajado += buf.length;
       // eslint-disable-next-line no-await-in-loop
-      if (!out.write(buf)) await new Promise((r) => out.once('drain', r));
+      await out.escribir(buf);
       const ahora = Date.now();
       if (ahora - ultimoAviso > 300) {
         ultimoAviso = ahora;
         onProgreso({ bajado, total });
       }
     }
-    await new Promise((resolve, reject) => { out.on('error', reject); out.end(resolve); });
+    await out.cerrar();
   } catch (err) {
-    out.destroy();
+    await out.descartar();
     fs.rmSync(parcial, { force: true });
     throw err;
   }

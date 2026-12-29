@@ -9,6 +9,7 @@ import { APARATOS, ORIENTACIONES, armarSello, enMayusculas, leerMetricas } from 
 import { prepararDibujo, parteFina, svgLimpio } from '../../../src/sellos/prepararDibujo.js';
 
 const { crearCatalogo, codigoDe, DATOS_POR_APARATO } = createRequire(import.meta.url)('../catalogo.cjs');
+const motor = await createRequire(import.meta.url)('../motor.cjs').cargarMotor();
 let oks = 0; let fallas = 0;
 const ok = (c, m) => { if (c) oks += 1; else { fallas += 1; console.log('  FALLA ' + m); } };
 const lanza = (f) => { try { f(); return null; } catch (e) { return e; } };
@@ -57,6 +58,12 @@ try {
   const q10 = cat.listar().find((d) => d.codigo === 'Q10');
   ok(r.apagados === 1 && q10.activo === false && fs.existsSync(cat.rutaDe(q10)), 'si se confirma se apaga; ni la ficha ni el archivo se borran');
   ok(cat.comparar(cat.leerCarpeta(carpeta)).ausentes.length === 0, 'y no se vuelve a preguntar por uno apagado');
+
+  {
+    const gordo = (cod) => ({ codigo: cod, origen: 'gordo' + cod, texto: 'x'.repeat(2100000), archivo: cod + '.svg' });
+    const g = cat.comparar([gordo('Q01'), gordo('Q77'), { codigo: 'Q02', origen: 'q', texto: 'x' }], 2 * 1024 * 1024);
+    ok(g.grandes.map((q) => q.codigo).join() === 'Q01,Q77' && !g.ausentes.some((q) => q.codigo === 'Q01') && g.cambiados.length === 1 && !g.nuevos.length, 'más de 2 MB: sale como "no entra" y NO como "no viene en la carpeta"');
+  }
 
   console.log('C. Iguales y resguardos');
   poner('Q02.svg', svg(rect(0, 0, 60, 50)).replace('><', '>\n<')); c = cat.comparar(cat.leerCarpeta(carpeta));
@@ -109,12 +116,20 @@ try {
     ok(/única/.test(lanza(() => k.editarTipografia(n1.id, { activo: false }))?.message), 'la última prendida no se puede apagar');
     const malos = [{ nombre: '' }, { aparato: '900' }, { orientacion: 'x' }, { tipografia_id: 'no' }, { dibujo_id: 'no' }, { datos: [{ texto: 'a', relleno: 'puntos' }, { texto: 'b', relleno: 'puntos' }] }, { datos: [{ texto: ' ', relleno: 'puntos' }] }, { datos: [{ texto: 'a', relleno: 'z' }] }, { id: 'no' }];
     const bien = { nombre: 'Uno', aparato: '910', orientacion: 'vertical', tipografia_id: 'arimo', datos: [{ texto: ' Hoja  N° ', relleno: 'puntos' }] };
-    ok(malos.every((m) => lanza(() => k.guardarSugerido({ ...bien, ...m }))) && k.sugeridos().length === 7, 'un sugerido mal armado no se guarda');
-    const s = k.guardarSugerido(bien);
+    ok(malos.every((m) => lanza(() => k.guardarSugerido({ ...bien, ...m }, motor))) && k.sugeridos().length === 7, 'un sugerido mal armado no se guarda');
+    const s = k.guardarSugerido(bien, motor);
     ok(s.orden === 8 && s.activo && s.dibujo_id === null && s.datos[0].texto === 'Hoja N°', 'se crea');
-    k.guardarSugerido({ id: s.id, nombre: 'Dos', activo: false });
+    k.guardarSugerido({ id: s.id, nombre: 'Dos', activo: false }, motor);
     ok(k.sugeridos().length === 8 && k.sugeridos()[7].nombre === 'Dos' && k.sugeridos()[7].aparato === '910', 'se cambia sin perder lo demás');
-    k.borrarSugerido(s.id); ok(k.sugeridos().length === 7 && k.todosLosSugeridos().length === 8 && lanza(() => k.guardarSugerido({ id: s.id })), 'borrado: no se ve más, pero queda marcado para apagarlo en la web');
+    const largo = [{ texto: 'Escuela Normal Superior Carbó de Córdoba', relleno: 'ninguno' }];
+    ok(/no se puede armar, no entra/.test(lanza(() => k.guardarSugerido({ ...bien, datos: largo }, motor))?.message) && /no tiene 漢/.test(lanza(() => k.guardarSugerido({ ...bien, datos: [{ texto: '漢', relleno: 'ninguno' }] }, motor))?.message) && k.sugeridos().length === 8, 'no entra, o lleva una letra que la tipografía no tiene: no se guarda, con el motivo');
+    k.guardarSugerido({ id: s.id, activo: true }, motor);
+    { const lista = path.join(base, 'sugeridos-index.json'); const l = JSON.parse(fs.readFileSync(lista, 'utf8')); l.find((q) => q.id === s.id).datos = largo; fs.writeFileSync(lista, JSON.stringify(l)); }
+    k.guardarSugerido({ id: s.id, activo: false }, motor); k.guardarSugerido({ id: s.id, orden: 9 }, motor);
+    ok(/no se puede armar/.test(lanza(() => k.guardarSugerido({ id: s.id, activo: true }, motor))?.message) && k.sugeridos()[7].activo === false, 'uno que dejó de entrar se puede apagar y mover, pero no prender');
+    const deAntes = { ...k.sugeridos()[0] }; k.guardarSugerido({ ...deAntes, nombre: 'A' }, motor);
+    ok(k.sugeridos()[0].nombre === 'A' && (() => { const v = { ...k.sugeridos()[0], actualizado: 'ayer' }; return /otra PC/.test(lanza(() => k.guardarSugerido(v, motor))?.message); })(), 'si otra PC lo cambió mientras se editaba, no se pisa');
+    k.borrarSugerido(s.id); ok(k.sugeridos().length === 7 && k.todosLosSugeridos().length === 8 && lanza(() => k.guardarSugerido({ id: s.id }, motor)), 'borrado: no se ve más, pero queda marcado para apagarlo en la web');
     const otra = crearCatalogo(path.join(dir, 'juego2')); otra.iniciar(); ok(otra.sugeridos().map((q) => q.id).join() === S.map((q) => q.id).join(), 'en dos PC, los de siempre tienen el mismo id');
     for (const f of ['tipografias-index.json', 'sugeridos-index.json']) { fs.rmSync(path.join(base, f + '.bak'), { force: true }); fs.writeFileSync(path.join(base, f), '{roto'); }
     ok(lanza(() => k.iniciar()) && lanza(() => k.sugeridos()) && fs.readFileSync(path.join(base, 'tipografias-index.json'), 'utf8') === '{roto', 'una lista dañada no se reemplaza por la de fábrica');

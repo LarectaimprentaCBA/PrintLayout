@@ -131,6 +131,9 @@
     "test:papel-driver": "node src/lib/__tests__/papelDriver.test.mjs",
     "test:sellos-armado": "node src/lib/__tests__/sellosArmado.test.mjs",
     "test:sellos-pdf": "node src/lib/__tests__/sellosPdf.test.mjs",
+    "test:sellos-dos-pc": "node electron/sellos/__tests__/dos-pc.test.cjs",
+    "test:rotulos-resguardos": "node electron/__tests__/rotulosResguardos.test.cjs",
+    "test:rotulos-imagen-que-vuelve": "node src/lib/__tests__/rotulosImagenQueVuelve.test.mjs",
     "test:sellos-catalogo": "node electron/sellos/__tests__/catalogo.test.mjs",
     "test:sellos-svg": "node src/lib/__tests__/sellosSvg.test.mjs",
     "test:sellos-vista": "node src/lib/__tests__/sellosVista.test.mjs",
@@ -179,6 +182,8 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "src/sellos/armadoSello.js",
+      "src/sellos/comprobarSugerido.js",
       "package.json"
     ],
     "extraResources": [

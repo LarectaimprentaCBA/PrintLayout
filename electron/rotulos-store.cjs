@@ -57,6 +57,25 @@ function readArray(file) {
   return r.estado === 'ok' || r.estado === 'bak' ? r.datos : [];
 }
 
+// Cómo está la lista: 'ok' | 'bak' (dañada: se lee la copia anterior, que puede estar
+// atrasada) | 'nada' | 'roto'.
+const estadoDe = (file) => leerJson(file, { validar: Array.isArray, etiqueta: 'rotulos-store' }).estado;
+const estadoFonts = () => estadoDe(fontsIndexPath());
+const estadoModels = () => estadoDe(modelsIndexPath());
+
+// Para SACAR algo hay que haber leído la lista: con la red caída se lee vacía, y
+// escribirla encima borraría todo.
+function leerParaSacar(file) {
+  const r = leerJson(file, { validar: Array.isArray, etiqueta: 'rotulos-store' });
+  if (r.estado !== 'ok' && r.estado !== 'bak') throw new Error(`no se pudo leer la lista (${path.dirname(file)}): revisá que la carpeta esté a mano`);
+  return r.datos;
+}
+function sacar(file, id) {
+  writeArray(file, leerParaSacar(file).filter((x) => x.id !== id));
+  if (leerParaSacar(file).some((x) => x.id === id)) throw new Error('sigue en la lista después de borrarla');
+  return { ok: true };
+}
+
 function writeArray(file, arr) {
   escribirJson(file, arr, { espacios: 2, etiqueta: 'rotulos-store' });
 }
@@ -96,9 +115,7 @@ function addFont(entry) {
 }
 
 function removeFont(id) {
-  const all = readArray(fontsIndexPath());
-  writeArray(fontsIndexPath(), all.filter((f) => f.id !== id));
-  return { ok: true };
+  return sacar(fontsIndexPath(), id);
 }
 
 // --- Modelos ---
@@ -130,9 +147,7 @@ function saveModel(model) {
 }
 
 function removeModel(id) {
-  const all = readArray(modelsIndexPath());
-  writeArray(modelsIndexPath(), all.filter((m) => m.id !== id));
-  return { ok: true };
+  return sacar(modelsIndexPath(), id);
 }
 
 // Reordena el catálogo: primero los de `ids`, en ese orden ("Cargar carpeta"
@@ -160,6 +175,8 @@ function reemplazarModelos(lista) {
 }
 
 module.exports = {
+  estadoFonts,
+  estadoModels,
   ensureDirs,
   rotulosDir,
   fontsDir,

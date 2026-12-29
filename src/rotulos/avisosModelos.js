@@ -99,10 +99,28 @@ export function avisoSeApagan(comparar) {
       ? 'Hay 1 modelo activo en la web que ya no está en el catálogo de esta PC. Al publicar SE APAGA EN LA WEB:'
       : `Hay ${lista2.length} modelos activos en la web que ya no están en el catálogo de esta PC. Al publicar SE APAGAN EN LA WEB:`,
     detalle: uno
-      ? 'El cliente deja de verlo y ya no lo puede pedir. No se borra nada: si lo volvés a cargar y publicás, se prende de nuevo.'
-      : 'El cliente deja de verlos y ya no los puede pedir. No se borra nada: si los volvés a cargar y publicás, se prenden de nuevo.',
+      ? 'El cliente deja de verlo y ya no lo puede pedir. En la web no se borra nada: se prende de nuevo si volvés a un respaldo que lo tenga y publicás. Si lo cargás otra vez entra como un modelo nuevo, y los pedidos sin armar que habían elegido este siguen sin poder armarse.'
+      : 'El cliente deja de verlos y ya no los puede pedir. En la web no se borra nada: se prenden de nuevo si volvés a un respaldo que los tenga y publicás. Si los cargás otra vez entran como modelos nuevos, y los pedidos sin armar que habían elegido estos siguen sin poder armarse.',
     boton: uno ? 'Publicar y apagar ese modelo' : `Publicar y apagar esos ${lista2.length}`,
   };
+}
+
+// Una tipografía que se vuelve a cargar entra con otro identificador: los pedidos que
+// guardaron el de antes no la encuentran.
+const SI_VUELVE = 'En la web no se borra el archivo. Si después la volvés a cargar en la PC, entra como una letra nueva: sirve para los pedidos que lleguen desde entonces, pero los pedidos sin armar que ya la habían elegido siguen sin poder armarse.';
+const SI_VUELVEN = 'En la web no se borran los archivos. Si después las volvés a cargar en la PC, entran como letras nuevas: sirven para los pedidos que lleguen desde entonces, pero los pedidos sin armar que ya las habían elegido siguen sin poder armarse.';
+
+// La lista de modelos o de tipografías de esta PC estaba dañada y se leyó la copia
+// anterior: puede faltarle lo último. No se ofrece apagar nada de eso. '' si está sana.
+//   comparar.listasDeCopia = ['modelos', 'tipografías']
+export function avisoListaDeCopia(comparar) {
+  const l = comparar?.listasDeCopia || [];
+  if (!l.length) return '';
+  return [
+    `La lista de ${l.join(' y la de ')} de esta PC está dañada y se leyó la copia anterior: puede faltarle lo último que cargaste.`,
+    `Por eso no se ofrece apagar ${l.join(' ni ')} en la web, aunque parezca que esta PC ya no los tiene.`,
+    'Antes de publicar conviene fijarse que esté todo. ¿Publicar igual, sin apagar nada de eso?',
+  ].join('\n\n');
 }
 
 // Lo mismo con las TIPOGRAFÍAS que la web ofrece y esta PC ya no tiene.
@@ -122,8 +140,8 @@ export function avisoFuentesSeApagan(comparar) {
       ? 'La web ofrece 1 tipografía que ya no está en esta PC. Al publicar SE APAGA EN LA WEB:'
       : `La web ofrece ${lista2.length} tipografías que ya no están en esta PC. Al publicar SE APAGAN EN LA WEB:`,
     detalle: uno
-      ? 'El cliente deja de verla y ya no la puede elegir. No se borra nada: si la volvés a cargar y publicás, se prende de nuevo.'
-      : 'El cliente deja de verlas y ya no las puede elegir. No se borra nada: si las volvés a cargar y publicás, se prenden de nuevo.',
+      ? `El cliente deja de verla y ya no la puede elegir. ${SI_VUELVE}`
+      : `El cliente deja de verlas y ya no las puede elegir. ${SI_VUELVEN}`,
   };
 }
 
@@ -184,7 +202,7 @@ export function avisoBorrarFuente(familia, enWeb) {
   }
   return {
     pregunta: unir(base, 'OJO: está publicada, los clientes la pueden elegir en la web. Si la borrás, después te pregunto si también la apago ahí.', dePedidos),
-    ofrecer: `¿Apagar también «${familia}» en la web?\n\nEl cliente deja de verla. No se borra nada: si la volvés a cargar y publicás, se prende de nuevo.\n\nSi la dejás prendida, los pedidos que la elijan no se van a poder armar en esta PC.`,
+    ofrecer: `¿Apagar también «${familia}» en la web?\n\nEl cliente deja de verla. ${SI_VUELVE}\n\nSi la dejás prendida, los pedidos que la elijan no se van a poder armar en esta PC.`,
     nota: `«${familia}» sigue ACTIVA en la web: los pedidos que la elijan no se van a poder armar en esta PC. Se apaga al «Publicar a la web».`,
   };
 }

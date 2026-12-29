@@ -1048,7 +1048,9 @@ function getFontkit() {
 require('./sellos/ipc.cjs').registrar({
   ipcMain, dialog, ultimasCarpetas, supabase,
   ventana: () => BrowserWindow.getFocusedWindow(),
-  base: () => path.join(app.getPath('userData'), 'sellos'),
+  rotulosCompartida: () => rotulosConfig.load().rotulosSharedDir,
+  localBase: path.join(app.getPath('userData'), 'sellos'),
+  memoria: path.join(app.getPath('userData'), 'sellos-memoria.json'),
   config: () => intakeService.getConfig(),
   anotador: () => anotadorWeb(),
 });
@@ -1110,6 +1112,15 @@ ipcMain.handle('rotulos:font-add', async () => {
       familia = (f && (f.familyName || f.fullName || f.postscriptName)) || familia;
     }
 
+    // Avisa que se publica y lo que el archivo diga de su licencia. No bloquea.
+    const { hallazgosDeArchivo, avisoDeTipografia } = require('./licencia-fuente.cjs');
+    const hallazgos = hallazgosDeArchivo(srcPath);
+    const resp = await dialog.showMessageBox(win, {
+      type: hallazgos.length ? 'warning' : 'info', title: 'Agregar tipografía', message: avisoDeTipografia(familia, hallazgos, 'de rótulos'),
+      buttons: ['Agregar', 'Cancelar'], defaultId: hallazgos.length ? 1 : 0, cancelId: 1, noLink: true,
+    });
+    if (resp.response !== 0) return { canceled: true };
+
     rotulosStore.ensureDirs();
     const id = rotulosStore.generateId('font');
     const destPath = path.join(rotulosStore.fontsDir(), `${id}.${ext}`);
@@ -1125,7 +1136,9 @@ ipcMain.handle('rotulos:font-remove', (_evt, id) => {
   try {
     // PORTABILIDAD: borra reconstruyendo la ruta desde fontsDir() (no del
     // 'archivo' absoluto guardado, que en otra PC no existe), con guarda.
+    // Primero de la lista; si eso falla no se borra el archivo.
     const font = rotulosStore.listFonts().find((f) => f.id === id);
+    const r = rotulosStore.removeFont(id);
     if (font) {
       const ext = (font.ext || 'ttf').toLowerCase();
       const root = path.resolve(rotulosStore.rotulosDir());
@@ -1134,7 +1147,7 @@ ipcMain.handle('rotulos:font-remove', (_evt, id) => {
         try { fs.rmSync(resolved, { force: true }); } catch (_) { /* best-effort */ }
       }
     }
-    return rotulosStore.removeFont(id);
+    return r;
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1238,10 +1251,11 @@ ipcMain.handle('rotulos:model-remove', (_evt, id) => {
     const dir = rotulosStore.modelDir(id);
     const root = path.resolve(rotulosStore.modelsDir());
     const resolved = path.resolve(dir);
+    const r = rotulosStore.removeModel(id); // primero de la lista: si falla, los dibujos quedan
     if (resolved.startsWith(root + path.sep)) {
       try { fs.rmSync(resolved, { recursive: true, force: true }); } catch (_) { /* noop */ }
     }
-    return rotulosStore.removeModel(id);
+    return r;
   } catch (err) {
     return { ok: false, error: err.message };
   }

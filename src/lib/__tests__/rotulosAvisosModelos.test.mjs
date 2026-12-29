@@ -13,7 +13,7 @@
 // Correr: node src/lib/__tests__/rotulosAvisosModelos.test.mjs
 
 import fs from 'node:fs';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, avisoBorrarFuente, cartelDePublicar, decidirApagar } from '../../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, decidirApagar } from '../../rotulos/avisosModelos.js';
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
@@ -44,7 +44,7 @@ console.log('B. PUNTO 2b: "se apaga en la web", con nombre, antes de publicar');
   const uno = avisoSeApagan({ seApagan: [{ id: 'rot_viejo', nombre: '86' }] });
   ok(JSON.stringify([uno.ids, uno.nombres]) === '[["rot_viejo"],["86"]]', 'uno: su id (para confirmar) y su nombre (para mostrar)');
   ok(/1 modelo activo en la web que ya no está en el catálogo de esta PC/.test(uno.titulo) && /SE APAGA EN LA WEB/.test(uno.titulo), `título: "${uno.titulo}"`);
-  ok(/deja de verlo/.test(uno.detalle) && /No se borra nada/.test(uno.detalle) && /se prende de nuevo/.test(uno.detalle), 'explica qué significa y que se puede volver atrás');
+  ok(/deja de verlo/.test(uno.detalle) && /no se borra nada/.test(uno.detalle) && /si volvés a un respaldo/.test(uno.detalle) && /entra como un modelo nuevo/.test(uno.detalle), 'explica qué significa y que se puede volver atrás');
   ok(uno.boton === 'Publicar y apagar ese modelo', `botón: "${uno.boton}"`);
   const tres = avisoSeApagan({ seApagan: [{ id: 'a', nombre: '9' }, { id: 'b', nombre: '86' }, { id: 'c', nombre: '' }, { nombre: 'sin id' }] });
   ok(JSON.stringify([tres.ids, tres.nombres]) === '[["a","b","c"],["9","86","c"]]', 'varios: todos con nombre (el que no tiene nombre, con su id); sin id no entra');
@@ -71,6 +71,8 @@ console.log('B1. Tipografías: el cartel y el borrado');
   ok(JSON.stringify(decidirApagar(una, () => false)) === '{"publicar":true,"apagar":[],"confirmaMuchos":false,"apagarFuentes":["font_0"]}', 'y se manda a apagar');
   const todo = cartelDePublicar({ seApagan: [{ id: 'a', nombre: '9' }], activosEnLaWeb: 91, fuentesSeApagan: f(3), fuentesActivas: 5, fuentesMuchas: true });
   ok(todo.muchos && /Son 3 de las 5 tipografías que la web ofrece/.test(todo.alerta) && /1 modelo \(9\) y 3 de las 5 tipografías/.test(todo.confirmar) && /\(4\)/.test(todo.boton), 'modelos y tipografías juntos, y siendo muchas pide la confirmación aparte');
+  ok([una.fuentes.detalle, todo.fuentes.detalle, avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 4 }).ofrecer].every((t) => /como (una )?letras? nuevas?/.test(t) && /siguen sin poder armarse/.test(t) && !/se prenden? de nuevo/.test(t)), 'dice la verdad: vuelve con otro identificador y los pedidos sin armar no la encuentran');
+  ok(avisoListaDeCopia({ listasDeCopia: [] }) === '' && avisoListaDeCopia(null) === '' && /lista de tipografías .*dañada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })) && /sin apagar nada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })), 'lista leída de la copia: lo explica antes de publicar');
   ok(decidirApagar(todo, () => false).publicar === false && decidirApagar(todo, si).apagarFuentes.length === 3, 'si dice que no, no publica');
 
   const p = avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 4, pedidos: [{ etiqueta: 'PR-9', nombre: 'Ana' }] });

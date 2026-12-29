@@ -28,12 +28,14 @@ ok(letrasQueFaltan(comic.metricas).length === 0 && letrasQueFaltan({ glifo: (c) 
 ok(nombreDeTipografia(comic.font) === 'Comic Neue negrita' && nombreDeTipografia(arimo.font) === 'Arimo' && nombreDeTipografia({}, 'letra') === 'letra', 'el nombre sale del archivo');
 
 const x = (tipo, id, porque) => ({ tipo, id, nombre: id, porque });
-const c = { nuevos: [x('dibujos', 'a'), x('dibujos', 'b'), x('tipografias', 't')], cambian: [], iguales: 1, apagan: [x('dibujos', 'z', 'apagado'), x('dibujos', 'w', 'ajeno')], ajenos: [x('dibujos', 'w')], muchos: true, noSePublican: [{ nombre: 'S', porque: 'usa un dibujo apagado' }], faltan: [], sinTipografias: false };
+const c = { nuevos: [x('dibujos', 'a'), x('dibujos', 'b'), x('tipografias', 't')], cambian: [], prenden: [], arrastran: [], iguales: 1, apagan: [x('dibujos', 'z', 'apagado')], ajenos: [x('dibujos', 'w')], muchos: true, noSePublican: [{ nombre: 'S', porque: 'usa un dibujo apagado' }], faltan: [], sinTipografias: false };
 let p = planDePublicacion(c);
 ok(/2 dibujos y 1 tipografía/.test(p.lineas[0]) && /«dibujo z»/.test(p.lineas[1]) && !p.lineas.join().includes('dibujo w') && p.ajenos.ids[0] === 'dibujos/w' && p.ajenos.muchos && !p.nada, 'el plan separa lo propio de lo que esta PC no tiene');
+p = planDePublicacion({ ...c, prenden: [x('sugeridos', 's')], arrastran: [x('sugeridos', 'q')] });
+ok(p.lineas.some((l) => /vuelven a prender.*«sugerido s»/.test(l)) && !p.lineas.join().includes('sugerido q') && /salvo que tildes.*«sugerido q»/.test(p.ajenos.texto), 'lo que se prende, y lo que depende de la casilla, dicho aparte');
 p = planDePublicacion({ ...c, nuevos: [], apagan: [], ajenos: [], noSePublican: [], sinTipografias: true });
 ok(p.nada && p.bloqueo && p.ajenos === null, 'sin tipografías se frena');
-const r = { publicado: true, nuevos: [], cambian: [], apagados: [], noSePublican: [], faltan: [], ajenosActivos: [], avisos: [], archivosSubidos: 0, archivosSinCambios: 85 };
+const r = { publicado: true, nuevos: [], cambian: [], prenden: [], apagados: [], noSePublican: [], faltan: [], ajenosActivos: [], avisos: [], archivosSubidos: 0, archivosSinCambios: 85 };
 ok(resumenSellos(r).kind === 'ok' && resumenSellos({ ...r, ajenosActivos: [x('dibujos', 'w')] }).kind === 'aviso' && resumenSellos({ ...r, sinApagarPorque: 'muchos' }).kind === 'aviso', 'resumen: bien o para mirar');
 const f = resumenSellos({ publicado: false, motivo: 'M.', errores: [{ nombre: 'Q01', error: '500' }] });
 ok(f.kind === 'err' && /Q01: 500/.test(f.text) && /como estaba/.test(f.text) && !/como estaba/.test(resumenSellos({ publicado: false, aMedias: true, motivo: 'M.', errores: [] }).text), 'si falló dice qué y cómo quedó la web');
