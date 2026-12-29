@@ -19,8 +19,8 @@
     "pack": "npm run build && electron-packager . PrintLayout --platform=win32 --arch=x64 --out=release --overwrite --ignore=\"^/(release|src|build|scripts|public|templates-pdf|.vscode|.git|.idea)($|/)\" --ignore=\"^/(vite.config|tailwind.config|postcss.config|index.html|proyecto.txt|.gitignore)$\"",
     "shortcut": "node scripts/create-shortcut.cjs",
     "dist": "npm run pack && npm run shortcut",
-    "installer": "npm run build && electron-builder --win nsis",
-    "release": "node scripts/check-bundle.cjs && npm run build && electron-builder --win nsis --publish always",
+    "installer": "node scripts/instalador.cjs armar",
+    "release": "node scripts/instalador.cjs publicar",
     "test:bleed": "node src/lib/__tests__/imageBleed.test.mjs",
     "test:color-parity": "electron src/lib/colorCalibration/__tests__/parity.cjs",
     "test:color-code": "node src/lib/colorCalibration/__tests__/code.test.mjs",
@@ -128,6 +128,7 @@
     "test:rotulos-modelo": "node electron/__tests__/rotulosModelo.test.cjs",
     "test:rotulos-fondo-obligatorio": "node src/lib/__tests__/rotulosFondoObligatorio.test.mjs",
     "test:rotulos-renglones": "node src/lib/__tests__/rotulosRenglones.test.mjs",
+    "test:instalador": "node electron/__tests__/instalador.test.cjs",
     "test:papel-driver": "node src/lib/__tests__/papelDriver.test.mjs",
     "test:sellos-armado": "node src/lib/__tests__/sellosArmado.test.mjs",
     "test:sellos-pdf": "node src/lib/__tests__/sellosPdf.test.mjs",
@@ -176,7 +177,7 @@
     "productName": "PrintLayout",
     "copyright": "Copyright (c) 2026 La Recta Imprenta",
     "directories": {
-      "output": "release",
+      "output": "release/${version}",
       "buildResources": "build"
     },
     "files": [
