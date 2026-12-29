@@ -24,6 +24,35 @@ export function dibujaRecuadro(model, key, noBox = false) {
   return !incluyeRecuadroDe(model, key) && !noBox;
 }
 
+// "Fondo obligatorio" POR TAMAÑO (contrato §16.5): dibujos con una franja muy chica
+// para el nombre, donde el recuadro del programa va SIEMPRE, aunque se elija "sin
+// recuadro". El color sí se elige (blanco si no se dice).
+//   model.sizes[k].recuadroObligatorio = true   (si no está, no)
+// No puede estar junto con "el arte ya trae el recuadro": si aparecieran los dos,
+// manda esa.
+export function esObligatorio(model, key) {
+  return model?.sizes?.[key]?.recuadroObligatorio === true && !incluyeRecuadroDe(model, key);
+}
+
+// Los marcados de un modelo, como van en la receta. → { grande?: true, ... } o null
+export function obligatoriosDe(model) {
+  return limpiarObligatorios(Object.fromEntries(CLAVES_MARCA.map((k) => [k, esObligatorio(model, k)])));
+}
+
+// Lo que trae una receta: solo los `true` de verdad. → { grande?: true, ... } o null
+export function limpiarObligatorios(r) {
+  const si = CLAVES_MARCA.filter((k) => r && typeof r === 'object' && r[k] === true);
+  return si.length ? Object.fromEntries(si.map((k) => [k, true])) : null;
+}
+
+// Qué recuadro se dibuja en un tamaño. Manda la receta (`obligatorios`), no el
+// catálogo de hoy: un pedido viejo no cambia si después se marca el modelo.
+// → { drawBox, boxColor }
+export function recuadroQueVa(model, key, { noBox = false, boxColor, obligatorios = null } = {}) {
+  if (obligatorios?.[key] === true) return { drawBox: true, boxColor: boxColor || '#ffffff' };
+  return { drawBox: dibujaRecuadro(model, key, noBox), boxColor };
+}
+
 // La marca del modelo entero a partir de las de sus tamaños: sí cuando la
 // mayoría de los tamaños que tiene trae el recuadro. `marcas` = { grande: bool, ... }
 // (los tamaños que el modelo no tiene, ausentes o null).
@@ -77,7 +106,7 @@ export function marcasAlSubir(slots, sizeKey, { modeloNuevo = false, yaEstaba = 
     return out;
   }
   const s = slots?.[sizeKey];
-  if (!s || yaEstaba) return out;
+  if (!s || yaEstaba || s.obligatorio) return out;
   const otros = hay.filter((k) => k !== sizeKey);
   const losOtros = otros.length === 0 || marcaDelModelo(Object.fromEntries(otros.map((k) => [k, !!slots[k].incluye])));
   const sola = s.tipo === 'recuadro' && losOtros;

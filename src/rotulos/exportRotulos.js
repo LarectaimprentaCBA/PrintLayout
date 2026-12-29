@@ -10,7 +10,7 @@ import { MM_TO_PT } from './vendor/fitText.js';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorPara } from './textLayout.js';
 import { makeCanvasMeasure, renderOverlayPng } from './drawOverlay.js';
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
-import { dibujaRecuadro } from './marcaRecuadro.js';
+import { recuadroQueVa } from './marcaRecuadro.js';
 import { BLEED_MM, centerCoverRect } from './arteEnElCorte.js';
 import { drawCornerMarks, drawQr } from '../lib/exportPdf.js';
 
@@ -41,6 +41,7 @@ export async function buildRotulosPlanchaPdf({
   color,
   boxColor = '#ffffff',
   noBox = false,
+  recuadroObligatorio = null, // { grande?: true, ... }: ahí el recuadro va aunque sea noBox (§16.5)
   text,
   lineModes = {},
   motorTexto = 1, // 2 = reparto nuevo, hasta 4 renglones (contrato web §16.2)
@@ -73,7 +74,7 @@ export async function buildRotulosPlanchaPdf({
     if (!s) continue;
     const cutW = s.cutMm?.w;
     const cutH = s.cutMm?.h;
-    const drawBox = dibujaRecuadro(model, key, noBox);
+    const { drawBox, boxColor: colorCaja } = recuadroQueVa(model, key, { noBox, boxColor, obligatorios: recuadroObligatorio });
 
     let arteImg = null;
     if (s.dataUrl && s.wPx && s.hPx && cutW && cutH) {
@@ -103,7 +104,7 @@ export async function buildRotulosPlanchaPdf({
       });
       const png = renderOverlayPng({
         cutWmm: cutW, cutHmm: cutH, dpi, family,
-        textColor: color, boxColor, drawBox, box: drawBox ? box : null,
+        textColor: color, boxColor: colorCaja, drawBox, box: drawBox ? box : null,
         zone: drawZone, layout: drawLayout, outline, lineHeightFactor,
       });
       overlayImg = await doc.embedPng(dataUrlToBytes(png));

@@ -19,7 +19,7 @@
 import {
   CLAVES_TAMANO, TAMANOS, emparejarModelos, medirBajoCaja, cajaCaeBien,
 } from './detectarRecuadro.js';
-import { incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
+import { esObligatorio, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
 import { estaPendiente } from './paraRevisar.js';
 
 const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
@@ -223,7 +223,7 @@ export function elegirRecuadro(item, key, cual) {
   const de = cual === 'anterior' ? s.anterior : s.detectado;
   return {
     ...item,
-    slots: { ...item.slots, [key]: { ...s, eleccion: cual, textBox: de.textBox, incluye: !!de.incluye, aMano: false } },
+    slots: { ...item.slots, [key]: { ...s, eleccion: cual, textBox: de.textBox, incluye: !!de.incluye && !s.obligatorio, aMano: false } },
   };
 }
 
@@ -249,7 +249,7 @@ export function separarDelCargado(item) {
   for (const k of CLAVES_TAMANO) {
     const s = slots[k];
     if (!s) continue;
-    slots[k] = { ...s, anterior: null, cambio: null, cambioDeDibujo: false, duda: false, eleccion: null, aMano: false, textBox: s.detectado.textBox, incluye: !!s.detectado.incluye };
+    slots[k] = { ...s, anterior: null, cambio: null, cambioDeDibujo: false, duda: false, eleccion: null, aMano: false, obligatorio: false, textBox: s.detectado.textBox, incluye: !!s.detectado.incluye };
   }
   return {
     ...item, slots, idExistente: null, nombreAnterior: null, quedan: [], marcasQueQuedan: {}, revisado: false, porNumero: false,
@@ -366,9 +366,11 @@ export async function analizarCarpeta({ api, listado, modelosCargados = [], prep
       const viejo = m.sizes?.[key];
       const slot = it.slots[key];
       if (!slot) {
-        if (viejo?.arteFile) { it.quedan.push(key); it.marcasQueQuedan[key] = incluyeRecuadroDe(m, key); }
+        if (viejo?.arteFile) { it.quedan.push(key); if (esObligatorio(m, key)) (it.obligatoriosQueQuedan ||= {})[key] = true; it.marcasQueQuedan[key] = incluyeRecuadroDe(m, key); }
         continue;
       }
+      slot.obligatorio = esObligatorio(m, key); // "fondo obligatorio": se conserva siempre
+      if (slot.obligatorio) slot.incluye = false;
       if (!viejo?.textBox) continue; // tamaño nuevo en este modelo: va lo que se detectó
       slot.anterior = { textBox: viejo.textBox, incluye: incluyeRecuadroDe(m, key), deteccion: viejo.deteccion || null };
       // El arte de antes como se imprimía (tal cual, sin agregarle sangrado).
@@ -464,6 +466,7 @@ export async function guardarLote({ api, items, modelosCargados = [], borrarLosD
           cutMm: { w: t.cutW, h: t.cutH, radius: t.radius },
           textBox: s.textBox,
           arteIncluyeRecuadro: !!s.incluye,
+          ...(s.obligatorio && !s.incluye ? { recuadroObligatorio: true } : {}),
           deteccion,
         };
         if (!thumb) thumb = s.thumb || null;

@@ -255,6 +255,7 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
   };
   const vistos = [];
   const otroArte = [];
+  const blancos = []; // "fondo obligatorio" de hoy que ese día no estaba
   let modelos = 0;
   const nueva = hoy.map((m) => {
     const viejo = deAntes.get(m?.id);
@@ -270,11 +271,14 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
         continue;
       }
       if (s.deteccion?.visto && !v.deteccion?.visto) vistos.push({ nombre: m.nombre, key });
-      const { deteccion: _hoy, ...resto } = s;
+      const obligatorio = v.recuadroObligatorio === true;
+      if (s.recuadroObligatorio === true && !obligatorio) blancos.push({ nombre: m.nombre, key });
+      const { deteccion: _hoy, recuadroObligatorio: _blanco, ...resto } = s;
       sizes[key] = {
         ...resto,
         textBox: v.textBox,
         arteIncluyeRecuadro: typeof v.arteIncluyeRecuadro === 'boolean' ? v.arteIncluyeRecuadro : !!viejo.arteIncluyeRecuadro,
+        ...(obligatorio ? { recuadroObligatorio: true } : {}),
         ...(v.deteccion ? { deteccion: v.deteccion } : {}),
       };
     }
@@ -283,7 +287,7 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
     modelos += 1;
     return { ...queda, updatedAt: ahora.toISOString() };
   });
-  const res = { modelos, quitados: 0, soloLista: true, vistos, otroArte };
+  const res = { modelos, quitados: 0, soloLista: true, vistos, otroArte, blancos };
   if (simular) return { ...res, copiaDeHoy: null };
   const copiaDeHoy = respaldarIndice(rotulosDir, ahora); // tira error si no se pudo → no se sigue
   if (modelos > 0) escribirIndice(nueva);

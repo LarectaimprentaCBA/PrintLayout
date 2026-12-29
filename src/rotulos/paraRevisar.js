@@ -15,7 +15,7 @@
 //
 // Sin React ni lienzo: se prueba con node.
 
-import { CLAVES_MARCA, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
+import { CLAVES_MARCA, esObligatorio, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
 
 const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
 
@@ -69,7 +69,7 @@ export function pendientes(models, rotos = []) {
       const incluye = incluyeRecuadroDe(m, key);
       out.push({
         id: m.id, nombre: m.nombre, key, tamano: NOMBRE_TAMANO[key],
-        motivos: motivosDe(s.deteccion, incluye), marcaCambiada: !!s.deteccion.marcaCambiada,
+        motivos: motivosDe(s.deteccion, incluye), marcaCambiada: !!s.deteccion.marcaCambiada && !esObligatorio(m, key),
         textBox: s.textBox, arteFile: s.arteFile, ext: s.ext || 'png', incluye,
       });
     }
@@ -199,7 +199,8 @@ export function avisosDeRestaurar(r) {
   const TOPE = 12;
   const lista = (xs) => xs.slice(0, TOPE).map((x) => `${x.nombre} (${NOMBRE_TAMANO[x.key] || x.key})`).join(', ') + (xs.length > TOPE ? ` y ${xs.length - TOPE} más` : '');
   const out = [];
-  const v = r?.vistos || []; const o = r?.otroArte || [];
+  const v = r?.vistos || []; const o = r?.otroArte || []; const b = r?.blancos || [];
+  if (b.length) out.push(`\nOJO: ese día ${b.length === 1 ? '1 tamaño no tenía' : `${b.length} tamaños no tenían`} puesto «Fondo obligatorio» y se destilda: ${lista(b)}.`);
   if (v.length) out.push(`\nOJO: después de esa copia ${v.length === 1 ? 'diste por bueno 1 tamaño' : `diste por buenos ${v.length} tamaños`} («Está bien así» o corregido a mano) y eso se pierde: ${lista(v)}.`);
   if (o.length) out.push(`\n${o.length === 1 ? '1 tamaño no se toca porque su dibujo ya no es' : `${o.length} tamaños no se tocan porque su dibujo ya no es`} el de ese día: ${lista(o)}.`);
   return out;
@@ -218,9 +219,9 @@ export function diferenciasConRespaldo(modelosDeHoy, modelosDelRespaldo) {
     for (const key of CLAVES_MARCA) {
       const a = viejo.sizes?.[key]; const b = m.sizes?.[key];
       if (!a?.textBox || !b?.textBox || !b.arteFile) continue;
-      const antes = { textBox: a.textBox, incluye: incluyeRecuadroDe(viejo, key) };
-      const ahora = { textBox: b.textBox, incluye: incluyeRecuadroDe(m, key) };
-      if (mismaCaja(antes.textBox, ahora.textBox) && antes.incluye === ahora.incluye) continue;
+      const antes = { textBox: a.textBox, incluye: incluyeRecuadroDe(viejo, key), obligatorio: esObligatorio(viejo, key) };
+      const ahora = { textBox: b.textBox, incluye: incluyeRecuadroDe(m, key), obligatorio: esObligatorio(m, key) };
+      if (mismaCaja(antes.textBox, ahora.textBox) && antes.incluye === ahora.incluye && antes.obligatorio === ahora.obligatorio) continue;
       out.push({ id: m.id, nombre: m.nombre, nombreAntes: viejo.nombre, key, tamano: NOMBRE_TAMANO[key], antes, ahora, arteFile: b.arteFile, ext: b.ext || 'png' });
     }
   }
@@ -238,6 +239,7 @@ export function cambiosDesdeRespaldo(elegidos, modelosDeHoy = []) {
     porId.get(e.id).sizes[e.key] = {
       textBox: e.antes.textBox,
       arteIncluyeRecuadro: !!e.antes.incluye,
+      ...(!!e.antes.obligatorio !== !!e.ahora?.obligatorio ? { recuadroObligatorio: !!e.antes.obligatorio } : {}),
       deteccion: { tipo: 'mano', confianza: 'alta', visto: true },
     };
   }

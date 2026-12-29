@@ -22,7 +22,7 @@
 // pantalla de rótulos) sigue como siempre: lo que falta se ve en la vista.
 
 import { planchaCeldas, existePlancha } from './planchas.js';
-import { incluyeRecuadroDe } from './marcaRecuadro.js';
+import { incluyeRecuadroDe, recuadroQueVa } from './marcaRecuadro.js';
 import { leerCmap, caracteresFaltantes, describirCaracter } from '../vendor/tarjetas-motor/pdf/glifos.js';
 
 export const fallo = (code, message) => Object.assign(new Error(message), { code });
@@ -143,7 +143,7 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
     // hay modelos donde un tamaño trae la placa y otro no. El programa dibuja
     // el recuadro solo donde el arte no lo trae.
     const incluye = incluyeRecuadroDe(model, size);
-    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox, arteIncluyeRecuadro: incluye, drawBox: !incluye && !spec.noBox };
+    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox, arteIncluyeRecuadro: incluye, ...recuadroQueVa(model, size, { noBox: spec.noBox, boxColor: spec.boxColor, obligatorios: spec.recuadroObligatorio }) };
   }
   return { model, family, usedSizes, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
 }

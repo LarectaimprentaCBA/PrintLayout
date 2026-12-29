@@ -103,7 +103,7 @@ async function composeSizePng(si, spec, family, drawBox, measurePt, dpi = 300) {
       cutW: cutMm.w, cutH: cutMm.h, measurePt, lineHeightFactor: LINE_HEIGHT, maxPt: MAX_PT,
     });
     drawRotuloOverlay(ctx, {
-      scale, family, textColor: spec.color, boxColor: spec.boxColor,
+      scale, family, textColor: spec.color, boxColor: si.boxColor,
       drawBox, box: drawBox ? box : null,
       zone: drawZone, layout: drawLayout, outline: spec.outline, lineHeightFactor: LINE_HEIGHT,
     });
@@ -166,7 +166,7 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estrict
     return await buildRotulosPlanchaPdf({
       model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
       family: inputs.family,
-      color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, boxPadMm: spec.boxPadMm,
+      color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, recuadroObligatorio: spec.recuadroObligatorio, boxPadMm: spec.boxPadMm,
       text: spec.text, lineModes: spec.lineModes, motorTexto: motorDe(spec), outline: spec.outline, textScales: spec.textScales,
       planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
     });

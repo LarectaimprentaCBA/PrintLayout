@@ -13,7 +13,7 @@ import {
   analizarCarpeta, guardarLote, materializarSlot, resumenLote, elegirRecuadro, pedirElegir, separarDelCargado, sinParDe,
   contestarSiEsElMismo, numerosRepetidos,
 } from '../rotulos/cargaCarpeta.js';
-import { incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
+import { esObligatorio, incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
 import {
   pendientes, sinMedir, estaPendiente, motivosDe as motivosDePendiente, marcarVisto, mismaCaja,
   diferenciasConRespaldo, cambiosDesdeRespaldo, avisosDeRestaurar, noPublicarPorRotos, faltaMedir, avisoDeMarcas, deshacerMarca,
@@ -148,7 +148,7 @@ function makeThumb(dataUrl, maxPx = 200) {
 // Editor de UNA imagen de un tamaño, con la caja de texto encima (mover /
 // redimensionar por 8 tiradores / ROTAR con el punto verde). La caja guarda
 // {x,y,w,h,rotation}; el resize opera en el marco LOCAL (rotado) de la caja.
-function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado, onIncluye, onUsarAlterna, aviso, notaVacio }) {
+function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado, onIncluye, onObligatorio, onUsarAlterna, aviso, notaVacio }) {
   const dragRef = useRef(null);
   const inputRef = useRef(null);
   const frameRef = useRef(null);
@@ -354,7 +354,8 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
         {slot && box && (
           <div
             onPointerDown={startDrag('move')}
-            className="absolute cursor-move border-2 border-accent-500 bg-accent-500/20"
+            data-fondo-obligatorio={slot.obligatorio ? 'si' : undefined}
+            className={`absolute cursor-move border-2 border-accent-500 ${slot.obligatorio ? 'bg-white' : 'bg-accent-500/20'}`}
             style={{
               left: `${bleedPx + box.x * scale}px`,
               top: `${bleedPx + box.y * scale}px`,
@@ -428,6 +429,21 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
                 className="h-4 w-4 accent-accent-500"
               />
               <span>En este tamaño el arte ya trae el recuadro del nombre</span>
+            </label>
+          )}
+          {onObligatorio && (
+            <label
+              className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-ink-200"
+              title="Para dibujos con una franja muy chica para el nombre: el recuadro del programa va siempre, aunque el cliente elija “sin recuadro”. El color sí lo puede elegir. No va junto con “el arte ya trae el recuadro”: al tildar uno se destilda el otro."
+            >
+              <input
+                type="checkbox"
+                data-obligatorio={size.key}
+                checked={!!slot.obligatorio}
+                onChange={(e) => onObligatorio(e.target.checked)}
+                className="h-4 w-4 accent-accent-500"
+              />
+              <span>Fondo obligatorio</span>
             </label>
           )}
         </div>
@@ -802,6 +818,7 @@ export default function RotulosManagerModal({ open, onClose }) {
               hPx: s.hPx || null,
               textBox: s.textBox || defaultBox(sizeDef(key).cutW, sizeDef(key).cutH),
               incluye,
+              obligatorio: esObligatorio(m, key),
               deteccion: s.deteccion || null,
               // Como está guardado: para saber, al guardar, qué tocó el operador.
               guardado: s.textBox ? { textBox: s.textBox, incluye } : null,
@@ -898,11 +915,15 @@ export default function RotulosManagerModal({ open, onClose }) {
     const s = prev?.slots?.[sizeKey];
     if (!s?.alterna) return prev;
     const queda = { textBox: s.textBox, incluye: !!s.incluye, nombre: s.alterna.nombre === EL_DE_ANTES ? EL_NUEVO : EL_DE_ANTES };
-    return { ...prev, slots: { ...prev.slots, [sizeKey]: { ...s, textBox: s.alterna.textBox, incluye: !!s.alterna.incluye, alterna: queda } } };
+    return { ...prev, slots: { ...prev.slots, [sizeKey]: { ...s, textBox: s.alterna.textBox, incluye: !!s.alterna.incluye && !s.obligatorio, alterna: queda } } };
   });
   // La marca "el arte ya trae el recuadro" de UN tamaño.
   const cambiarIncluye = (sizeKey, incluye) => setDraft((prev) => (prev?.slots?.[sizeKey]
-    ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], incluye: !!incluye, incluyeTocada: true } } }
+    ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], incluye: !!incluye, incluyeTocada: true, ...(incluye ? { obligatorio: false } : {}) } } }
+    : prev));
+  // "Fondo obligatorio" de UN tamaño. No va junto con la marca de arriba.
+  const cambiarObligatorio = (sizeKey, si) => setDraft((prev) => (prev?.slots?.[sizeKey]
+    ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], obligatorio: !!si, ...(si ? { incluye: false, incluyeTocada: true } : {}) } } }
     : prev));
 
   // ---------- Cargar carpeta: muchos modelos de una vez ----------
@@ -1161,6 +1182,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           cutMm: { w: def.cutW, h: def.cutH, radius: def.radius },
           textBox: slot.textBox,
           arteIncluyeRecuadro: puesto.incluye, // la marca de ESTE tamaño
+          ...(slot.obligatorio && !puesto.incluye ? { recuadroObligatorio: true } : {}),
           deteccion,
         };
         if (!thumbSrc) thumbSrc = slot.dataUrl;
@@ -1668,6 +1690,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                           <div className="truncate text-sm font-medium text-ink-100" title={m.nombre}>{m.nombre}</div>
                           <div className="mt-0.5 text-[11px] text-ink-400">
                             {keys.length} tamaño(s): {keys.join(' · ')}
+                            {keys.some((k) => esObligatorio(m, k)) && <span className="text-ink-200"> · fondo obligatorio: {keys.filter((k) => esObligatorio(m, k)).join(' y ')}</span>}
                             {suyos > 0 && <span className="text-amber-300"> · {suyos} para revisar</span>}
                           </div>
                           <div className="mt-auto flex gap-2 pt-2">
@@ -1723,6 +1746,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                 <span className="font-medium text-ink-200">“El arte ya trae el recuadro del nombre” se marca en cada tamaño</span> (abajo de cada imagen).
                 Dejalo destildado si en ese tamaño el arte es solo el fondo: el programa dibuja el recuadro, con el color que elijas al armar la plancha.
                 Tildalo solo si el recuadro blanco ya viene pegado en esa imagen.
+                <span className="mt-1 block"><span className="font-medium text-ink-200">“Fondo obligatorio”</span> es para los dibujos con una franja muy chica para el nombre: ahí el recuadro va siempre, aunque el cliente elija “sin recuadro”. El color sí lo puede elegir.</span>
               </div>
 
               <div className="flex flex-col gap-4">
@@ -1736,6 +1760,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                     onPick={(file) => pickImage(s.key, file)}
                     onChangeBox={(box) => changeBox(s.key, box)}
                     onIncluye={(v) => cambiarIncluye(s.key, v)}
+                    onObligatorio={(v) => cambiarObligatorio(s.key, v)}
                     onUsarAlterna={() => usarAlterna(s.key)}
                     onGirar={() => girarSlot(s.key)}
                     onBuscar={() => buscarRecuadro(s.key)}

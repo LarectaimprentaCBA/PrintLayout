@@ -3,7 +3,7 @@ import { resolveSizeLayout, resolveScaledOverlay, effectivePad, DEFAULT_BOX_PAD_
 import { makeCanvasMeasure, drawRotuloOverlay } from '../rotulos/drawOverlay.js';
 import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
-import { dibujaRecuadro, incluyeRecuadroDe } from '../rotulos/marcaRecuadro.js';
+import { incluyeRecuadroDe, obligatoriosDe, recuadroQueVa } from '../rotulos/marcaRecuadro.js';
 import { BLEED_MM } from '../rotulos/arteEnElCorte.js';
 
 // Armador de plancha de rótulos. Preview en vivo (canvas) de los 3 rótulos:
@@ -357,7 +357,11 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   // El recuadro lo dibuja el programa solo en los tamaños donde el arte no lo
   // trae (la marca va por tamaño). `drawBox` = lo dibuja en alguno de los que usa
   // esta plancha (habilita el color del recuadro).
-  const drawBoxDe = useCallback((key) => dibujaRecuadro(selectedModel, key, noBox), [selectedModel, noBox]);
+  // "Fondo obligatorio": en el mostrador vale la marca del catálogo de hoy.
+  const obligatorios = useMemo(() => obligatoriosDe(selectedModel), [selectedModel]);
+  const recuadroDe = useCallback((key) => recuadroQueVa(selectedModel, key, { noBox, boxColor, obligatorios }), [selectedModel, noBox, boxColor, obligatorios]);
+  const drawBoxDe = useCallback((key) => recuadroDe(key).drawBox, [recuadroDe]);
+  const conFondoFijo = usedSizes.filter((k) => hasSize(k) && obligatorios?.[k]);
   const conRecuadroPropio = useMemo(() => usedSizes.filter((k) => hasSize(k) && incluyeRecuadroDe(selectedModel, k)), [usedSizes, hasSize, selectedModel]);
   const drawBox = selectedModel ? usedSizes.some((k) => hasSize(k) && drawBoxDe(k)) : !noBox;
 
@@ -487,6 +491,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       color: textColor,
       boxColor,
       noBox,
+      ...(obligatorios ? { recuadroObligatorio: obligatorios } : {}),
       boxPadMm,
       text,
       lineModes,
@@ -555,8 +560,13 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
             </label>
             <ColorControl label="Color del recuadro" value={boxColor} onChange={setBoxColor} palette={palette} onAdd={() => addToPalette(boxColor)}
               disabled={!drawBox}
-              hint={noBox ? 'Sin recuadro activado.' : (conRecuadroPropio.length === 0 ? null
+              hint={noBox ? (drawBox ? null : 'Sin recuadro activado.') : (conRecuadroPropio.length === 0 ? null
                 : (drawBox ? `En ${conRecuadroPropio.map((k) => SIZE_LABEL[k].toLowerCase()).join(' y ')} el arte ya trae el recuadro: ahí no se dibuja.` : 'Este modelo ya trae el recuadro en el arte.'))} />
+            {conFondoFijo.length > 0 && (
+              <p data-aviso="fondo-obligatorio" className="text-[10px] text-ink-300">
+                En {conFondoFijo.map((k) => SIZE_LABEL[k].toLowerCase()).join(' y ')} el recuadro va siempre (el modelo tiene marcado “Fondo obligatorio”), aunque elijas “Sin recuadro”. El color lo elegís acá.
+              </p>
+            )}
             {drawBox && <p className="text-[10px] text-ink-500">El “Aire” (espacio entre el texto y el recuadro) se ajusta por tamaño en cada tarjeta del preview.</p>}
 
             {/* Contorno del texto */}
@@ -620,7 +630,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                   }
                   return (
                     <PlanchaSizePreview key={key} sizeKey={key} cutMm={s.cutMm} textBox={effTextBox(key)}
-                      arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={boxColor}
+                      arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={recuadroDe(key).boxColor}
                       drawBox={drawBoxDe(key)} padMm={padForSize(boxPadMm, key)}
                       onPadChange={(v) => setBoxPadMm((prev) => ({ ...normalizePads(prev), [key]: v }))}
                       text={debouncedText} mode={lineModes[key]} motor={motorTexto} outline={outline}

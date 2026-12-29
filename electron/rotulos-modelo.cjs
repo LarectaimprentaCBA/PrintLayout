@@ -8,6 +8,8 @@
 //   arteIncluyeRecuadro   la marca "el arte ya trae el recuadro" de ESE tamaño
 //   deteccion             lo que se sabe del recuadro: { tipo, confianza, visto }
 //                         (lo usa la vista "Para revisar")
+//   recuadroObligatorio   true = "fondo obligatorio": el recuadro va siempre
+//                         (contrato §16.5). Nunca junto con arteIncluyeRecuadro
 //   arteHuella            la huella del archivo de arte (para saber, al volver a una
 //                         copia de la lista, si el dibujo es el mismo)
 
@@ -91,6 +93,7 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
     if (!igual || !p || p.arteFile !== arteFile) entrada.arteHuella = huellaDe(bytes);
     else if (p.arteHuella) entrada.arteHuella = p.arteHuella;
     if (typeof s.arteIncluyeRecuadro === 'boolean') entrada.arteIncluyeRecuadro = s.arteIncluyeRecuadro;
+    if (s.recuadroObligatorio === true && s.arteIncluyeRecuadro !== true) entrada.recuadroObligatorio = true;
     const deteccion = limpiarDeteccion(s.deteccion);
     if (deteccion) entrada.deteccion = deteccion;
     savedSizes[key] = entrada;
@@ -123,6 +126,11 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
       if (!datos || !m.sizes[key]) continue;
       const s = { ...m.sizes[key] };
       if (typeof datos.arteIncluyeRecuadro === 'boolean' && s.arteIncluyeRecuadro !== datos.arteIncluyeRecuadro) { s.arteIncluyeRecuadro = datos.arteIncluyeRecuadro; cambio = true; deFondo = true; }
+      if (typeof datos.recuadroObligatorio === 'boolean' && !!s.recuadroObligatorio !== datos.recuadroObligatorio) {
+        if (datos.recuadroObligatorio) s.recuadroObligatorio = true; else delete s.recuadroObligatorio;
+        cambio = true; deFondo = true;
+      }
+      if (s.arteIncluyeRecuadro === true) delete s.recuadroObligatorio; // no pueden ir juntas
       const caja = limpiarCaja(datos.textBox);
       if (caja) { s.textBox = caja; cambio = true; deFondo = true; }
       const deteccion = limpiarDeteccion(datos.deteccion);

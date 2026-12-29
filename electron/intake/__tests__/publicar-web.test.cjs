@@ -1629,6 +1629,24 @@ async function main() {
     igual(falso.roturas, [], 'sin roturas');
   }
 
+  // ================================================================ T
+  console.log('\nT) Fondo obligatorio (contrato §16.5)');
+  {
+    const { falso, publicar } = await mundo('m14');
+    const cat = armarCatalogo('cat14');
+    await publicar(cat);
+    const antes = JSON.stringify([...falso.tablas.modelos_rotulos.values()]);
+    ok(!/recuadro_obligatorio/.test(antes), 'sin marcar no se manda nada nuevo');
+    const [a, b] = cat.modelos;
+    a.sizes.grande.recuadroObligatorio = true; // el modelo dice "ya lo trae": no va
+    b.sizes.chico.recuadroObligatorio = true;
+    r = await publicar(cat);
+    const fila = (id) => falso.tablas.modelos_rotulos.get(id).sizes;
+    igual([fila('rot_a').grande.recuadro_obligatorio, fila('rot_b').grande.recuadro_obligatorio, fila('rot_b').chico.recuadro_obligatorio, r.archivosSubidos], [undefined, undefined, true, 0], 'va true sólo en el marcado, nunca junto con arte_incluye_recuadro, y no vuelve a subir archivos');
+    delete b.sizes.chico.recuadroObligatorio; await publicar(cat);
+    ok(JSON.stringify([...falso.tablas.modelos_rotulos.values()]) === antes, 'destildado: la fila queda como antes');
+  }
+
   for (const m of mundos) await m.falso.cerrar();
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n${pass} OK, ${fail} fallas`);

@@ -1,6 +1,6 @@
 {
   "name": "printlayout",
-  "version": "0.1.254",
+  "version": "0.1.255",
   "description": "PrintLayout — herramienta de imposición de fotos, tarjetas y stickers para impresión y corte. Desarrollada por La Recta Imprenta (Córdoba, AR) para uso interno.",
   "type": "module",
   "main": "electron/main.cjs",
@@ -126,6 +126,7 @@
     "test:rotulos-avisos-modelos": "node src/lib/__tests__/rotulosAvisosModelos.test.mjs",
     "test:rotulos-para-revisar": "node src/lib/__tests__/rotulosParaRevisar.test.mjs",
     "test:rotulos-modelo": "node electron/__tests__/rotulosModelo.test.cjs",
+    "test:rotulos-fondo-obligatorio": "node src/lib/__tests__/rotulosFondoObligatorio.test.mjs",
     "test:rotulos-renglones": "node src/lib/__tests__/rotulosRenglones.test.mjs",
     "test:papel-driver": "node src/lib/__tests__/papelDriver.test.mjs",
     "test:sellos-armado": "node src/lib/__tests__/sellosArmado.test.mjs",

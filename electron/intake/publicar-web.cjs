@@ -660,6 +660,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
           arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null,
           arte_incluye_recuadro: typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : !!m.arteIncluyeRecuadro,
           demasia_mm: DEMASIA_MM,
+          // Fondo obligatorio (contrato §16.5): sólo en los marcados.
+          ...(t.s.recuadroObligatorio === true && !(typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : m.arteIncluyeRecuadro) ? { recuadro_obligatorio: true } : {}),
         };
       }
       // El tamaño cuyo archivo falta en esta PC queda como está publicado.

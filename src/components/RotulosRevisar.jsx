@@ -138,7 +138,7 @@ export function RotulosParaRevisar({ api, models, rotos = [], ocupado, onCorregi
   );
 }
 
-const marcaEnPalabras = (incluye) => (incluye ? 'el arte ya trae el recuadro' : 'lo dibuja el programa');
+const marcaEnPalabras = ({ incluye, obligatorio }) => (incluye ? 'el arte ya trae el recuadro' : obligatorio ? 'fondo obligatorio' : 'lo dibuja el programa');
 
 // Traer de un respaldo solo los recuadros: una tarjeta por tamaño distinto, con
 // el recuadro de antes (azul) y el de hoy (verde) sobre el dibujo de HOY.
@@ -196,8 +196,8 @@ function TraerRecuadros({ api, models, traer, ocupado, onTildar, onTildarTodos, 
                 onClick={() => onTildar(id, !tildado)}
               />
               <div className="text-[10px] leading-snug text-ink-400">
-                <div><span className="text-accent-200">Ese día:</span> {mm(d.antes.textBox.w)} × {mm(d.antes.textBox.h)} mm · {marcaEnPalabras(d.antes.incluye)}</div>
-                <div><span className="text-emerald-300">Hoy:</span> {mm(d.ahora.textBox.w)} × {mm(d.ahora.textBox.h)} mm · {marcaEnPalabras(d.ahora.incluye)}</div>
+                <div><span className="text-accent-200">Ese día:</span> {mm(d.antes.textBox.w)} × {mm(d.antes.textBox.h)} mm · {marcaEnPalabras(d.antes)}</div>
+                <div><span className="text-emerald-300">Hoy:</span> {mm(d.ahora.textBox.w)} × {mm(d.ahora.textBox.h)} mm · {marcaEnPalabras(d.ahora)}</div>
               </div>
               <label className="mt-auto flex cursor-pointer items-center gap-2 text-[11px] text-ink-200">
                 <input type="checkbox" checked={tildado} onChange={(e) => onTildar(id, e.target.checked)} className="h-4 w-4 accent-accent-500" />

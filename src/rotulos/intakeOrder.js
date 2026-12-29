@@ -42,6 +42,7 @@
 // remarcado:true → recién ahí "procesado".
 
 import { existePlancha } from './planchas.js';
+import { limpiarObligatorios } from './marcaRecuadro.js';
 import { MOTOR_TEXTO, motorDe } from './textLayout.js';
 
 // Renglones por tamaño que pide la receta. Una receta SIN motorTexto = 2 es de
@@ -95,6 +96,7 @@ export function createRotuloIntakeHandler(deps) {
 
       // Receta web → spec del escritorio (la MISMA que arma RotulosPlanchaModal y
       // que consume buildRotulosPdfBytes).
+      const obligatorios = limpiarObligatorios(ov.recuadroObligatorio); // §16.5: el de la receta, no el del catálogo
       const spec = {
         planchaId: order.plancha_id,
         modeloId: order.modelo_id,
@@ -103,6 +105,7 @@ export function createRotuloIntakeHandler(deps) {
         color: order.color || '#000000',
         noBox: !!ov.noBox,
         boxColor: ov.boxColor || '#ffffff',
+        ...(obligatorios ? { recuadroObligatorio: obligatorios } : {}),
         // objeto {grande,intermedio,chico} o número; padForSize maneja ambos + default 0.8.
         boxPadMm: ov.boxPadMm ?? undefined,
         outline: ov.outline || null,

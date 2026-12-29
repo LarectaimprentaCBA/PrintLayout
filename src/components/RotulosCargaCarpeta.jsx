@@ -162,7 +162,10 @@ function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolv
           {tam('chico', 144)}
         </span>
       </div>
-      <div className="text-[10px] leading-snug text-ink-500">{textoDeMarcas(item)}</div>
+      <div className="text-[10px] leading-snug text-ink-500">
+        {textoDeMarcas(item)}
+        {CLAVES_TAMANO.some((k) => item.slots[k]?.obligatorio || item.obligatoriosQueQuedan?.[k]) && ` · Fondo obligatorio: ${CLAVES_TAMANO.filter((k) => item.slots[k]?.obligatorio || (!item.slots[k] && item.obligatoriosQueQuedan?.[k])).map((k) => NOMBRE_TAMANO[k]).join(' y ')}`}
+      </div>
       {estado === 'revisar' && motivos.length > 0 && (
         <div className="text-[10px] leading-snug text-amber-200">{motivos.join(' · ')}</div>
       )}
