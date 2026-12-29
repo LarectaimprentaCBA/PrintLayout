@@ -1354,44 +1354,60 @@ ipcMain.handle('rotulos:choose-dir', async () => {
   }
 });
 
-// El anotador de archivos viejos de la web (uno por PC, en userData): de cada
-// archivo que las tablas dejaron de nombrar, cuándo se lo vio así por primera
-// vez. La publicación lo borra recién pasado un día (ver publicar-web.cjs).
+// El registro de lo que ESTA PC subió a la web (uno por PC, en userData): qué
+// archivos subió esta app y, de los que las tablas dejaron de nombrar, desde
+// cuándo. La publicación borra solo los de este registro, y recién pasado un
+// día (ver publicar-web.cjs).
 const anotadorWeb = () => publicarWeb.crearAnotador(path.join(app.getPath('userData'), 'web-archivos-viejos.json'));
 
 // Publica el catálogo de modelos a la web (Supabase: tabla modelos_rotulos +
 // bucket público rotulos-modelos, y tipografías). Reusa la config Supabase del
 // intake. TODO en main: la service key NUNCA sale al renderer ni se loguea.
 // El trabajo está en intake/publicar-web.cjs: sube con caché de un año y con la
-// huella del contenido en el nombre (lo que no cambió no se vuelve a subir),
-// después cambia la tabla y recién al final borra el archivo viejo. No corta si
-// un modelo falla: sigue y reporta.
-ipcMain.handle('rotulos:publish-web', async () => {
+// huella del contenido en el nombre (lo que no cambió no se vuelve a subir) y
+// después cambia la tabla. No corta si un modelo falla: sigue y reporta.
+// `opts.apagar` = ids de los modelos que el operador confirmó apagar en la web
+// (los que mostró 'rotulos:web-comparar').
+ipcMain.handle('rotulos:publish-web', async (_evt, opts) => {
   try {
     const cfg = intakeService.getConfig();
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb() });
+    const apagar = Array.isArray(opts?.apagar) ? opts.apagar.map(String) : [];
+    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), apagar });
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };
   }
 });
 
-// Saca de la web un modelo que ya NO está en el catálogo de esta PC (el que
-// "sobra" después de reemplazar el catálogo). Borra solo su fila; sus archivos
-// se van con la limpieza de la próxima publicación, pasado un día.
-ipcMain.handle('rotulos:web-quitar-modelo', async (_evt, id) => {
+// Antes de publicar: qué modelos tiene ACTIVOS la web que el catálogo de esta
+// PC no tiene (son los que la publicación apaga si el operador confirma). Solo
+// lee.
+ipcMain.handle('rotulos:web-comparar', async () => {
   try {
     const cfg = intakeService.getConfig();
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    const r = await publicarWeb.quitarModeloDeLaWeb({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), id });
-    return { ok: true, ...r };
+    return { ok: true, ...(await publicarWeb.compararConLaWeb({ supabase, cfg, store: rotulosStore })) };
   } catch (err) {
     return { ok: false, error: err.message };
+  }
+});
+
+// Pedidos de rótulos de la web SIN ARMAR que usan alguno de esos modelos: para
+// avisar antes de borrar o reemplazar un modelo. Solo lee. Una PC sin la web
+// configurada no tiene pedidos que cuidar (`sinWeb`).
+ipcMain.handle('rotulos:pedidos-sin-armar', async (_evt, ids) => {
+  try {
+    const cfg = intakeService.getConfig();
+    if (!cfg?.supabaseUrl || !cfg?.serviceKey) return { ok: true, sinWeb: true, pedidos: [] };
+    const pedidos = await publicarWeb.pedidosSinArmar({ supabase, cfg, ids: Array.isArray(ids) ? ids : [] });
+    return { ok: true, sinWeb: false, pedidos };
+  } catch (err) {
+    return { ok: false, error: err.message, pedidos: [] };
   }
 });
 
@@ -1438,11 +1454,12 @@ ipcMain.handle('busca2:publish-mazo', async (_evt, payload = {}) => {
       activo: true,
       orden: ordenNum,
     };
-    const { previewUrl } = await publicarWeb.publicarMazo({
+    const { previewUrl, limpieza } = await publicarWeb.publicarMazo({
       supabase, cfg, fila, buf: dataUrlToBuffer(previewDataUrl), anotador: anotadorWeb(),
     });
 
-    return { ok: true, previewUrl, pdfPath, id: mazoId };
+    // aviso = la limpieza de imágenes viejas no pudo borrar (se dice en pantalla).
+    return { ok: true, previewUrl, pdfPath, id: mazoId, aviso: limpieza?.aviso || '' };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1457,7 +1474,7 @@ ipcMain.handle('busca2:list-mazos', async () => {
     }
     const mazos = await supabase.listMazosBusca2(cfg);
     // sinCache = imágenes publicadas a la vieja (cada visita las baja enteras).
-    return { ok: true, mazos, sinCache: publicarWeb.mazosSinCache(cfg, mazos) };
+    return { ok: true, mazos, sinCache: publicarWeb.mazosSinCache(mazos) };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1516,11 +1533,11 @@ ipcMain.handle('busca2:delete-mazo', async (_evt, { id } = {}) => {
     }
     // Se va la ficha. Su imagen queda un día más (la web guarda la lista unos
     // minutos) y la borra la limpieza de la próxima publicación.
-    await publicarWeb.borrarMazo({ supabase, cfg, id: mazoId, anotador: anotadorWeb() });
+    const { limpieza } = await publicarWeb.borrarMazo({ supabase, cfg, id: mazoId, anotador: anotadorWeb() });
     // Sacar del mapa mazo_id→PDF (para que no quede colgado).
     const map = { ...(cfg.dobbleMazoPdfMap || {}) };
     if (map[mazoId]) { delete map[mazoId]; intakeService.setConfig({ dobbleMazoPdfMap: map }); }
-    return { ok: true };
+    return { ok: true, aviso: limpieza?.aviso || '' };
   } catch (err) {
     return { ok: false, error: err.message };
   }

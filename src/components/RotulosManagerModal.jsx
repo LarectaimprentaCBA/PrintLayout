@@ -11,7 +11,8 @@ import { CLAVES_TAMANO, arteIncluyeRecuadroDe } from '../rotulos/detectarRecuadr
 import { prepararArte } from '../rotulos/prepararArte.js';
 import { analizarCarpeta, guardarLote, materializarSlot, resumenLote } from '../rotulos/cargaCarpeta.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
-import { resumenPublicacion, resumenQuitar } from '../rotulos/resumenPublicacion.js';
+import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan } from '../rotulos/avisosModelos.js';
 
 // Gestor de "Rótulos escolares" — Fase 1: CARGAR.
 //   · Tipografías: subir/validar/listar/eliminar fuentes .ttf/.otf.
@@ -366,10 +367,9 @@ export default function RotulosManagerModal({ open, onClose }) {
   const [cfg, setCfg] = useState({ rotulosSharedDir: '' });
   const [sharedDraft, setSharedDraft] = useState('');
   const [publishing, setPublishing] = useState(false);
-  // Modelos que están en la web y NO en el catálogo de esta PC (los informa la
-  // última publicación): se pueden quitar de la web con un botón.
-  const [sobranWeb, setSobranWeb] = useState([]); // [{ id, nombre }]
-  const [quitandoWeb, setQuitandoWeb] = useState(null); // id en curso
+  // Antes de publicar: los modelos que la web tiene activos y esta PC no tiene.
+  // Se muestran con nombre y la publicación los apaga recién al confirmar.
+  const [seApagan, setSeApagan] = useState(null); // avisoSeApagan(...) | null
 
   // Modelo en edición (nuevo o re-editado): { id?, nombre, slots:{grande,intermedio,chico} }
   // Con `lote` = número del modelo: se está corrigiendo uno de "Cargar carpeta".
@@ -377,6 +377,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   // "Cargar carpeta": { fase, carpeta, items, sinPar, ignorados, filtro, borrarLosDemas, progreso }
   const [lote, setLote] = useState(null);
   const loteVivo = useRef(0); // cambia al cancelar: corta la lectura en curso
+  // Guardar una carpeta o borrar un modelo: de a uno (antes le preguntan a la web)
+  const ocupadoRef = useRef(false);
   const [slotOcupado, setSlotOcupado] = useState(null); // tamaño que se está girando / buscando
 
   const refresh = useCallback(async () => {
@@ -399,6 +401,10 @@ export default function RotulosManagerModal({ open, onClose }) {
     loadCfg();
     refresh();
   }, [open, refresh, loadCfg]);
+
+  // El cartel de "se apagan en la web" vale para el catálogo con el que se armó:
+  // si el catálogo cambia (o la ventana se cierra) hay que comparar de nuevo.
+  useEffect(() => { setSeApagan(null); }, [open, models]);
 
   // Guardar la carpeta compartida → recargar el catálogo desde la base nueva.
   const saveSharedDir = useCallback(async () => {
@@ -425,39 +431,57 @@ export default function RotulosManagerModal({ open, onClose }) {
   // service key vive en el main; acá sólo disparamos y mostramos el resumen
   // (resumenPublicacion: qué se subió, qué no hizo falta, con qué caché quedó,
   // qué archivos faltan en esta PC y qué queda en la web que acá ya no está).
-  const publishWeb = useCallback(async () => {
-    if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
-    if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
+  // `apagar` = ids de los modelos que el operador confirmó apagar en la web.
+  const publicarAhora = useCallback(async (apagar) => {
+    setSeApagan(null);
     setPublishing(true);
     setFeedback({ kind: 'ok', text: 'Publicando a la web…' });
     try {
-      const r = await api.publishWeb();
+      const r = await api.publishWeb({ apagar });
       if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo publicar.' }); return; }
       const res = resumenPublicacion(r);
-      setSobranWeb(res.sobran);
       setFeedback({ kind: res.kind, text: res.text });
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo publicar.' });
     } finally {
       setPublishing(false);
     }
-  }, [api, models]);
+  }, [api]);
 
-  // Quitar de la web un modelo que sobra (está en la web y ya no en el catálogo
-  // de esta PC). Se va su fila del catálogo online; sus archivos, pasado un día.
-  const quitarDeLaWeb = useCallback(async (item) => {
-    if (!window.confirm(`Vas a quitar de la web el modelo «${item.nombre}»: los clientes dejan de verlo en el catálogo online. En esta PC no se borra nada. ¿Continuar?`)) return;
-    setQuitandoWeb(item.id);
+  // Primero se compara con la web. Si la web tiene activo algún modelo que esta
+  // PC ya no tiene, se muestra con nombre ("se apaga en la web") y se publica
+  // recién cuando el operador lo confirma con el botón del cartel.
+  const publishWeb = useCallback(async () => {
+    if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
+    setPublishing(true);
+    setSeApagan(null);
+    setFeedback({ kind: 'ok', text: 'Mirando qué tiene la web…' });
+    let cartel = null;
     try {
-      const r = await api.webQuitarModelo(item.id);
-      if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo quitar de la web.' }); return; }
-      setSobranWeb((lista) => lista.filter((x) => x.id !== item.id));
-      setFeedback({ kind: r.aviso ? 'err' : 'ok', text: resumenQuitar(r) });
+      const c = await api.webComparar();
+      if (!c?.ok) { setFeedback({ kind: 'err', text: c?.error || 'No se pudo leer lo que tiene la web: no se publicó nada.' }); return; }
+      cartel = avisoSeApagan(c);
     } catch (e) {
-      setFeedback({ kind: 'err', text: e.message || 'No se pudo quitar de la web.' });
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo leer lo que tiene la web: no se publicó nada.' });
+      return;
     } finally {
-      setQuitandoWeb(null);
+      setPublishing(false);
     }
+    setFeedback(null);
+    if (cartel) { setSeApagan(cartel); return; }
+    if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
+    await publicarAhora([]);
+  }, [api, models, publicarAhora]);
+
+  // Pregunta a la web si hay pedidos SIN ARMAR que usen esos modelos y arma el
+  // aviso para confirmar ('' = nada que avisar). No frena si la web no contesta:
+  // lo dice, y decide el operador.
+  const avisoDePedidos = useCallback(async ({ borrar = [], reemplazar = [] }) => {
+    const ids = [...borrar, ...reemplazar].map((m) => m.id).filter(Boolean);
+    if (ids.length === 0 || !api?.pedidosSinArmar) return '';
+    let chequeo;
+    try { chequeo = await api.pedidosSinArmar(ids); } catch (e) { chequeo = { ok: false, error: e.message }; }
+    return avisoPedidosSinArmar({ chequeo, borrar, reemplazar });
   }, [api]);
 
   // Copiar el catálogo LOCAL a la carpeta compartida (one-shot, explícito).
@@ -618,7 +642,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       return;
     }
     const turno = ++loteVivo.current;
-    const base = { carpeta: listado.carpeta, ignorados: listado.ignorados || [], items: [], sinPar: [], filtro: 'todos', borrarLosDemas: true };
+    const base = { carpeta: listado.carpeta, ignorados: listado.ignorados || [], items: [], sinPar: [], filtro: 'todos', borrarLosDemas: BORRAR_LOS_DEMAS_POR_DEFECTO };
     setLote({ ...base, fase: 'analizando', progreso: { hecho: 0, total: listado.modelos.length, texto: '' } });
     try {
       const r = await analizarCarpeta({
@@ -690,18 +714,29 @@ export default function RotulosManagerModal({ open, onClose }) {
     setFeedback(null);
   };
 
-  const guardarCarpeta = async () => {
+  const guardarCarpetaYa = async () => {
     if (!lote || lote.fase !== 'revision') return;
     const r0 = resumenLote(lote.items);
     const aCargar = r0.total - r0.fuera;
     if (aCargar === 0) { setFeedback({ kind: 'err', text: 'No hay modelos marcados para cargar.' }); return; }
     const borra = lote.borrarLosDemas ? lote.sinPar.length : 0;
+    // Pedidos de la web sin armar que usan un modelo que se borra o se cambia.
+    const nombreDe = new Map(models.map((m) => [m.id, m.nombre]));
+    setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
+    const pedidos = await avisoDePedidos({
+      borrar: lote.borrarLosDemas ? lote.sinPar : [],
+      reemplazar: lote.items
+        .filter((it) => it.incluir && it.idExistente && nombreDe.has(it.idExistente))
+        .map((it) => ({ id: it.idExistente, nombre: nombreDe.get(it.idExistente) })),
+    });
+    setFeedback(null);
     const aviso = [
       `Vas a guardar ${aCargar} modelo(s) en el catálogo.`,
       r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está.` : '',
       r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se actualizan.` : '',
-      borra > 0 ? `Se borran ${borra} modelo(s) de antes que no vienen en la carpeta.` : '',
+      borra > 0 ? `Se borran ${borra} modelo(s) de antes que no vienen en la carpeta. Siguen activos en la web hasta que publiques.` : '',
       models.length > 0 ? 'Antes se guarda una copia de los modelos de hoy.' : '',
+      pedidos ? `\n${pedidos}\n` : '',
       '¿Continuar?',
     ].filter(Boolean).join('\n');
     if (!window.confirm(aviso)) return;
@@ -753,6 +788,14 @@ export default function RotulosManagerModal({ open, onClose }) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudieron guardar los modelos.' });
     }
   };
+  // Antes de guardar se le pregunta a la web por los pedidos sin armar, y eso
+  // tarda: un segundo clic en "Guardar" no puede arrancar otro guardado (los
+  // modelos nuevos quedarían repetidos).
+  const guardarCarpeta = async () => {
+    if (ocupadoRef.current) return;
+    ocupadoRef.current = true;
+    try { await guardarCarpetaYa(); } finally { ocupadoRef.current = false; }
+  };
 
   const changeBox = (sizeKey, box) => {
     setDraft((prev) => (prev ? {
@@ -766,6 +809,12 @@ export default function RotulosManagerModal({ open, onClose }) {
     setBusy(true);
     setFeedback(null);
     try {
+      // Cambiar un modelo que ya existe: si hay pedidos de la web sin armar que
+      // lo usan, se avisa cuáles y no se sigue sin confirmación.
+      if (draft.id) {
+        const pedidos = await avisoDePedidos({ reemplazar: [{ id: draft.id, nombre: draft.nombre }] });
+        if (pedidos && !window.confirm(`${pedidos}\n\n¿Guardar igual?`)) return;
+      }
       const sizes = {};
       let thumbSrc = null;
       for (const key of SIZE_KEYS) {
@@ -805,12 +854,23 @@ export default function RotulosManagerModal({ open, onClose }) {
   };
 
   const removeModel = async (m) => {
-    if (!window.confirm(`¿Eliminar el modelo "${m.nombre}"?`)) return;
-    await api.modelRemove(m.id);
-    await refresh();
+    if (ocupadoRef.current) return; // ya hay una pregunta en curso
+    ocupadoRef.current = true;
+    try {
+      // Si hay pedidos de la web sin armar que lo usan, se avisa cuáles antes.
+      const pedidos = await avisoDePedidos({ borrar: [{ id: m.id, nombre: m.nombre }] });
+      const pregunta = [
+        `¿Eliminar el modelo "${m.nombre}"?`,
+        'Si está publicado, sigue activo en la web hasta que toques «Publicar a la web» (ahí se apaga).',
+        pedidos ? `\n${pedidos}` : '',
+      ].filter(Boolean).join('\n');
+      if (!window.confirm(pregunta)) return;
+      await api.modelRemove(m.id);
+      await refresh();
+    } finally { ocupadoRef.current = false; }
   };
 
-  const fbColor = feedback?.kind === 'ok' ? 'text-green-300' : feedback?.kind === 'err' ? 'text-red-300' : 'text-sky-300';
+  const fbColor = feedback?.kind === 'ok' ? 'text-green-300' : feedback?.kind === 'err' ? 'text-red-300' : feedback?.kind === 'aviso' ? 'text-amber-300' : 'text-sky-300';
   const slotsFilled = draft ? SIZE_KEYS.filter((k) => draft.slots[k]).length : 0;
 
   return (
@@ -885,21 +945,24 @@ export default function RotulosManagerModal({ open, onClose }) {
                 Sube los {models.length} modelo(s) al catálogo online para que los vean los clientes. Solo se suben los archivos que cambiaron.
               </span>
             </div>
-            {sobranWeb.length > 0 && (
-              <div data-aviso="rotulos-sobran-web" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
-                <div>
-                  {sobranWeb.length === 1 ? 'En la web hay 1 modelo que no está' : `En la web hay ${sobranWeb.length} modelos que no están`} en el catálogo de esta PC.
-                  Si {sobranWeb.length === 1 ? 'sobra, lo podés' : 'sobran, los podés'} quitar de la web:
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {sobranWeb.map((x) => (
-                    <button key={x.id} type="button" data-quitar-web={x.id} disabled={!!quitandoWeb}
-                      onClick={() => quitarDeLaWeb(x)}
-                      title="Lo saca del catálogo online. En esta PC no borra nada."
-                      className="rounded border border-amber-500/50 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-50">
-                      {quitandoWeb === x.id ? 'Quitando…' : `Quitar «${x.nombre}» de la web`}
-                    </button>
+            {seApagan && (
+              <div data-aviso="rotulos-se-apagan" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                <div className="font-medium">{seApagan.titulo}</div>
+                <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                  {seApagan.nombres.map((nombre, i) => (
+                    <span key={seApagan.ids[i]} data-se-apaga={seApagan.ids[i]} className="rounded border border-amber-500/40 bg-ink-900/60 px-1.5 py-0.5 text-amber-100">{nombre}</span>
                   ))}
+                </div>
+                <div className="mt-1.5 text-amber-200/80">{seApagan.detalle}</div>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" data-accion="publicar-y-apagar" disabled={publishing} onClick={() => publicarAhora(seApagan.ids)}
+                    className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
+                    {seApagan.boton}
+                  </button>
+                  <button type="button" disabled={publishing} onClick={() => { setSeApagan(null); setFeedback({ kind: 'aviso', text: 'No se publicó nada.' }); }}
+                    className="rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
+                    Cancelar
+                  </button>
                 </div>
               </div>
             )}

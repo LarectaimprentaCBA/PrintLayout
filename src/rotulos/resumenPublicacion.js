@@ -44,9 +44,43 @@ export function lineasFaltan(faltan) {
   ];
 }
 
-// → { kind: 'ok' | 'err', text, sobran: [{ id, nombre }] }
-//   sobran = modelos que están en la web y no en el catálogo de esta PC (los que
-//   se pueden quitar de la web con un botón).
+// Por qué no se apagó lo que el operador había confirmado (r.sinApagarPorque).
+const NO_SE_APAGO_PORQUE = {
+  errores: 'esta vez hubo errores (están más abajo)',
+  faltan: 'esta vez faltan archivos (está más abajo)',
+  nada: 'esta vez no se publicó ninguno',
+};
+
+// Los modelos que la web tenía activos y esta PC no tiene: los que se apagaron
+// y, si quedó alguno activo, el aviso (no estaba confirmado, o lo de esta PC no
+// quedó publicado entero y por eso no se apagó nada).
+export function lineasApagados(r) {
+  const out = [];
+  const apagados = r.apagados || [];
+  if (apagados.length) {
+    const nombres = enumerar(apagados.map((x) => `«${x.nombre}»`));
+    out.push(apagados.length === 1
+      ? `Se apagó en la web el modelo ${nombres}, que esta PC ya no tiene: el cliente deja de verlo. Su ficha y sus archivos quedan guardados.`
+      : `Se apagaron en la web ${apagados.length} modelos que esta PC ya no tiene: ${nombres}. El cliente deja de verlos. Sus fichas y archivos quedan guardados.`);
+  }
+  const sin = r.activosSinApagar || [];
+  const porque = NO_SE_APAGO_PORQUE[r.sinApagarPorque];
+  if (sin.length && porque) {
+    const uno = sin.length === 1;
+    const nombres = enumerar(sin.map((x) => `«${x.nombre}»`));
+    out.push(`• Ojo: no se ${uno ? `apagó en la web el modelo ${nombres}` : `apagaron en la web los modelos ${nombres}`}, que esta PC no tiene. Antes tienen que quedar publicados todos los modelos de esta PC, y ${porque}. ${uno ? 'Sigue ACTIVO: un cliente lo puede pedir' : 'Siguen ACTIVOS: un cliente los puede pedir'} y ese pedido no se va a poder armar. Cuando esté resuelto, tocá «Publicar a la web» de nuevo.`);
+    return out;
+  }
+  for (const x of sin) {
+    out.push(`• Ojo: el modelo «${x.nombre}» sigue ACTIVO en la web y esta PC no lo tiene: un cliente lo puede pedir y ese pedido no se va a poder armar. Tocá «Publicar a la web» de nuevo para apagarlo.`);
+  }
+  return out;
+}
+
+// → { kind: 'ok' | 'aviso' | 'err', text }
+//   err   = algo no quedó publicado como se pidió (o quedó un modelo activo en
+//           la web que esta PC no tiene)
+//   aviso = se publicó bien, pero hay algo para mirar (la limpieza no terminó)
 export function resumenPublicacion(r) {
   const parts = [`${r.publicados} modelo(s)`];
   if (r.saltados?.length) parts.push(`${r.saltados.length} saltado(s) sin arte`);
@@ -54,27 +88,19 @@ export function resumenPublicacion(r) {
   parts.push(`${r.fuentesPublicadas || 0} fuente(s)`);
   if (r.fuentesErrores?.length) parts.push(`${r.fuentesErrores.length} fuente(s) con error`);
 
-  const sobran = (r.soloEnLaWeb || []).filter((x) => x.tipo === 'modelo' && x.id).map((x) => ({ id: x.id, nombre: x.nombre }));
   const lineas = [
     `Publicación a la web: ${parts.join(', ')}.`,
     resumenArchivos(r),
     lineaEnEspera(r.archivosEnEspera),
+    ...lineasApagados(r),
     ...lineasFaltan(r.faltanArchivos),
     ...(r.errores || []).map((e) => `• ${e.nombre}: ${e.error}`),
     ...(r.fuentesErrores || []).map((e) => `• fuente ${e.familia}: ${e.error}`),
     ...(r.sinCacheLargo || []).map((e) => `• ${e.archivo}: la web lo devuelve sin caché largo (${e.cacheControl})`),
     ...(r.avisos || []).map((a) => `• ${a}`),
-    ...(r.soloEnLaWeb || []).map((x) => (x.tipo === 'modelo'
-      ? `• Ojo: el modelo «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicado como estaba). Si sobra, tocá «Quitar de la web», acá arriba.`
-      : `• Ojo: la tipografía «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicada como estaba).`)),
+    ...(r.soloEnLaWeb || []).filter((x) => x.tipo !== 'modelo').map((x) => `• Ojo: la tipografía «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicada como estaba).`),
   ].filter(Boolean);
-  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length);
-  return { kind: hayFalla ? 'err' : 'ok', text: lineas.join('\n'), sobran };
-}
-
-// Lo que se dice después de quitar de la web un modelo que sobraba.
-export function resumenQuitar(q) {
-  if (q.yaNoEstaba) return `El modelo «${q.nombre}» ya no estaba en la web.`;
-  const resto = q.aviso ? ` ${q.aviso}` : ' Sus archivos quedan un día más y después se borran solos, en la próxima publicación.';
-  return `Se quitó de la web el modelo «${q.nombre}».${resto}`;
+  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length || r.activosSinApagar?.length);
+  const kind = hayFalla ? 'err' : ((r.avisos || []).length ? 'aviso' : 'ok');
+  return { kind, text: lineas.join('\n') };
 }

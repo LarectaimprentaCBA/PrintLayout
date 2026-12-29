@@ -308,6 +308,27 @@ async function listFuentesFotos(cfg) {
   return Array.isArray(data) ? data : [];
 }
 
+// Lo mismo para la limpieza de archivos viejos: si la tabla no existe (la web
+// todavía no corrió su SQL) no hay filas que cuidar → lista vacía. Cualquier
+// otra falla tira error (sin saber qué nombra, no se borra nada).
+async function listFuentesFotosSiHay(cfg) {
+  assertCfg(cfg);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/fuentes_fotos?select=id,familia,archivo_url&order=id.asc&limit=1000`, {
+    method: 'GET',
+    headers: { ...authHeaders(cfg), Accept: 'application/json' },
+  });
+  if (res.status === 404) {
+    const detalle = await res.text().catch(() => '');
+    if (/PGRST205/.test(detalle)) return [];
+    throw new Error(`REST fuentes_fotos 404${detalle ? `: ${detalle.slice(0, 300)}` : ''}`);
+  }
+  if (!res.ok) throw await readErr(res, 'REST fuentes_fotos');
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error('REST fuentes_fotos: respuesta inesperada');
+  if (data.length >= 1000) throw new Error('REST fuentes_fotos: demasiadas filas para revisar');
+  return data;
+}
+
 // ---- Rótulos: catálogo de modelos (tabla `modelos_rotulos` + bucket público
 // `rotulos-modelos`). PrintLayout es la fuente de verdad; la web /rotulos lo lee.
 
@@ -368,7 +389,8 @@ async function publicObjectInfo(cfg, bucket, objectPath) {
 
 // URL pública de un objeto de un bucket público.
 function publicObjectUrl(cfg, bucket, objectPath) {
-  return `${cfg.supabaseUrl}/storage/v1/object/public/${bucket}/${encodeObjectPath(objectPath)}`;
+  const base = String(cfg.supabaseUrl || '').replace(/\/+$/, '');
+  return `${base}/storage/v1/object/public/${bucket}/${encodeObjectPath(objectPath)}`;
 }
 
 // Lectura simple de una tabla (GET). Devuelve siempre una lista.
@@ -383,14 +405,45 @@ async function leerFilas(cfg, consulta, etiqueta) {
   return Array.isArray(data) ? data : [];
 }
 
+// Lee una tabla ENTERA, de a páginas. Supabase corta cada respuesta en un máximo
+// de filas (1.000 si nadie lo cambió): con una sola lectura, una tabla más larga
+// llegaría incompleta SIN avisar, y lo que falte parecería "sin uso". Por eso se
+// pide el total (`Prefer: count=exact` → cabecera Content-Range "0-999/1234") y
+// se sigue hasta tenerlas todas. `consulta` tiene que traer un `order` estable.
+// Si el servidor no informa el total, se sigue hasta una página vacía.
+const FILAS_PAGINA = 1000;
+async function leerTodas(cfg, consulta, etiqueta) {
+  assertCfg(cfg);
+  const filas = [];
+  for (let vuelta = 0; vuelta < 1000; vuelta += 1) {
+    const sep = consulta.includes('?') ? '&' : '?';
+    const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${consulta}${sep}limit=${FILAS_PAGINA}&offset=${filas.length}`, {
+      method: 'GET',
+      headers: { ...authHeaders(cfg), Accept: 'application/json', Prefer: 'count=exact' },
+    });
+    if (!res.ok) throw await readErr(res, etiqueta);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error(`${etiqueta}: respuesta inesperada`);
+    filas.push(...data);
+    const total = Number((/\/(\d+)\s*$/.exec(res.headers.get('content-range') || '') || [])[1]);
+    if (Number.isFinite(total)) {
+      if (filas.length >= total) return filas;
+      if (data.length === 0) throw new Error(`${etiqueta}: la tabla tiene ${total} filas y solo llegaron ${filas.length}`);
+    } else if (data.length === 0) {
+      return filas;
+    }
+  }
+  throw new Error(`${etiqueta}: demasiadas páginas`);
+}
+
 // Lo que la web tiene publicado HOY (id + direcciones de los archivos). De acá
-// sale qué archivo ya está arriba (no se vuelve a subir) y cuál queda viejo y
-// hay que borrar después de reemplazarlo. Solo leen.
+// sale qué archivo ya está arriba (no se vuelve a subir), cuál dejó de usarse y
+// qué modelos están activos. Solo leen. Enteras, aunque pasen de 1.000 filas.
 function listModelosRotulos(cfg) {
-  return leerFilas(cfg, 'modelos_rotulos?select=id,nombre,sizes', 'modelos_rotulos list');
+  return leerTodas(cfg, 'modelos_rotulos?select=id,nombre,sizes,activo&order=id.asc', 'modelos_rotulos list');
 }
 function listTipografiasRotulos(cfg) {
-  return leerFilas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url', 'tipografias_rotulos list');
+  return leerTodas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url&order=id.asc', 'tipografias_rotulos list');
 }
 // Cambia SOLO la dirección de los archivos de una fila ya publicada (PATCH por
 // id): para pasar a caché largo algo que está en la web pero no en el catálogo
@@ -413,7 +466,7 @@ async function cambiarDireccionRotulo(cfg, tabla, id, campos) {
 // lista del principio pudo quedar vieja si otra PC publicó mientras tanto.
 async function getModeloRotulo(cfg, id) {
   const filas = await leerFilas(
-    cfg, `modelos_rotulos?id=eq.${encodeURIComponent(id)}&select=id,nombre,sizes`, 'modelos_rotulos get',
+    cfg, `modelos_rotulos?id=eq.${encodeURIComponent(id)}&select=id,nombre,sizes,activo`, 'modelos_rotulos get',
   );
   return filas[0] || null;
 }
@@ -423,18 +476,29 @@ async function getTipografiaRotulo(cfg, id) {
   );
   return filas[0] || null;
 }
-// Saca UN modelo del catálogo de la web (DELETE por id). Idempotente. Sus
-// archivos no se tocan acá (ver publicar-web.cjs: salen con la limpieza).
-async function deleteModeloRotulo(cfg, id) {
+// APAGA un modelo en la web (PATCH activo=false por id): el cliente deja de
+// verlo. La fila y sus archivos quedan como están (contrato §16.4: no se borra).
+async function apagarModeloRotulo(cfg, id) {
   assertCfg(cfg);
   const mid = String(id || '');
   if (!mid) throw new Error('Falta el id del modelo.');
   const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/modelos_rotulos?id=eq.${encodeURIComponent(mid)}`, {
-    method: 'DELETE',
-    headers: { ...authHeaders(cfg), Prefer: 'return=minimal' },
+    method: 'PATCH',
+    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ activo: false }),
   });
-  if (!res.ok) throw await readErr(res, 'modelos_rotulos delete');
+  if (!res.ok) throw await readErr(res, 'modelos_rotulos apagar');
   return true;
+}
+// Pedidos de rótulos que todavía NO se armaron (tengan o no número de
+// presupuesto): para avisar antes de borrar o reemplazar el modelo que usan.
+// Solo lee.
+function listRotulosSinArmar(cfg) {
+  return leerTodas(
+    cfg,
+    'pedido_rotulo?procesado_printlayout=is.false&select=id,numero_presupuesto,nombre,modelo_id&order=id.asc',
+    'pedido_rotulo sin armar',
+  );
 }
 // La ficha de UN mazo (o null si todavía no está publicada).
 async function getMazoBusca2(cfg, id) {
@@ -503,19 +567,8 @@ async function upsertMazosBusca2(cfg, rows) {
 }
 
 // Lista todas las fichas del catálogo de mazos "busca2" (orden por `orden`).
-async function listMazosBusca2(cfg) {
-  assertCfg(cfg);
-  const q = new URLSearchParams();
-  q.set('select', '*');
-  q.set('order', 'orden.asc');
-  const url = `${cfg.supabaseUrl}/rest/v1/mazos_busca2?${q.toString()}`;
-  const res = await fetchConTiempo(url, {
-    method: 'GET',
-    headers: { ...authHeaders(cfg), Accept: 'application/json' },
-  });
-  if (!res.ok) throw await readErr(res, 'mazos_busca2 list');
-  const data = await res.json();
-  return Array.isArray(data) ? data : [];
+function listMazosBusca2(cfg) {
+  return leerTodas(cfg, 'mazos_busca2?select=*&order=orden.asc,id.asc', 'mazos_busca2 list');
 }
 
 // Edita campos de una ficha (PATCH por id). `fields` = solo lo que cambia.
@@ -842,6 +895,7 @@ module.exports = {
   removeObjects,
   upsertCatalog,
   listFuentesFotos,
+  listFuentesFotosSiHay,
   upsertConfig,
   // Rótulos
   CACHE_UN_ANIO,
@@ -853,7 +907,8 @@ module.exports = {
   listTipografiasRotulos,
   getModeloRotulo,
   getTipografiaRotulo,
-  deleteModeloRotulo,
+  apagarModeloRotulo,
+  listRotulosSinArmar,
   listarBucket,
   cambiarDireccionRotulo,
   upsertModelosRotulos,

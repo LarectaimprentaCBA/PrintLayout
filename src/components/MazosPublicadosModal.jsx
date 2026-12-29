@@ -99,8 +99,12 @@ export default function MazosPublicadosModal({ open, onClose }) {
     setError('');
     try {
       const res = await window.printlayout.busca2.deleteMazo(m.id);
-      if (res?.ok) { setConfirmDeleteId(null); await load(); }
-      else setError(res?.error || 'No se pudo borrar.');
+      if (res?.ok) {
+        setConfirmDeleteId(null);
+        await load();
+        // El mazo se borró, pero la limpieza de imágenes viejas no pudo borrar: se dice.
+        if (res.aviso) avisar({ tipo: 'aviso-limpieza', texto: res.aviso });
+      } else setError(res?.error || 'No se pudo borrar.');
     } catch (err) {
       setError(err.message);
     } finally {

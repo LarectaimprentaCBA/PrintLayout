@@ -5097,7 +5097,7 @@ export default function App() {
       });
       if (res?.ok) {
         setPublishMazoPrompt(null);
-        setToast({ kind: 'success', text: `Mazo "${nombre}" publicado en la web.` });
+        setToast({ kind: 'success', text: `Mazo "${nombre}" publicado en la web.${res.aviso ? ` Ojo: ${res.aviso}` : ''}` });
       } else {
         setToast({ kind: 'error', text: `No se pudo publicar: ${res?.error || 'error desconocido'}` });
       }

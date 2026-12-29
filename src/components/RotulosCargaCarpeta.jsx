@@ -188,7 +188,7 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
               <span className="font-medium text-ink-100">
                 Borrar del catálogo {sinPar.length === 1 ? 'el modelo de antes que no viene' : `los ${sinPar.length} modelos de antes que no vienen`} en esta carpeta
               </span>
-              <span className="block text-ink-400">({sinPar.map((m) => m.nombre).join(', ')}). Se guarda una copia antes.</span>
+              <span className="block text-ink-400">({sinPar.map((m) => m.nombre).join(', ')}). Se guarda una copia antes. En la web siguen activos hasta que publiques: ahí se apagan.</span>
             </span>
           </label>
         )}

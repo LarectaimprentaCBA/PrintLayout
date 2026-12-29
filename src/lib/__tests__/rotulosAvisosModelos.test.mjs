@@ -1,0 +1,120 @@
+// Avisos de la pantalla de modelos de rótulos (src/rotulos/avisosModelos.js).
+// Orden del 29/12/2026, punto 2 ("Un modelo que la PC ya no tiene no puede
+// quedar activo en la web"):
+//   2a  "La casilla de borrar modelos que no coinciden arranca sin tildar."
+//   2b  "todo modelo activo en la web que la PC no tiene se muestra con nombre
+//        en la pantalla de publicar como «se apaga en la web» y, al confirmar,
+//        queda con activo = false"
+//   2c  "Antes de borrar o reemplazar un modelo (por carpeta o a mano), si hay
+//        pedidos de rótulos sin armar que lo usan, avisar cuáles y no seguir sin
+//        confirmación."
+// (Lo que hace la publicación contra la web está en
+//  electron/intake/__tests__/publicar-web.test.cjs, secciones L y M.)
+// Correr: node src/lib/__tests__/rotulosAvisosModelos.test.mjs
+
+import fs from 'node:fs';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan } from '../../rotulos/avisosModelos.js';
+
+let pass = 0; let fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
+const leer = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+// El cuerpo de una función de la ventana: desde su declaración hasta la siguiente.
+const tramo = (fuente, desde, hasta) => {
+  const a = fuente.indexOf(desde);
+  const b = fuente.indexOf(hasta, a + desde.length);
+  return a >= 0 && b > a ? fuente.slice(a, b) : '';
+};
+
+const modal = leer('../../components/RotulosManagerModal.jsx');
+const carga = leer('../../components/RotulosCargaCarpeta.jsx');
+
+console.log('A. PUNTO 2a: la casilla de borrar los modelos que no vienen en la carpeta arranca sin tildar');
+{
+  ok(BORRAR_LOS_DEMAS_POR_DEFECTO === false, 'el valor de arranque es "sin tildar"');
+  ok(/borrarLosDemas: BORRAR_LOS_DEMAS_POR_DEFECTO \}/.test(modal) && !/borrarLosDemas: true/.test(modal), 'la ventana arranca la carga de una carpeta con ese valor (y en ningún lado con "tildada")');
+  ok(/checked=\{!!lote\.borrarLosDemas\}/.test(carga), 'la casilla muestra ese valor');
+  const guardar = tramo(modal, 'const guardarCarpeta', 'const saveModel');
+  ok(/lote\.borrarLosDemas \? lote\.sinPar/.test(guardar) && /borrarLosDemas: !!previo\.borrarLosDemas/.test(guardar), 'y sin tildar no se borra ningún modelo de antes');
+  ok(/En la web siguen activos hasta que publiques/.test(carga), 'al lado de la casilla dice qué pasa con la web');
+}
+
+console.log('B. PUNTO 2b: "se apaga en la web", con nombre, antes de publicar');
+{
+  ok(avisoSeApagan({ seApagan: [] }) === null && avisoSeApagan(null) === null && avisoSeApagan({}) === null, 'si no hay ninguno, no hay cartel');
+  const uno = avisoSeApagan({ seApagan: [{ id: 'rot_viejo', nombre: '86' }] });
+  ok(JSON.stringify([uno.ids, uno.nombres]) === '[["rot_viejo"],["86"]]', 'uno: su id (para confirmar) y su nombre (para mostrar)');
+  ok(/1 modelo activo en la web que ya no está en el catálogo de esta PC/.test(uno.titulo) && /SE APAGA EN LA WEB/.test(uno.titulo), `título: "${uno.titulo}"`);
+  ok(/deja de verlo/.test(uno.detalle) && /No se borra nada/.test(uno.detalle) && /se prende de nuevo/.test(uno.detalle), 'explica qué significa y que se puede volver atrás');
+  ok(uno.boton === 'Publicar y apagar ese modelo', `botón: "${uno.boton}"`);
+  const tres = avisoSeApagan({ seApagan: [{ id: 'a', nombre: '9' }, { id: 'b', nombre: '86' }, { id: 'c', nombre: '' }, { nombre: 'sin id' }] });
+  ok(JSON.stringify([tres.ids, tres.nombres]) === '[["a","b","c"],["9","86","c"]]', 'varios: todos con nombre (el que no tiene nombre, con su id); sin id no entra');
+  ok(/Hay 3 modelos activos en la web/.test(tres.titulo) && /SE APAGAN EN LA WEB/.test(tres.titulo) && tres.boton === 'Publicar y apagar esos 3', 'en plural');
+  // La ventana: primero compara, muestra el cartel y publica recién al confirmar.
+  const publicar = tramo(modal, 'const publishWeb', 'const avisoDePedidos');
+  ok(/await api\.webComparar\(\)/.test(publicar) && /avisoSeApagan\(c\)/.test(publicar), 'la ventana compara con la web ANTES de publicar');
+  ok(/if \(cartel\) \{ setSeApagan\(cartel\); return; \}/.test(publicar), 'si hay modelos para apagar muestra el cartel y NO publica todavía');
+  ok(/no se publicó nada/.test(publicar) && !/api\.publishWeb/.test(publicar), 'si no se puede leer la web, no publica (y esa función nunca publica por su cuenta)');
+  ok(/onClick=\{\(\) => publicarAhora\(seApagan\.ids\)\}/.test(modal) && /api\.publishWeb\(\{ apagar \}\)/.test(modal), 'el botón del cartel publica con la lista confirmada');
+  ok(/data-aviso="rotulos-se-apagan"/.test(modal) && /seApagan\.nombres\.map/.test(modal) && /\{seApagan\.titulo\}/.test(modal), 'el cartel muestra el título y cada nombre');
+  ok(/setSeApagan\(null\); setFeedback\(\{ kind: 'aviso', text: 'No se publicó nada\.' \}\)/.test(modal), '"Cancelar" cierra el cartel sin publicar');
+}
+
+console.log('C. PUNTO 2c: pedidos sin armar que usan un modelo que se borra o se cambia');
+{
+  const m50 = { id: 'rot_a', nombre: '50' };
+  const m51 = { id: 'rot_b', nombre: '51' };
+  const pedidos = [
+    { id: 1, modeloId: 'rot_a', etiqueta: 'PR-1001', nombre: 'Ana' },
+    { id: 2, modeloId: 'rot_b', etiqueta: 'sin número todavía', nombre: '' },
+    { id: 3, modeloId: 'rot_otro', etiqueta: 'PR-1003', nombre: 'Otro' },
+  ];
+  ok(avisoPedidosSinArmar({ chequeo: { ok: true, pedidos: [] }, borrar: [m50] }) === '', 'sin pedidos: no hay nada que avisar');
+  ok(avisoPedidosSinArmar({ chequeo: { ok: true, sinWeb: true, pedidos: [] }, borrar: [m50] }) === '', 'PC sin la web configurada: nada que avisar');
+  ok(avisoPedidosSinArmar({ chequeo: { ok: true, pedidos }, borrar: [], reemplazar: [] }) === '', 'sin modelos que se toquen: nada');
+  const borra = avisoPedidosSinArmar({ chequeo: { ok: true, pedidos }, borrar: [m50] });
+  ok(/Hay 1 pedido de la web SIN ARMAR con el modelo que vas a borrar:/.test(borra), `borrar: "${borra.split('\n')[0]}"`);
+  ok(borra.includes('• PR-1001 «Ana» — modelo «50»') && !/PR-1003|51/.test(borra), 'dice cuál pedido y de qué modelo (y no los de otros modelos)');
+  ok(/ese pedido no se va a poder armar/.test(borra), 'y qué pasa si se sigue');
+  const cambia = avisoPedidosSinArmar({ chequeo: { ok: true, pedidos }, reemplazar: [m51] });
+  ok(/con el modelo que vas a cambiar:/.test(cambia) && cambia.includes('• sin número todavía — modelo «51»') && /se arma con lo nuevo \(dibujo y recuadro\)/.test(cambia), 'reemplazar: lo mismo, y avisa que se arma con lo nuevo (un pedido sin número y sin nombre también figura)');
+  const los2 = avisoPedidosSinArmar({ chequeo: { ok: true, pedidos }, borrar: [m50], reemplazar: [m51] });
+  ok(los2.indexOf('que vas a borrar') >= 0 && los2.indexOf('que vas a cambiar') > los2.indexOf('que vas a borrar'), 'por carpeta: primero los que se borran, después los que se cambian');
+  const repetido = avisoPedidosSinArmar({ chequeo: { ok: true, pedidos }, borrar: [m50], reemplazar: [m50] });
+  ok(!/que vas a cambiar/.test(repetido), 'un modelo que está en las dos listas cuenta como borrado (lo más grave)');
+  const muchos = avisoPedidosSinArmar({ chequeo: { ok: true, pedidos: Array.from({ length: 30 }, (_, i) => ({ id: i, modeloId: 'rot_a', etiqueta: `PR-${i}`, nombre: '' })) }, borrar: [m50] });
+  ok(/Hay 30 pedidos de la web SIN ARMAR/.test(muchos) && muchos.includes('• PR-11 ') && !muchos.includes('• PR-12 ') && muchos.includes('• … y 18 más') && /esos pedidos no se van a poder armar/.test(muchos), 'con muchos: muestra los primeros 12 y dice cuántos más');
+  const falla = avisoPedidosSinArmar({ chequeo: { ok: false, error: 'tiempo agotado', pedidos: [] }, borrar: [m50] });
+  ok(/No se pudo comprobar si hay pedidos de la web sin armar que usen este modelo \(tiempo agotado\)/.test(falla), 'si la web no contesta NO da por hecho que no hay: lo dice, para que se confirme igual');
+  ok(/estos modelos/.test(avisoPedidosSinArmar({ chequeo: { ok: false }, borrar: [m50], reemplazar: [m51] })), 'en plural cuando son varios');
+  // La ventana pregunta en los tres lugares, antes de tocar nada.
+  ok(/chequeo = await api\.pedidosSinArmar\(ids\)/.test(modal) && /catch \(e\) \{ chequeo = \{ ok: false, error: e\.message \}; \}/.test(modal) && /return avisoPedidosSinArmar\(\{ chequeo, borrar, reemplazar \}\)/.test(modal), 'la ventana le pregunta a la web por esos modelos (y si la pregunta falla, lo trata como "no se pudo comprobar")');
+  const quitar = tramo(modal, 'const removeModel', 'const fbColor');
+  ok(/avisoDePedidos\(\{ borrar: \[\{ id: m\.id, nombre: m\.nombre \}\] \}\)/.test(quitar) && quitar.indexOf('avisoDePedidos') < quitar.indexOf('window.confirm') && quitar.indexOf('window.confirm') < quitar.indexOf('api.modelRemove'), 'borrar a mano: pregunta por los pedidos → pide confirmación → recién ahí borra');
+  const guardarUno = tramo(modal, 'const saveModel', 'const removeModel');
+  ok(/if \(draft\.id\) \{/.test(guardarUno) && /avisoDePedidos\(\{ reemplazar: \[\{ id: draft\.id, nombre: draft\.nombre \}\] \}\)/.test(guardarUno) && /if \(pedidos && !window\.confirm\(/.test(guardarUno) && guardarUno.indexOf('avisoDePedidos') < guardarUno.indexOf('api.modelSave'), 'cambiar a mano un modelo que ya existe: pregunta y no guarda sin confirmación');
+  const guardar = tramo(modal, 'const guardarCarpeta', 'const saveModel');
+  ok(/borrar: lote\.borrarLosDemas \? lote\.sinPar : \[\]/.test(guardar) && /reemplazar: lote\.items/.test(guardar) && /pedidos \? `\\n\$\{pedidos\}\\n` : ''/.test(guardar) && guardar.indexOf('avisoDePedidos') < guardar.indexOf('window.confirm') && guardar.indexOf('window.confirm') < guardar.indexOf('guardarLote('), 'por carpeta: pregunta por los que se borran y los que se cambian, lo pone en la confirmación, y recién ahí guarda');
+}
+
+console.log('C2. Un segundo clic no arranca otro guardado (la pregunta a la web tarda)');
+{
+  const guardar = tramo(modal, 'const guardarCarpetaYa', 'const changeBox');
+  ok(/const guardarCarpeta = async \(\) => \{\s+if \(ocupadoRef\.current\) return;\s+ocupadoRef\.current = true;\s+try \{ await guardarCarpetaYa\(\); \} finally \{ ocupadoRef\.current = false; \}/.test(guardar), 'guardar la carpeta: mientras hay un guardado (o su pregunta) en curso, el segundo clic no hace nada');
+  ok(/Mirando si hay pedidos de la web sin armar con estos modelos…/.test(guardar), 'y mientras pregunta a la web lo dice en pantalla');
+  const quitar = tramo(modal, 'const removeModel', 'const fbColor');
+  ok(/if \(ocupadoRef\.current\) return;/.test(quitar) && /finally \{ ocupadoRef\.current = false; \}/.test(quitar), 'borrar un modelo: igual');
+  ok(/useEffect\(\(\) => \{ setSeApagan\(null\); \}, \[open, models\]\);/.test(modal), 'el cartel de "se apagan" se descarta si cambia el catálogo o se cierra la ventana (hay que comparar de nuevo)');
+}
+
+console.log('D. El puente con el programa (main / preload)');
+{
+  const main = leer('../../../electron/main.cjs');
+  const preload = leer('../../../electron/preload.cjs');
+  ok(/webComparar: \(\) => ipcRenderer\.invoke\('rotulos:web-comparar'\)/.test(preload) && /ipcMain\.handle\('rotulos:web-comparar'/.test(main), 'comparar con la web');
+  ok(/pedidosSinArmar: \(ids\) => ipcRenderer\.invoke\('rotulos:pedidos-sin-armar', ids\)/.test(preload) && /ipcMain\.handle\('rotulos:pedidos-sin-armar'/.test(main), 'pedidos sin armar');
+  ok(/publishWeb: \(opts\) => ipcRenderer\.invoke\('rotulos:publish-web', opts\)/.test(preload) && /publicarRotulos\(\{ supabase, cfg, store: rotulosStore, anotador: anotadorWeb\(\), apagar \}\)/.test(main), 'publicar pasa la lista confirmada');
+  ok(!/web-quitar-modelo|webQuitarModelo|deleteModeloRotulo|quitarModeloDeLaWeb/.test(main + preload + leer('../../../electron/intake/supabase.cjs') + leer('../../../electron/intake/publicar-web.cjs')), 'ya no existe el camino que BORRABA la fila de un modelo en la web');
+}
+
+console.log(`\n${pass} OK, ${fail} fallas`);
+process.exit(fail ? 1 : 0);

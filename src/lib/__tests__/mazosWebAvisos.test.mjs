@@ -71,6 +71,23 @@ console.log('D. Lo que dice según el resultado');
   ok(resultadoDeArreglar({ ok: true, renovadas: 0, errores: [], sinCacheLargo: [] }) === null, 'nada para arreglar y nada que falló: sin mensaje');
 }
 
+console.log('D2. Borrar o publicar un mazo cuando la limpieza de imágenes viejas no pudo borrar');
+{
+  const texto = 'No se borró ningún archivo viejo: en la web, el mazo «Rota» tiene una dirección que no se entiende («…»). Hasta que se corrija no se borra nada.';
+  let e = avisosReducer(AVISOS_VACIOS, { tipo: 'aviso-limpieza', texto });
+  ok(e.arreglo?.error === texto && e.arreglo.aviso === '', 'el aviso de la limpieza queda en pantalla');
+  e = avisosReducer(e, { tipo: 'cargando' });
+  ok(e.arreglo?.error === texto, 'recargar la lista no lo borra');
+  ok(avisosReducer(e, { tipo: 'cerrar-arreglo' }).arreglo === null, 'se cierra con su botón');
+  ok(avisosReducer(AVISOS_VACIOS, { tipo: 'aviso-limpieza', texto: '' }) === AVISOS_VACIOS, 'sin aviso no cambia nada');
+  const ventana = fs.readFileSync(new URL('../../components/MazosPublicadosModal.jsx', import.meta.url), 'utf8');
+  ok(/if \(res\.aviso\) avisar\(\{ tipo: 'aviso-limpieza', texto: res\.aviso \}\);/.test(ventana), 'la ventana lo muestra después de borrar un mazo');
+  const main = fs.readFileSync(new URL('../../../electron/main.cjs', import.meta.url), 'utf8');
+  ok(/return \{ ok: true, aviso: limpieza\?\.aviso \|\| '' \};/.test(main) && /return \{ ok: true, previewUrl, pdfPath, id: mazoId, aviso: limpieza\?\.aviso \|\| '' \};/.test(main), 'el programa devuelve el aviso de la limpieza al borrar y al publicar un mazo');
+  const app = fs.readFileSync(new URL('../../App.jsx', import.meta.url), 'utf8');
+  ok(/publicado en la web\.\$\{res\.aviso \? ` Ojo: \$\{res\.aviso\}` : ''\}/.test(app), 'y al publicar un mazo el cartel lo agrega');
+}
+
 console.log('E. La ventana usa este reductor');
 {
   const fuente = fs.readFileSync(new URL('../../components/MazosPublicadosModal.jsx', import.meta.url), 'utf8');

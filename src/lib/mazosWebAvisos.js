@@ -41,6 +41,9 @@ export function resultadoDeArreglar(res) {
 //   { tipo: 'arreglar-empieza' }         se apretó "Arreglar ahora" (o se reintenta)
 //   { tipo: 'arreglar-termina', res }    volvió el resultado (o { ok: false, error })
 //   { tipo: 'cerrar-arreglo' }           el operador cerró el mensaje
+//   { tipo: 'aviso-limpieza', texto }    se borró un mazo pero la limpieza de
+//                                        imágenes viejas no pudo borrar: queda
+//                                        en pantalla como el resultado de arreglar
 export function avisosReducer(estado, accion) {
   switch (accion?.tipo) {
     case 'abrir': return AVISOS_VACIOS;
@@ -49,6 +52,7 @@ export function avisosReducer(estado, accion) {
     case 'arreglar-empieza': return { error: '', arreglo: null };
     case 'arreglar-termina': return { ...estado, arreglo: resultadoDeArreglar(accion.res) };
     case 'cerrar-arreglo': return { ...estado, arreglo: null };
+    case 'aviso-limpieza': return accion.texto ? { ...estado, arreglo: { error: String(accion.texto), aviso: '' } } : estado;
     default: return estado;
   }
 }

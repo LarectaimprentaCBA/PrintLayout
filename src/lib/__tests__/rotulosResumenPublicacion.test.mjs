@@ -4,10 +4,16 @@
 //   CASO 2: "La pantalla lo dice con nombre: a qué modelo le falta qué tamaño,
 //           en esta PC."
 //   CASO 1: que se entienda que los archivos de antes quedan un día más.
+// Y de la orden del 29/12/2026:
+//   PUNTO 1b: si una dirección de la tabla no se entiende, "lo dice en pantalla".
+//   PUNTO 2b: los modelos que se apagaron en la web, con nombre; y el que quedó
+//             activo sin estar en esta PC no pasa desapercibido.
 // Correr: node src/lib/__tests__/rotulosResumenPublicacion.test.mjs
 
 import fs from 'node:fs';
-import { resumenPublicacion, resumenArchivos, lineaEnEspera, lineasFaltan, resumenQuitar } from '../../rotulos/resumenPublicacion.js';
+import * as modulo from '../../rotulos/resumenPublicacion.js';
+
+const { resumenPublicacion, resumenArchivos, lineaEnEspera, lineasFaltan, lineasApagados } = modulo;
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
@@ -16,10 +22,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fai
 const base = (extra = {}) => ({
   ok: true, total: 91, publicados: 91, saltados: [], errores: [], fuentesTotal: 5, fuentesPublicadas: 5, fuentesErrores: [],
   archivosSubidos: 278, archivosSinCambios: 0, archivosBorrados: 0, archivosEnEspera: 29,
-  cacheControl: 'max-age=31536000', sinCacheLargo: [], avisos: [], faltanArchivos: [], soloEnLaWeb: [], ...extra,
+  cacheControl: 'max-age=31536000', sinCacheLargo: [], avisos: [], faltanArchivos: [],
+  apagados: [], activosSinApagar: [], catalogoVacio: false, soloEnLaWeb: [], ...extra,
 });
 
-console.log('A. Publicación que salió bien (la primera con esta versión)');
+console.log('A. Publicación que salió bien');
 {
   const r = resumenPublicacion(base());
   const lineas = r.text.split('\n');
@@ -27,7 +34,7 @@ console.log('A. Publicación que salió bien (la primera con esta versión)');
   ok(lineas[0] === 'Publicación a la web: 91 modelo(s), 5 fuente(s).', `primera línea: "${lineas[0]}"`);
   ok(lineas[1] === 'Archivos: 278 subidos. La web los devuelve con caché de un año (max-age=31536000).', `archivos: "${lineas[1]}"`);
   ok(/^Quedan 29 archivos de antes un día más en la web/.test(lineas[2]) && /Se borran solos en la próxima publicación, pasado un día\.$/.test(lineas[2]), `CASO 1: dice que los de antes quedan un día: "${lineas[2]}"`);
-  ok(lineas.length === 3 && r.sobran.length === 0, 'y nada más');
+  ok(lineas.length === 3 && JSON.stringify(Object.keys(r).sort()) === '["kind","text"]', 'y nada más');
 }
 
 console.log('B. La publicación siguiente, pasado el día');
@@ -56,39 +63,55 @@ console.log('C. CASO 2: faltan archivos en esta PC');
   ok(lineasFaltan([]).length === 0 && lineasFaltan(undefined).length === 0, 'si no falta nada, no dice nada');
 }
 
-console.log('D. Errores, avisos y lo que sobra en la web');
+console.log('D. Errores y avisos');
 {
+  const aviso = 'No se borró ningún archivo viejo: en la web, el modelo «33» (grande) tiene una dirección que no se entiende («https://…/storage/v1/object/public/rotulos-modelos»). Hasta que se corrija no se borra nada.';
   const r = resumenPublicacion(base({
     publicados: 90,
     errores: [{ nombre: '33', error: 'el archivo se subió pero su dirección no responde (400); en la web quedó todo como estaba' }],
-    avisos: ['No se pudieron revisar los archivos viejos de rotulos-modelos (tiempo agotado): no se borró ninguno.'],
-    soloEnLaWeb: [{ tipo: 'modelo', nombre: '86', id: 'rot_viejo' }, { tipo: 'tipografía', nombre: 'Pacifico', id: 'font_z' }],
+    avisos: [aviso],
+    soloEnLaWeb: [{ tipo: 'tipografía', nombre: 'Pacifico', id: 'font_z' }],
   }));
   ok(r.kind === 'err' && /90 modelo\(s\), 1 con error/.test(r.text), 'un modelo con error: se muestra como falla');
   ok(r.text.includes('• 33: el archivo se subió pero su dirección no responde'), 'con el nombre del modelo y el motivo');
-  ok(r.text.includes('• No se pudieron revisar los archivos viejos'), 'los avisos de la limpieza van en la lista');
-  ok(JSON.stringify(r.sobran) === '[{"id":"rot_viejo","nombre":"86"}]', 'sobran = solo los MODELOS que están en la web y no acá (los que se pueden quitar)');
-  ok(/el modelo «86» está en la web pero no en el catálogo de esta PC/.test(r.text) && /«Quitar de la web»/.test(r.text), 'y dice cómo quitarlo');
-  ok(/la tipografía «Pacifico» está en la web pero no en el catálogo de esta PC/.test(r.text), 'la tipografía se avisa (no se quita desde acá)');
-  const solo = resumenPublicacion(base({ soloEnLaWeb: [{ tipo: 'modelo', nombre: '86', id: 'rot_viejo' }] }));
-  ok(solo.kind === 'ok' && solo.sobran.length === 1, 'que sobre un modelo en la web no es una falla de la publicación');
+  ok(r.text.includes(`• ${aviso}`), 'PUNTO 1b: el aviso de que no se borró nada por una dirección que no se entiende va en la lista, entero');
+  ok(/la tipografía «Pacifico» está en la web pero no en el catálogo de esta PC/.test(r.text), 'la tipografía que está en la web y no acá se avisa');
+  const soloAviso = resumenPublicacion(base({ avisos: [aviso] }));
+  ok(soloAviso.kind === 'aviso' && soloAviso.text.includes('no se entiende'), 'PUNTO 1b: publicación correcta pero la limpieza no pudo borrar: se muestra como aviso (ni "todo bien" ni "falló")');
   const sinCache = resumenPublicacion(base({ sinCacheLargo: [{ archivo: '50 (grande)', cacheControl: 'no-cache' }] }));
   ok(sinCache.kind === 'err' && !/La web los devuelve con caché de un año/.test(sinCache.text) && /50 \(grande\): la web lo devuelve sin caché largo \(no-cache\)/.test(sinCache.text), 'si la web no respetó el caché, no dice que sí');
   ok(resumenArchivos({ archivosSubidos: 0, archivosSinCambios: 0, archivosBorrados: 0 }) === 'Archivos: ninguno.', 'sin archivos: lo dice');
 }
 
-console.log('E. Después de quitar de la web');
+console.log('E. PUNTO 2b: modelos que la web tenía activos y esta PC no tiene');
 {
-  ok(resumenQuitar({ nombre: '86', yaNoEstaba: false, archivosEnEspera: 3, aviso: '' }) === 'Se quitó de la web el modelo «86». Sus archivos quedan un día más y después se borran solos, en la próxima publicación.', 'dice qué se quitó y qué pasa con los archivos');
-  ok(resumenQuitar({ nombre: '86', yaNoEstaba: true }) === 'El modelo «86» ya no estaba en la web.', 'si ya no estaba, lo dice');
-  ok(/Se quitó de la web el modelo «86»\. No se pudieron revisar/.test(resumenQuitar({ nombre: '86', yaNoEstaba: false, aviso: 'No se pudieron revisar los archivos viejos…' })), 'si la limpieza no terminó, lo agrega');
+  const uno = resumenPublicacion(base({ apagados: [{ id: 'rot_viejo', nombre: '86' }] }));
+  ok(uno.kind === 'ok' && uno.text.includes('Se apagó en la web el modelo «86», que esta PC ya no tiene: el cliente deja de verlo. Su ficha y sus archivos quedan guardados.'), 'uno apagado: lo dice con nombre, y que su ficha y sus archivos quedan');
+  const varios = resumenPublicacion(base({ apagados: [{ id: 'a', nombre: '9' }, { id: 'b', nombre: '86' }, { id: 'c', nombre: '100' }] }));
+  ok(varios.text.includes('Se apagaron en la web 3 modelos que esta PC ya no tiene: «9», «86» y «100». El cliente deja de verlos. Sus fichas y archivos quedan guardados.'), 'varios: todos con nombre');
+  const queda = resumenPublicacion(base({ activosSinApagar: [{ id: 'rot_viejo', nombre: '86' }] }));
+  ok(queda.kind === 'err', 'un modelo que quedó ACTIVO en la web sin estar en esta PC se muestra como falla (no pasa desapercibido)');
+  ok(/el modelo «86» sigue ACTIVO en la web y esta PC no lo tiene/.test(queda.text) && /ese pedido no se va a poder armar/.test(queda.text) && /«Publicar a la web» de nuevo para apagarlo/.test(queda.text), 'dice por qué importa y cómo se arregla');
+  ok(!/Quitar de la web/.test(queda.text + uno.text), 'ya no se ofrece borrar la fila de la web');
+  // Lo de esta PC no quedó publicado entero: lo confirmado NO se apagó (una sola línea, con los nombres y el porqué).
+  const tres = [{ id: 'a', nombre: '12' }, { id: 'b', nombre: '201' }, { id: 'c', nombre: '202' }];
+  const frenado = resumenPublicacion(base({ activosSinApagar: tres, sinApagarPorque: 'errores', errores: [{ nombre: '12', error: 'no subió' }] }));
+  ok(frenado.kind === 'err' && frenado.text.includes('• Ojo: no se apagaron en la web los modelos «12», «201» y «202», que esta PC no tiene. Antes tienen que quedar publicados todos los modelos de esta PC, y esta vez hubo errores (están más abajo). Siguen ACTIVOS: un cliente los puede pedir y ese pedido no se va a poder armar. Cuando esté resuelto, tocá «Publicar a la web» de nuevo.'), 'no se apagó porque hubo errores: lo dice en una línea, con los nombres');
+  ok((frenado.text.match(/Ojo:/g) || []).length === 1 && frenado.text.indexOf('Ojo: no se apagaron') < frenado.text.indexOf('• 12: no subió'), 'una sola línea (no una por modelo), y el error queda más abajo como dice');
+  const faltan = resumenPublicacion(base({ activosSinApagar: [tres[0]], sinApagarPorque: 'faltan', faltanArchivos: [{ tipo: 'modelo', nombre: '5', tamanos: ['chico'] }] }));
+  ok(faltan.text.includes('• Ojo: no se apagó en la web el modelo «12», que esta PC no tiene. Antes tienen que quedar publicados todos los modelos de esta PC, y esta vez faltan archivos (está más abajo). Sigue ACTIVO: un cliente lo puede pedir y ese pedido no se va a poder armar.'), 'no se apagó porque faltan archivos (uno solo, en singular)');
+  ok(lineasApagados(base({ activosSinApagar: [tres[0]], sinApagarPorque: 'nada' }))[0].includes('y esta vez no se publicó ninguno. Sigue ACTIVO'), 'no se apagó porque no se publicó ningún modelo');
+  ok(lineasApagados(base({ sinApagarPorque: 'errores' })).length === 0, 'si al final no quedó ninguno activo, no dice nada');
+  ok(lineasApagados(base()).length === 0, 'si no hay ninguno, no dice nada');
+  ok(typeof modulo.resumenQuitar === 'undefined', 'se fue el texto de "quitar de la web" (ahora se apaga)');
 }
 
 console.log('F. La ventana usa estos textos');
 {
   const fuente = fs.readFileSync(new URL('../../components/RotulosManagerModal.jsx', import.meta.url), 'utf8');
-  ok(/const res = resumenPublicacion\(r\);/.test(fuente) && /setSobranWeb\(res\.sobran\)/.test(fuente), 'RotulosManagerModal arma el resultado con resumenPublicacion');
-  ok(/data-aviso="rotulos-sobran-web"/.test(fuente) && /api\.webQuitarModelo\(item\.id\)/.test(fuente), 'y ofrece quitar de la web lo que sobra');
+  ok(/const res = resumenPublicacion\(r\);/.test(fuente) && /setFeedback\(\{ kind: res\.kind, text: res\.text \}\)/.test(fuente), 'RotulosManagerModal arma el resultado con resumenPublicacion');
+  ok(/feedback\?\.kind === 'aviso' \? 'text-amber-300'/.test(fuente), 'y el aviso tiene su color (ámbar), distinto del error y del "todo bien"');
+  ok(!/webQuitarModelo|rotulos-sobran-web|resumenQuitar/.test(fuente), 'ya no ofrece quitar (borrar) un modelo de la web');
 }
 
 console.log(`\n${pass} OK, ${fail} fallas`);

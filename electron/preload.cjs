@@ -68,8 +68,9 @@ contextBridge.exposeInMainWorld('printlayout', {
     setConfig: (patch) => ipcRenderer.invoke('rotulos:set-config', patch),
     chooseDir: () => ipcRenderer.invoke('rotulos:choose-dir'),
     migrateToShared: (opts) => ipcRenderer.invoke('rotulos:migrate-to-shared', opts),
-    publishWeb: () => ipcRenderer.invoke('rotulos:publish-web'),
-    webQuitarModelo: (id) => ipcRenderer.invoke('rotulos:web-quitar-modelo', id),
+    publishWeb: (opts) => ipcRenderer.invoke('rotulos:publish-web', opts),
+    webComparar: () => ipcRenderer.invoke('rotulos:web-comparar'),
+    pedidosSinArmar: (ids) => ipcRenderer.invoke('rotulos:pedidos-sin-armar', ids),
   },
   workStates: {
     list: () => ipcRenderer.invoke('work-states:list'),

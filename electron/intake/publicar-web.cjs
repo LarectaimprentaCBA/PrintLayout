@@ -31,6 +31,21 @@
 //   6. Cada fila se vuelve a leer justo antes de trabajarla: la lista del
 //      principio pudo quedar vieja si otra PC publicó mientras tanto.
 //
+// Y para que publicar no pueda romper nada (orden del 29/12/2026):
+//
+//   7. Qué archivo nombra una dirección se saca de su FORMA
+//      (…/storage/v1/object/public/<bucket>/<ruta>), no de comparar el dominio
+//      con el de la configuración: una PC con la dirección cargada distinto
+//      (barra final, mayúsculas, http, otro dominio del proyecto) veía todo "sin
+//      uso". Si una dirección de la tabla no se entiende, esa pasada NO borra.
+//   8. La limpieza solo borra archivos que ESTA APP subió: los de su registro
+//      (crearAnotador). Lo que subió otro —las imágenes del panel de la web al
+//      bucket de mazos— no se borra nunca. Y la tabla se vuelve a leer justo
+//      antes de cada borrado, entera aunque pase de 1.000 filas.
+//   9. Un modelo ACTIVO en la web que el catálogo de esta PC no tiene se apaga
+//      (activo = false) al publicar, con la lista confirmada por el operador
+//      (compararConLaWeb → publicarRotulos({ apagar })). La fila no se borra.
+//
 // Lo ya publicado con el nombre viejo (sin huella) se renueva solo: su dirección
 // no coincide con la nueva, así que la próxima publicación lo sube con caché y
 // cambia la tabla. Y lo que está en la web pero NO en el catálogo de esta PC (un
@@ -65,22 +80,54 @@ function tieneHuella(ruta) {
   return /-[0-9a-f]{12}\.[a-z0-9]+$/i.test(String(ruta || ''));
 }
 
-// Ruta dentro del bucket de una dirección pública de ESTE proyecto, o null si la
-// dirección es de otro lado (otra web, otro bucket, una ruta suelta): lo que no
-// es nuestro no se toca.
-function rutaEnBucket(cfg, bucket, url) {
-  const base = `${cfg.supabaseUrl}/storage/v1/object/public/${bucket}/`;
-  const u = String(url || '');
-  if (!u.startsWith(base)) return null;
-  const resto = u.slice(base.length).split(/[?#]/)[0];
-  if (!resto) return null;
-  try {
-    const partes = resto.split('/').map(decodeURIComponent);
-    if (partes.some((p) => !p || p === '.' || p === '..')) return null;
-    return partes.join('/');
-  } catch (_) {
-    return null;
+// ---- Direcciones: se entienden por su FORMA ----
+//
+// Una dirección de Storage tiene siempre el mismo camino, esté escrito el
+// dominio como esté:   …/storage/v1/object/public/<bucket>/<ruta>
+// (y las variantes que nombran el mismo archivo: object/sign,
+// object/authenticated y render/image/…). NO se compara con el dominio de la
+// configuración: si en una PC está cargado distinto, las direcciones de la
+// tabla dejarían de "ser nuestras" y todo parecería sin uso.
+const FORMA_STORAGE = /\/storage\/v1\/(?:object|render\/image)\/(?:public|sign|authenticated)\/([^/?#]+)\/([^?#]+)/i;
+
+// Qué nombra una dirección guardada en una tabla:
+//   { tipo: 'nada' }                    vacía
+//   { tipo: 'archivo', bucket, ruta }   un archivo de un bucket
+//   { tipo: 'ajena', nombre }           no es de Storage (la sirve otro sitio);
+//                                       `nombre` = el nombre del archivo
+//   { tipo: 'rara' }                    parece de Storage pero no se entiende
+function leerDireccion(valor) {
+  if (valor == null) return { tipo: 'nada' };
+  if (typeof valor !== 'string') return { tipo: 'rara' };
+  const u = valor.trim();
+  if (!u) return { tipo: 'nada' };
+  const m = FORMA_STORAGE.exec(u);
+  if (m) {
+    try {
+      const bucket = decodeURIComponent(m[1]);
+      const partes = m[2].split('/').map(decodeURIComponent);
+      if (partes.some((p) => !p || p === '.' || p === '..')) return { tipo: 'rara' };
+      return { tipo: 'archivo', bucket, ruta: partes.join('/') };
+    } catch (_) {
+      return { tipo: 'rara' };
+    }
   }
+  // Nombra Storage pero no con su forma (cortada, o metida codificada dentro de
+  // otra dirección, como …/image?url=https%3A%2F%2F…%2Fstorage%2Fv1%2F…): no se
+  // puede saber qué archivo es.
+  if (/\/storage\/v1\//i.test(u) || /storage%2Fv1%2F/i.test(u)) return { tipo: 'rara' };
+  const sinCola = u.split(/[?#]/)[0];
+  let nombre = sinCola.slice(sinCola.lastIndexOf('/') + 1);
+  try { nombre = decodeURIComponent(nombre); } catch (_) { /* queda como está */ }
+  return { tipo: 'ajena', nombre };
+}
+
+// Ruta dentro de `bucket` que nombra una dirección, o null si nombra otra cosa
+// (otro bucket, otro sitio, o no se entiende): lo que no es de ese bucket no se
+// toca.
+function rutaEnBucket(bucket, url) {
+  const d = leerDireccion(url);
+  return (d.tipo === 'archivo' && d.bucket === bucket) ? d.ruta : null;
 }
 
 // ---- Un archivo: subir y comprobar ----
@@ -98,7 +145,8 @@ async function subirSiCambio(supabase, cfg, { bucket, ruta, buf, contentType, ur
     url: supabase.publicObjectUrl(cfg, bucket, ruta),
     subido: false, cacheControl: '', cacheLargo: false,
   };
-  if (urlActual !== a.url) {
+  // Mismo archivo = misma RUTA (aunque la fila tenga el dominio escrito distinto).
+  if (rutaEnBucket(bucket, urlActual) !== ruta) {
     await subir(supabase, cfg, a);
     a.subido = true;
   }
@@ -151,7 +199,7 @@ function tipoPorExt(ext) {
 // Devuelve { estado: 'ajena' } o { estado: 'ya' | 'renovada', url, vieja, r }.
 // No toca la tabla: eso lo hace quien llama. El viejo no se borra (limpieza).
 async function renovarArchivo(supabase, cfg, { bucket, urlActual, esPropio, nombreNuevo }) {
-  const vieja = rutaEnBucket(cfg, bucket, urlActual);
+  const vieja = rutaEnBucket(bucket, urlActual);
   if (!vieja || !esPropio(vieja)) return { estado: 'ajena' };
   if (tieneHuella(vieja)) {
     const info = await supabase.publicObjectInfo(cfg, bucket, vieja);
@@ -180,49 +228,104 @@ function estaEnDisco(filePath) {
   try { return fs.statSync(filePath).size > 0; } catch (_) { return false; }
 }
 
-// ---- Los archivos viejos: se anotan y se borran pasado un día ----
+// ---- Los archivos viejos: el registro de esta PC y la limpieza ----
 
-// El anotador: un archivo por PC donde queda, de cada archivo que las tablas no
-// nombran, CUÁNDO se lo vio así por primera vez y su `sello` (cambia si alguien
-// lo vuelve a subir). Forma:
-//   { v: 1, proyectos: { '<supabaseUrl>': { '<bucket>/<ruta>': { visto, sello } } } }
-// Sin `archivo` anota en memoria (nunca llega a borrar nada: lado seguro).
+// El proyecto, sin depender de cómo esté escrita la dirección (barra final,
+// mayúsculas, http/https): el dominio.
+function claveProyecto(cfg) {
+  const u = String(cfg?.supabaseUrl || '').trim();
+  try { return new URL(u).host.toLowerCase(); } catch (_) { return u.toLowerCase().replace(/\/+$/, ''); }
+}
+
+// El REGISTRO de esta PC (userData/web-archivos-viejos.json): los archivos que
+// ESTA APP subió a los buckets. Es lo único que la limpieza puede borrar; lo que
+// no está acá (lo subió otro: el panel de la web, otra PC) no se toca nunca.
+//   { v: 2, proyectos: { '<dominio>': { '<bucket>/<ruta>': { desde, visto?, sello? } } } }
+//   desde         = cuándo entró al registro (hora de esta PC; solo informa)
+//   visto + sello = desde cuándo las tablas NO lo nombran (hora del servidor) y
+//                   cómo era el archivo entonces. Sin `visto` = está en uso.
+// Un archivo entra al registro cuando esta app lo sube, o cuando lo publicado
+// tiene exactamente el nombre que la app le pone a SU archivo (el nombre sale
+// de la huella del contenido que hay en esta PC).
+// El registro de la 0.1.250 (v 1) anotaba otra cosa: lo que había visto sin
+// nombrar. De eso se conserva lo de los dos buckets de rótulos —ahí solo sube
+// PrintLayout—; lo del bucket de mazos se descarta (ahí también sube la web).
+// Sin `archivo` registra en memoria (nunca llega a borrar nada: lado seguro).
 function crearAnotador(archivo) {
-  const vacio = () => ({ v: 1, proyectos: {} });
+  const vacio = () => ({ v: 2, proyectos: {} });
   let memoria = vacio();
   const forma = (d) => !!d && typeof d === 'object' && !!d.proyectos && typeof d.proyectos === 'object';
+  const aV2 = (d) => {
+    if (d.v === 2) return d;
+    const out = vacio();
+    for (const [url, proy] of Object.entries(d.proyectos || {})) {
+      const clave = claveProyecto({ supabaseUrl: url });
+      const destino = out.proyectos[clave] || (out.proyectos[clave] = {});
+      for (const [k, e] of Object.entries(proy || {})) {
+        if (!e || !Number.isFinite(e.visto)) continue;
+        if (!k.startsWith(`${BUCKET_MODELOS}/`) && !k.startsWith(`${BUCKET_FUENTES}/`)) continue;
+        destino[k] = { desde: e.visto, visto: e.visto, sello: String(e.sello || '') };
+      }
+    }
+    return out;
+  };
   const leerTodo = () => {
     if (!archivo) return memoria;
     const r = leerJson(archivo, { validar: forma, etiqueta: 'web-archivos-viejos' });
-    return (r.estado === 'ok' || r.estado === 'bak') ? r.datos : vacio();
+    return (r.estado === 'ok' || r.estado === 'bak') ? aV2(r.datos) : vacio();
+  };
+  const escribirTodo = (todo) => {
+    if (archivo) escribirJson(archivo, todo, { etiqueta: 'web-archivos-viejos' });
+    else memoria = todo;
+  };
+  const limpio = (e) => {
+    const out = { desde: Number.isFinite(e?.desde) ? e.desde : Date.now() };
+    if (Number.isFinite(e?.visto)) { out.visto = e.visto; out.sello = String(e.sello || ''); }
+    return out;
   };
   return {
-    // → { '<ruta>': { visto, sello } } de ese bucket
+    // → { '<ruta>': { desde, visto?, sello? } } de ese bucket
     leer(cfg, bucket) {
-      const proy = leerTodo().proyectos[cfg.supabaseUrl] || {};
+      const proy = leerTodo().proyectos[claveProyecto(cfg)] || {};
       const pref = `${bucket}/`;
       const out = {};
-      for (const [k, e] of Object.entries(proy)) {
-        if (k.startsWith(pref) && e && Number.isFinite(e.visto)) out[k.slice(pref.length)] = { visto: e.visto, sello: String(e.sello || '') };
-      }
+      for (const [k, e] of Object.entries(proy)) if (k.startsWith(pref) && e) out[k.slice(pref.length)] = limpio(e);
       return out;
     },
-    // Reemplaza lo anotado de ese bucket.
+    // Reemplaza el registro de ese bucket.
     guardar(cfg, bucket, mapa) {
       const todo = leerTodo();
-      const proy = { ...(todo.proyectos[cfg.supabaseUrl] || {}) };
+      const clave = claveProyecto(cfg);
+      const proy = { ...(todo.proyectos[clave] || {}) };
       const pref = `${bucket}/`;
       for (const k of Object.keys(proy)) if (k.startsWith(pref)) delete proy[k];
-      for (const [ruta, e] of Object.entries(mapa)) proy[pref + ruta] = { visto: e.visto, sello: e.sello };
-      const nuevo = { v: 1, proyectos: { ...todo.proyectos, [cfg.supabaseUrl]: proy } };
-      if (archivo) escribirJson(archivo, nuevo, { etiqueta: 'web-archivos-viejos' });
-      else memoria = nuevo;
+      for (const [ruta, e] of Object.entries(mapa)) proy[pref + ruta] = limpio(e);
+      escribirTodo({ v: 2, proyectos: { ...todo.proyectos, [clave]: proy } });
+    },
+    // Suma al registro archivos que esta app subió (los que ya estaban quedan
+    // como estaban). Devuelve cuántos entraron.
+    registrar(cfg, bucket, rutas) {
+      const nuevas = [...new Set(rutas)].filter(Boolean);
+      if (nuevas.length === 0) return 0;
+      const todo = leerTodo();
+      const clave = claveProyecto(cfg);
+      const proy = { ...(todo.proyectos[clave] || {}) };
+      let n = 0;
+      for (const ruta of nuevas) {
+        const k = `${bucket}/${ruta}`;
+        if (proy[k]) continue;
+        proy[k] = { desde: Date.now() };
+        n += 1;
+      }
+      if (n > 0 || todo.v !== 2) escribirTodo({ v: 2, proyectos: { ...todo.proyectos, [clave]: proy } });
+      return n;
     },
   };
 }
 
 // ¿El nombre tiene la forma de un archivo subido por PrintLayout? Devuelve
-// { id, conHuella } o null. Lo que no tiene esa forma no se mira ni se borra.
+// { id, conHuella } o null. Segunda traba: aunque esté en el registro, lo que no
+// tiene esa forma no se borra.
 const FORMAS = {
   [BUCKET_MODELOS]: (ruta) => {
     const m = /^([^/]+)\/(grande|intermedio|chico)(-[0-9a-f]{12})?\.(png|jpe?g)$/i.exec(ruta);
@@ -240,83 +343,150 @@ const FORMAS = {
 // Carpetas hacia adentro que se miran al listar (el arte va en <modelo>/).
 const NIVELES = { [BUCKET_MODELOS]: 1, [BUCKET_FUENTES]: 0, [BUCKET_MAZOS]: 0 };
 
-// Las rutas (dentro de su bucket) que nombran las filas de cada tabla.
-function rutasDeModelos(cfg, filas) {
-  const s = new Set();
+// Las direcciones que guardan las filas de cada tabla, con a quién pertenecen
+// (para poder decirlo en pantalla).
+function paresDeModelos(filas) {
+  const out = [];
   for (const f of filas || []) {
-    for (const t of Object.values(f?.sizes || {})) {
-      const r = rutaEnBucket(cfg, BUCKET_MODELOS, t?.arte_url);
-      if (r) s.add(r);
+    const quien = `el modelo «${f?.nombre || f?.id}»`;
+    let sizes = f?.sizes;
+    let roto = false;
+    if (typeof sizes === 'string') { try { sizes = JSON.parse(sizes); } catch (_) { roto = true; } }
+    if (!roto && sizes == null) continue;
+    // `sizes` que no es una lista de tamaños: no se sabe qué archivos nombra.
+    if (roto || typeof sizes !== 'object' || Array.isArray(sizes)) { out.push({ quien, direccion: { ilegible: true } }); continue; }
+    for (const [k, t] of Object.entries(sizes)) {
+      if (t == null) continue;
+      out.push({ quien: `${quien} (${NOMBRE_TAMANO[k] || k})`, direccion: typeof t === 'object' ? t.arte_url : { ilegible: true } });
     }
   }
-  return s;
+  return out;
 }
-function rutasDeFuentes(cfg, filas) {
-  const s = new Set();
-  for (const f of filas || []) { const r = rutaEnBucket(cfg, BUCKET_FUENTES, f?.archivo_url); if (r) s.add(r); }
-  return s;
+const paresDeFuentes = (filas) => (filas || []).map((f) => ({ quien: `la tipografía «${f?.familia || f?.id}»`, direccion: f?.archivo_url }));
+const paresDeFuentesFotos = (filas) => (filas || []).map((f) => ({ quien: `la letra de fotos «${f?.familia || f?.id}»`, direccion: f?.archivo_url }));
+const paresDeMazos = (filas) => (filas || []).map((f) => ({ quien: `el mazo «${f?.nombre || f?.id}»`, direccion: f?.preview_path }));
+
+// Lo que esas direcciones dejan EN USO en `bucket`:
+//   rutas   = archivos del bucket que nombran
+//   nombres = nombres de archivo de las direcciones que no son de Storage (no
+//             deberían ser de este bucket; por las dudas, un archivo con ese
+//             mismo nombre tampoco se borra)
+//   raras   = [{ quien, direccion }] las que no se entienden
+function usoDe(bucket, pares) {
+  const uso = { rutas: new Set(), nombres: new Set(), raras: [] };
+  for (const { quien, direccion } of pares) {
+    const d = leerDireccion(direccion);
+    if (d.tipo === 'archivo') { if (d.bucket === bucket) uso.rutas.add(d.ruta); }
+    else if (d.tipo === 'ajena') { if (d.nombre) uso.nombres.add(d.nombre); }
+    else if (d.tipo === 'rara') uso.raras.push({ quien, direccion: typeof direccion === 'string' ? direccion.slice(0, 120) : '(no es un texto)' });
+  }
+  return uso;
 }
-function rutasDeMazos(cfg, filas) {
-  const s = new Set();
-  for (const f of filas || []) { const r = rutaEnBucket(cfg, BUCKET_MAZOS, f?.preview_path); if (r) s.add(r); }
-  return s;
+const rutasDeModelos = (filas) => usoDe(BUCKET_MODELOS, paresDeModelos(filas)).rutas;
+const rutasDeFuentes = (filas) => usoDe(BUCKET_FUENTES, paresDeFuentes(filas)).rutas;
+const rutasDeMazos = (filas) => usoDe(BUCKET_MAZOS, paresDeMazos(filas)).rutas;
+const nombreDe = (ruta) => ruta.slice(ruta.lastIndexOf('/') + 1);
+const estaEnUso = (uso, ruta) => uso.rutas.has(ruta) || uso.nombres.has(nombreDe(ruta));
+// Lo que las tablas dejan en uso AHORA en un bucket de rótulos. Se leen las
+// tablas de modelos y de tipografías para los dos buckets: si una dirección de
+// cualquiera no se entiende, la publicación no borra nada. También la tabla de
+// letras de fotos de la web (`fuentes_fotos`): hoy apunta a otro sitio, pero si
+// algún día nombra un archivo de estos buckets, tampoco se borra.
+async function usoDeRotulos(supabase, cfg, bucket) {
+  const filasM = await supabase.listModelosRotulos(cfg);
+  const filasF = await supabase.listTipografiasRotulos(cfg);
+  const filasFotos = await supabase.listFuentesFotosSiHay(cfg);
+  return usoDe(bucket, [...paresDeModelos(filasM), ...paresDeFuentes(filasF), ...paresDeFuentesFotos(filasFotos)]);
 }
+async function usoDeMazos(supabase, cfg) {
+  return usoDe(BUCKET_MAZOS, paresDeMazos(await supabase.listMazosBusca2(cfg)));
+}
+// (Sin el nombre del bucket: la misma dirección frena la limpieza de arte y la de
+// tipografías, y el aviso tiene que salir una sola vez.)
+const avisoRaras = (raras) => {
+  const una = raras[0];
+  const mas = raras.length > 1 ? ` (y ${raras.length - 1} más)` : '';
+  return `No se borró ningún archivo viejo: en la web, ${una.quien} tiene una dirección que no se entiende («${una.direccion}»)${mas}. Hasta que se corrija no se borra nada.`;
+};
 
 // LIMPIEZA de un bucket. Va al final de cada publicación.
 //
-// Regla: se borra un archivo solo si las tablas no lo nombran, esta PC ya lo
-// había visto sin nombrar hace MÁS DE UN DÍA, y desde entonces nadie lo volvió a
-// subir. Nunca uno que las tablas dejaron de nombrar en esta misma publicación.
+// Regla: se borra un archivo solo si (1) lo subió esta app —está en el registro
+// de esta PC—, (2) las tablas no lo nombran, (3) esta PC ya lo había visto sin
+// nombrar hace MÁS DE UN DÍA y (4) desde entonces nadie lo volvió a subir.
+// Nunca uno que las tablas dejaron de nombrar en esta misma publicación.
 //
-//   nombradas() → { rutas: Set, ids: [] }  lo que las tablas nombran AHORA. Se
-//                 vuelve a leer acá, lo último antes de borrar.
-//   recien      → Set de rutas que las tablas nombraban cuando empezó esta
+//   subidos     → rutas que esta publicación subió (o comprobó que son el
+//                 archivo de esta PC): entran al registro antes de mirar nada.
+//   nombradas() → { rutas, nombres, raras }: lo que las tablas dejan en uso
+//                 AHORA (usoDe). Se llama al clasificar y OTRA VEZ justo antes
+//                 de cada borrado. Si alguna dirección no se entiende (raras),
+//                 esta pasada no borra nada y lo avisa.
+//   recien      → rutas que las tablas nombraban cuando empezó esta
 //                 publicación, o que esta publicación tocó: hoy no se borran.
-//   ids         → Set de ids conocidos (catálogo de esta PC + tablas): para
-//                 reconocer como propio un archivo con el nombre viejo, sin huella.
 //
 // El día se cuenta con la hora del servidor (la trae el listado). Un archivo que
-// vuelve a estar en uso sale de la lista; uno que se vuelve a subir (cambia su
-// sello) empieza la cuenta de nuevo.
+// vuelve a estar en uso deja de esperar; uno que se vuelve a subir (cambia su
+// sello) empieza la cuenta de nuevo; uno que ya no está arriba sale del registro.
 // → { borrados, enEspera, aviso }. No tira: si algo falla no se borra nada.
-async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recien, ids }) {
+async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recien, subidos = [] }) {
   const out = { borrados: 0, enEspera: 0, aviso: '' };
+  const esperando = (mapa) => Object.values(mapa).filter((e) => Number.isFinite(e.visto)).length;
   try {
+    anotador.registrar(cfg, bucket, [...subidos]);
+  } catch (err) {
+    // Sin registrar, esos archivos no son "de la app" para la limpieza: no se
+    // borran nunca (lado seguro).
+    out.aviso = `No se pudo anotar en esta PC lo que se subió a ${bucket} (${err.message}): esos archivos no se van a borrar solos.`;
+  }
+  try {
+    const registro = anotador.leer(cfg, bucket);
+    out.enEspera = esperando(registro);
     const { archivos, ahora } = await supabase.listarBucket(cfg, bucket, { niveles: NIVELES[bucket] || 0 });
-    const enUso = await nombradas();
-    const conocidos = new Set([...ids, ...(enUso.ids || []).map(String)]);
-    const antes = anotador.leer(cfg, bucket);
+    let uso = await nombradas();
+    if (uso.raras.length) { out.aviso = avisoRaras(uso.raras); return out; }
+    const arriba = new Map(archivos.map((a) => [a.ruta, a]));
     const despues = {};
-    const aBorrar = [];
-    for (const a of archivos) {
-      if (enUso.rutas.has(a.ruta)) continue; // en uso: no se anota
-      const forma = FORMAS[bucket](a.ruta);
-      const e = antes[a.ruta];
-      const esRecien = recien.has(a.ruta);
-      // ¿Es nuestro? Con huella lo es seguro; con el nombre viejo, solo si es de
-      // un id conocido o si ya lo teníamos visto.
-      if (!forma || !(forma.conHuella || conocidos.has(forma.id) || e || esRecien)) continue;
-      if (!e || e.sello !== a.sello || esRecien || !(ahora >= e.visto)) {
-        despues[a.ruta] = { visto: ahora, sello: a.sello }; // la cuenta empieza hoy
-      } else if (ahora - e.visto > UN_DIA_MS) {
-        aBorrar.push(a.ruta);
+    const candidatos = [];
+    for (const [ruta, e] of Object.entries(registro)) {
+      const a = arriba.get(ruta);
+      if (!a) continue; // ya no está arriba: sale del registro
+      if (estaEnUso(uso, ruta) || !FORMAS[bucket](ruta)) { despues[ruta] = { desde: e.desde }; continue; }
+      if (!Number.isFinite(e.visto) || e.sello !== a.sello || recien.has(ruta) || !(ahora >= e.visto)) {
+        despues[ruta] = { desde: e.desde, visto: ahora, sello: a.sello }; // la cuenta empieza hoy
       } else {
-        despues[a.ruta] = e;
+        despues[ruta] = e;
+        if (ahora - e.visto > UN_DIA_MS) candidatos.push(ruta);
       }
     }
     let falla = '';
-    for (let i = 0; i < aBorrar.length; i += 100) {
-      const tanda = aBorrar.slice(i, i + 100);
+    for (let i = 0; i < candidatos.length && !falla; i += 100) {
+      // Lo último antes de borrar: volver a leer las tablas. Si no se puede,
+      // no se borra (lo de las tandas anteriores ya quedó anotado como borrado).
+      try {
+        uso = await nombradas();
+      } catch (err) {
+        falla = `No se pudieron revisar los archivos viejos de ${bucket} (${err.message}): ${out.borrados > 0 ? 'no se borró ninguno más' : 'no se borró ninguno'}.`;
+        break;
+      }
+      if (uso.raras.length) { falla = avisoRaras(uso.raras); break; }
+      const tanda = [];
+      for (const ruta of candidatos.slice(i, i + 100)) {
+        if (estaEnUso(uso, ruta)) despues[ruta] = { desde: despues[ruta].desde }; // volvió a usarse
+        else tanda.push(ruta);
+      }
+      if (tanda.length === 0) continue;
       try {
         await supabase.removePublicObject(cfg, bucket, tanda);
         out.borrados += tanda.length;
+        for (const r of tanda) delete despues[r];
       } catch (err) {
-        falla = err.message;
-        for (const r of tanda) despues[r] = antes[r]; // se reintenta la próxima vez
+        // Quedan anotados: se reintenta la próxima vez.
+        falla = `Quedaron sin borrar archivos viejos de ${bucket} (${err.message}). Se vuelve a intentar en la próxima publicación.`;
       }
     }
-    out.enEspera = Object.keys(despues).length;
-    if (falla) out.aviso = `Quedaron sin borrar archivos viejos de ${bucket} (${falla}). Se vuelve a intentar en la próxima publicación.`;
+    out.enEspera = esperando(despues);
+    if (falla) out.aviso = falla;
     try {
       anotador.guardar(cfg, bucket, despues);
     } catch (err) {
@@ -332,10 +502,14 @@ async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recie
 // Publica el catálogo de rótulos: arte de cada modelo + tipografías.
 // `store` = rotulos-store (listModels, modelDir, listFonts, fontsDir).
 // `anotador` = crearAnotador(<archivo de esta PC>).
+// `apagar` = ids de modelos que el operador confirmó apagar en la web (los que
+//   compararConLaWeb mostró). Solo se apaga un modelo que al publicar sigue
+//   activo en la web y sigue sin estar en el catálogo de esta PC.
 // No corta si un modelo o una tipografía falla: sigue con el resto y lo informa.
-async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null) }) {
+async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [] }) {
   const models = store.listModels();
   const fonts = store.listFonts();
+  const aApagar = new Set((apagar || []).map(String));
   const result = {
     total: models.length,
     publicados: 0,
@@ -355,8 +529,15 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
     // Archivos del catálogo que no están en esta PC: lo publicado de eso no se tocó.
     //   [{ tipo: 'modelo', nombre, tamanos: ['chico', ...] } | { tipo: 'tipografía', nombre }]
     faltanArchivos: [],
-    // Publicado en la web pero que no está en el catálogo de esta PC.
-    soloEnLaWeb: [], // [{ tipo: 'modelo' | 'tipografía', nombre, id }]
+    // Modelos activos en la web que el catálogo de esta PC no tiene (§16.4):
+    apagados: [], // [{ id, nombre }] quedaron con activo = false
+    activosSinApagar: [], // [{ id, nombre }] siguen activos (no estaban confirmados, o no se pudo apagar)
+    // Por qué no se apagó lo confirmado: 'errores' | 'faltan' | 'nada' (lo de
+    // esta PC no quedó publicado entero). null = no hubo nada que frenar.
+    sinApagarPorque: null,
+    catalogoVacio: models.length === 0, // sin modelos acá no se apaga nada
+    // Tipografías publicadas en la web que no están en el catálogo de esta PC.
+    soloEnLaWeb: [], // [{ tipo: 'tipografía', nombre, id }]
   };
 
   // Lo que la web tiene publicado ahora. Si no se puede leer, no se publica
@@ -365,8 +546,12 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   const fuentesWeb = new Map((await supabase.listTipografiasRotulos(cfg)).map((f) => [String(f.id), f]));
   // Lo que las tablas nombraban al empezar, más todo lo que esta publicación
   // toque: de eso hoy no se borra nada.
-  const recienModelos = rutasDeModelos(cfg, [...modelosWeb.values()]);
-  const recienFuentes = rutasDeFuentes(cfg, [...fuentesWeb.values()]);
+  const recienModelos = rutasDeModelos([...modelosWeb.values()]);
+  const recienFuentes = rutasDeFuentes([...fuentesWeb.values()]);
+  // Lo que esta publicación sube —o comprueba que es el archivo de esta PC, por
+  // el nombre con su huella—: entra al registro de lo que subió esta app.
+  const propiosModelos = new Set();
+  const propiosFuentes = new Set();
 
   for (let i = 0; i < models.length; i++) {
     const m = models[i];
@@ -397,7 +582,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
 
       // La fila como está AHORA en la web (otra PC pudo publicar mientras tanto).
       const previo = await supabase.getModeloRotulo(cfg, m.id);
-      for (const r of rutasDeModelos(cfg, previo ? [previo] : [])) recienModelos.add(r);
+      for (const r of rutasDeModelos(previo ? [previo] : [])) recienModelos.add(r);
 
       // 1) Lo que cambió, arriba.
       const nuevos = {};
@@ -410,6 +595,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
         a.nombre = `${nombre} (${NOMBRE_TAMANO[t.key]})`;
         archivos.push(a);
         recienModelos.add(t.ruta);
+        propiosModelos.add(t.ruta);
         nuevos[t.key] = { arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null };
       }
       // El tamaño cuyo archivo falta en esta PC queda como está publicado.
@@ -417,7 +603,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
         const publicado = previo?.sizes?.[key];
         if (!publicado) continue;
         nuevos[key] = publicado;
-        const ruta = rutaEnBucket(cfg, BUCKET_MODELOS, publicado.arte_url);
+        const ruta = rutaEnBucket(BUCKET_MODELOS, publicado.arte_url);
         if (ruta && !(await supabase.publicObjectInfo(cfg, BUCKET_MODELOS, ruta)).existe) {
           result.avisos.push(`${nombre} (${NOMBRE_TAMANO[key]}): lo publicado no responde y en esta PC falta el archivo para volver a subirlo.`);
         }
@@ -463,13 +649,14 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       }
       const buf = fs.readFileSync(filePath);
       const previo = await supabase.getTipografiaRotulo(cfg, fnt.id);
-      for (const r of rutasDeFuentes(cfg, previo ? [previo] : [])) recienFuentes.add(r);
+      for (const r of rutasDeFuentes(previo ? [previo] : [])) recienFuentes.add(r);
       const ruta = `${fnt.id}-${huella(buf)}.${ext}`;
       const a = await subirSiCambio(supabase, cfg, {
         bucket: BUCKET_FUENTES, ruta, buf, urlActual: previo?.archivo_url,
         contentType: ext === 'otf' ? 'font/otf' : (ext === 'ttc' ? 'font/collection' : 'font/ttf'),
       });
       recienFuentes.add(ruta);
+      propiosFuentes.add(ruta);
       const row = {
         id: fnt.id,
         familia,
@@ -488,18 +675,42 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   }
 
   // --- Lo que la web tiene publicado y NO está en el catálogo de esta PC ---
-  // No se despublica ni se le cambia nada: solo se pasan sus archivos a caché
-  // largo (mismo contenido, nombre nuevo), y se avisa que está.
+  // Un modelo así, si está ACTIVO, el cliente lo puede pedir y el pedido falla
+  // al armarse: se apaga (activo = false) si el operador lo confirmó. La fila
+  // no se borra. Además sus archivos pasan a caché largo (mismo contenido,
+  // nombre nuevo), como siempre.
+  // El catálogo se vuelve a leer acá: un modelo que entró mientras se publicaba
+  // (otra PC, en la carpeta compartida) ya no es "uno que esta PC no tiene".
   const idsModelos = new Set(models.map((m) => String(m.id)));
+  try { for (const m of store.listModels()) idsModelos.add(String(m.id)); } catch (_) { /* queda la lista del principio */ }
+  // Y solo se apaga si TODO lo de esta PC quedó publicado: si el catálogo nuevo
+  // no llegó a la web (falló una subida, falta un archivo), apagar los de antes
+  // dejaría la web sin modelos. Se apaga en la publicación que salga entera.
+  const publicacionEntera = result.publicados > 0 && result.errores.length === 0
+    && !result.faltanArchivos.some((f) => f.tipo === 'modelo');
+  const porQueNo = result.errores.length ? 'errores' : (result.faltanArchivos.some((f) => f.tipo === 'modelo') ? 'faltan' : 'nada');
+  let frenados = 0;
   for (const [id, filaVieja] of modelosWeb) {
     if (idsModelos.has(id)) continue;
-    const item = { tipo: 'modelo', nombre: filaVieja.nombre || id, id };
-    result.soloEnLaWeb.push(item);
+    let nombre = filaVieja.nombre || id;
     try {
       const filaWeb = await supabase.getModeloRotulo(cfg, id); // como está ahora
-      if (!filaWeb) { result.soloEnLaWeb.pop(); continue; } // ya lo quitaron de la web
-      item.nombre = filaWeb.nombre || id;
-      for (const r of rutasDeModelos(cfg, [filaWeb])) recienModelos.add(r);
+      if (!filaWeb) continue; // ya lo quitaron de la web
+      nombre = filaWeb.nombre || id;
+      if (filaWeb.activo !== false) {
+        let apagado = false;
+        if (aApagar.has(id) && models.length > 0 && !publicacionEntera) frenados += 1;
+        if (aApagar.has(id) && models.length > 0 && publicacionEntera) {
+          try {
+            await supabase.apagarModeloRotulo(cfg, id);
+            apagado = true;
+          } catch (e) {
+            result.errores.push({ nombre: `${nombre} (no se pudo apagar en la web)`, error: e.message });
+          }
+        }
+        (apagado ? result.apagados : result.activosSinApagar).push({ id, nombre });
+      }
+      for (const r of rutasDeModelos([filaWeb])) recienModelos.add(r);
       const sizes = { ...(filaWeb.sizes || {}) };
       const renovados = [];
       const hechos = [];
@@ -511,11 +722,12 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
           nombreNuevo: (h, ext) => `${id}/${key}-${h}.${ext}`,
         });
         if (x.estado === 'ajena') continue;
-        hechos.push({ nombre: `${item.nombre} (${NOMBRE_TAMANO[key] || key})`, r: x.r });
+        hechos.push({ nombre: `${nombre} (${NOMBRE_TAMANO[key] || key})`, r: x.r });
         if (x.estado === 'renovada' && x.url !== s.arte_url) {
           sizes[key] = { ...s, arte_url: x.url };
           renovados.push(x.r);
           recienModelos.add(x.r.ruta);
+          propiosModelos.add(x.r.ruta);
         }
       }
       if (renovados.length) {
@@ -524,9 +736,13 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       }
       for (const h of hechos) anotar(result, h.nombre, h.r);
     } catch (e) {
-      result.errores.push({ nombre: `${item.nombre} (está en la web, no en esta PC)`, error: e.message });
+      result.errores.push({ nombre: `${nombre} (está en la web, no en esta PC)`, error: e.message });
     }
   }
+  if (frenados > 0) result.sinApagarPorque = porQueNo; // lo pasa a palabras resumenPublicacion
+  const porNombre = (a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true });
+  result.apagados.sort(porNombre);
+  result.activosSinApagar.sort(porNombre);
   const idsFuentes = new Set(fonts.map((f) => String(f.id)));
   for (const [id, filaVieja] of fuentesWeb) {
     if (idsFuentes.has(id)) continue;
@@ -536,7 +752,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       const filaWeb = await supabase.getTipografiaRotulo(cfg, id);
       if (!filaWeb) { result.soloEnLaWeb.pop(); continue; }
       item.nombre = filaWeb.familia || id;
-      for (const r of rutasDeFuentes(cfg, [filaWeb])) recienFuentes.add(r);
+      for (const r of rutasDeFuentes([filaWeb])) recienFuentes.add(r);
       const x = await renovarArchivo(supabase, cfg, {
         bucket: BUCKET_FUENTES,
         urlActual: filaWeb.archivo_url,
@@ -546,6 +762,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       if (x.estado === 'ajena') continue;
       if (x.estado === 'renovada' && x.url !== filaWeb.archivo_url) {
         recienFuentes.add(x.r.ruta);
+        propiosFuentes.add(x.r.ruta);
         await comprobarArchivos(supabase, cfg, [x.r]);
         await supabase.cambiarDireccionRotulo(cfg, 'tipografias_rotulos', id, { archivo_url: x.url });
       }
@@ -555,57 +772,57 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
     }
   }
 
-  // --- Limpieza: los archivos que las tablas dejaron de nombrar hace más de un día ---
+  // --- Limpieza: lo que subió esta app y las tablas dejaron de nombrar hace más de un día ---
   const limpiezas = [
     await limpiarBucket({
-      supabase, cfg, anotador, bucket: BUCKET_MODELOS, recien: recienModelos,
-      ids: new Set([...idsModelos, ...modelosWeb.keys()]),
-      nombradas: async () => {
-        const filas = await supabase.listModelosRotulos(cfg);
-        return { rutas: rutasDeModelos(cfg, filas), ids: filas.map((f) => f.id) };
-      },
+      supabase, cfg, anotador, bucket: BUCKET_MODELOS, recien: recienModelos, subidos: propiosModelos,
+      nombradas: () => usoDeRotulos(supabase, cfg, BUCKET_MODELOS),
     }),
     await limpiarBucket({
-      supabase, cfg, anotador, bucket: BUCKET_FUENTES, recien: recienFuentes,
-      ids: new Set([...idsFuentes, ...fuentesWeb.keys()]),
-      nombradas: async () => {
-        const filas = await supabase.listTipografiasRotulos(cfg);
-        return { rutas: rutasDeFuentes(cfg, filas), ids: filas.map((f) => f.id) };
-      },
+      supabase, cfg, anotador, bucket: BUCKET_FUENTES, recien: recienFuentes, subidos: propiosFuentes,
+      nombradas: () => usoDeRotulos(supabase, cfg, BUCKET_FUENTES),
     }),
   ];
   for (const l of limpiezas) {
     result.archivosBorrados += l.borrados;
     result.archivosEnEspera += l.enEspera;
-    if (l.aviso) result.avisos.push(l.aviso);
+    if (l.aviso && !result.avisos.includes(l.aviso)) result.avisos.push(l.aviso);
   }
 
   return result;
 }
 
-// Saca de la web un modelo que NO está en el catálogo de esta PC: borra su fila
-// del catálogo online. Sus archivos no se borran ahora (alguien puede tener la
-// web abierta): quedan anotados y se van con la limpieza, pasado un día.
-// → { nombre, yaNoEstaba, archivosEnEspera, aviso }
-async function quitarModeloDeLaWeb({ supabase, cfg, store, anotador = crearAnotador(null), id }) {
-  const mid = String(id || '').trim();
-  if (!mid) throw new Error('Falta decir qué modelo.');
-  if (store.listModels().some((m) => String(m.id) === mid)) {
-    throw new Error('Ese modelo está en el catálogo de esta PC. Para sacarlo de la web, primero borralo del catálogo.');
-  }
-  const fila = await supabase.getModeloRotulo(cfg, mid);
-  if (!fila) return { nombre: mid, yaNoEstaba: true, archivosEnEspera: 0, aviso: '' };
-  await supabase.deleteModeloRotulo(cfg, mid);
-  const lim = await limpiarBucket({
-    supabase, cfg, anotador, bucket: BUCKET_MODELOS,
-    recien: rutasDeModelos(cfg, [fila]),
-    ids: new Set([mid]),
-    nombradas: async () => {
-      const filas = await supabase.listModelosRotulos(cfg);
-      return { rutas: rutasDeModelos(cfg, filas), ids: filas.map((f) => f.id) };
-    },
-  });
-  return { nombre: fila.nombre || mid, yaNoEstaba: false, archivosEnEspera: lim.enEspera, aviso: lim.aviso };
+// ANTES de publicar: qué modelos tiene ACTIVOS la web que el catálogo de esta PC
+// no tiene. Son los que la publicación va a apagar si el operador confirma.
+// Solo lee. → { enCatalogo, activosEnLaWeb, seApagan: [{ id, nombre }], catalogoVacio }
+async function compararConLaWeb({ supabase, cfg, store }) {
+  const models = store.listModels();
+  const ids = new Set(models.map((m) => String(m.id)));
+  const activos = (await supabase.listModelosRotulos(cfg)).filter((f) => f.activo !== false);
+  // Sin modelos en esta PC no se apaga nada (un catálogo que no cargó no puede
+  // dejar la web sin modelos): la lista va vacía, igual que al publicar.
+  const seApagan = models.length === 0 ? [] : activos
+    .filter((f) => !ids.has(String(f.id)))
+    .map((f) => ({ id: String(f.id), nombre: String(f.nombre || f.id) }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
+  return { enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, catalogoVacio: models.length === 0 };
+}
+
+// Pedidos de rótulos SIN ARMAR que usan alguno de esos modelos: para avisar
+// antes de borrar o reemplazar un modelo. Solo lee.
+// → [{ id, modeloId, etiqueta: 'PR-123' | 'sin número todavía', nombre }]
+async function pedidosSinArmar({ supabase, cfg, ids }) {
+  const buscados = new Set((ids || []).map(String).filter(Boolean));
+  if (buscados.size === 0) return [];
+  const filas = await supabase.listRotulosSinArmar(cfg);
+  return filas
+    .filter((f) => buscados.has(String(f.modelo_id)))
+    .map((f) => ({
+      id: f.id,
+      modeloId: String(f.modelo_id),
+      etiqueta: f.numero_presupuesto != null ? `PR-${f.numero_presupuesto}` : 'sin número todavía',
+      nombre: String(f.nombre || '').replace(/\s+/g, ' ').trim(),
+    }));
 }
 
 // ¿El archivo (suelto en la raíz del bucket) es de este id? `<id>.<ext>` (nombre
@@ -619,22 +836,20 @@ function esDeEste(id, ruta) {
 
 // ---- Mazos de /busca2: la imagen de vista previa ----
 
-// La limpieza del bucket de mazos (misma regla del día).
-function limpiarMazos({ supabase, cfg, anotador, recien = [], ids = [] }) {
+// La limpieza del bucket de mazos (misma regla). A este bucket también sube
+// imágenes el panel de la web: esas no están en el registro y no se tocan.
+function limpiarMazos({ supabase, cfg, anotador, recien = [], subidos = [] }) {
   return limpiarBucket({
     supabase, cfg, anotador, bucket: BUCKET_MAZOS,
     recien: new Set([...recien].filter(Boolean)),
-    ids: new Set([...ids].map(String)),
-    nombradas: async () => {
-      const filas = await supabase.listMazosBusca2(cfg);
-      return { rutas: rutasDeMazos(cfg, filas), ids: filas.map((f) => f.id) };
-    },
+    subidos: [...subidos].filter(Boolean),
+    nombradas: () => usoDeMazos(supabase, cfg),
   });
 }
 
 // Publica la ficha de un mazo con su imagen. `fila` = la ficha SIN preview_path.
 // Mismo orden: imagen nueva arriba → se la pide → ficha. La imagen anterior
-// queda arriba un día más (limpieza).
+// queda arriba un día más (limpieza), si la había subido esta app.
 async function publicarMazo({ supabase, cfg, fila, buf, anotador = crearAnotador(null) }) {
   const id = String(fila.id);
   const previo = await supabase.getMazoBusca2(cfg, id); // null = mazo nuevo
@@ -645,53 +860,55 @@ async function publicarMazo({ supabase, cfg, fila, buf, anotador = crearAnotador
   await comprobarArchivos(supabase, cfg, [a]);
   await supabase.upsertMazosBusca2(cfg, [{ ...fila, preview_path: a.url }]);
   const limpieza = await limpiarMazos({
-    supabase, cfg, anotador, ids: [id],
-    recien: [ruta, rutaEnBucket(cfg, BUCKET_MAZOS, previo?.preview_path)],
+    supabase, cfg, anotador, subidos: [ruta],
+    recien: [ruta, rutaEnBucket(BUCKET_MAZOS, previo?.preview_path)],
   });
   return { previewUrl: a.url, subido: a.subido, cacheControl: a.cacheControl, cacheLargo: a.cacheLargo, limpieza };
 }
 
-// Borra un mazo de la web: se va la ficha. Su imagen (la que nombraba la ficha,
-// y la del nombre viejo por si quedó) NO se borra ahora: la web guarda la lista
-// unos minutos y la seguiría pidiendo. Se va con la limpieza, pasado un día.
+// Borra un mazo de la web: se va la ficha. Su imagen NO se borra ahora: la web
+// guarda la lista unos minutos y la seguiría pidiendo. Se va con la limpieza,
+// pasado un día, si la había subido esta app.
 async function borrarMazo({ supabase, cfg, id, anotador = crearAnotador(null) }) {
   const mazoId = String(id);
   let previo = null;
   try { previo = await supabase.getMazoBusca2(cfg, mazoId); } catch (_) { /* se borra igual */ }
   await supabase.deleteMazoBusca2(cfg, mazoId);
   const limpieza = await limpiarMazos({
-    supabase, cfg, anotador, ids: [mazoId],
-    recien: [`${mazoId}.png`, rutaEnBucket(cfg, BUCKET_MAZOS, previo?.preview_path)],
+    supabase, cfg, anotador,
+    recien: [rutaEnBucket(BUCKET_MAZOS, previo?.preview_path)],
   });
   return { limpieza };
 }
 
 // ¿Cuántas fichas tienen la imagen publicada a la vieja (sin caché)? Solo mira
 // los nombres: las que no son de nuestro bucket no cuentan.
-function mazosSinCache(cfg, filas) {
+function mazosSinCache(filas) {
   return (filas || []).filter((f) => {
-    const ruta = rutaEnBucket(cfg, BUCKET_MAZOS, f?.preview_path);
+    const ruta = rutaEnBucket(BUCKET_MAZOS, f?.preview_path);
     return !!ruta && !tieneHuella(ruta);
   }).length;
 }
 
 // Pasa a caché largo las imágenes de mazos YA publicadas a la vieja: baja cada
 // una, la vuelve a subir con nombre nuevo y caché, y cambia la ficha. La vieja
-// queda arriba un día más (limpieza). Lo dispara el operador con un botón.
+// queda arriba: no se puede saber quién la subió, así que no se borra sola. Lo
+// dispara el operador con un botón.
 async function renovarMazos({ supabase, cfg, anotador = crearAnotador(null) }) {
   const filas = await supabase.listMazosBusca2(cfg);
   const result = {
     total: filas.length, renovadas: 0, yaEstaban: 0, ajenas: 0, errores: [], cacheControl: '', sinCacheLargo: [],
     archivosBorrados: 0, archivosEnEspera: 0, aviso: '',
   };
-  const recien = rutasDeMazos(cfg, filas);
+  const recien = rutasDeMazos(filas);
+  const subidos = new Set();
   for (const f of filas) {
     const id = String(f.id);
     try {
       // La ficha como está ahora (otra PC pudo volver a publicarla).
       const ahora = await supabase.getMazoBusca2(cfg, id);
       if (!ahora) continue; // la borraron mientras tanto
-      const viejaAhora = rutaEnBucket(cfg, BUCKET_MAZOS, ahora.preview_path);
+      const viejaAhora = rutaEnBucket(BUCKET_MAZOS, ahora.preview_path);
       if (viejaAhora) recien.add(viejaAhora);
       const x = await renovarArchivo(supabase, cfg, {
         bucket: BUCKET_MAZOS,
@@ -703,6 +920,7 @@ async function renovarMazos({ supabase, cfg, anotador = crearAnotador(null) }) {
       if (x.estado === 'ya') { result.yaEstaban += 1; continue; }
       if (x.url !== ahora.preview_path) {
         recien.add(x.r.ruta);
+        subidos.add(x.r.ruta);
         await comprobarArchivos(supabase, cfg, [x.r]);
         await supabase.patchMazoBusca2(cfg, id, { preview_path: x.url });
       }
@@ -713,7 +931,7 @@ async function renovarMazos({ supabase, cfg, anotador = crearAnotador(null) }) {
       result.errores.push({ nombre: f.nombre || id, error: e.message });
     }
   }
-  const lim = await limpiarMazos({ supabase, cfg, anotador, recien, ids: filas.map((f) => f.id) });
+  const lim = await limpiarMazos({ supabase, cfg, anotador, recien, subidos });
   result.archivosBorrados = lim.borrados;
   result.archivosEnEspera = lim.enEspera;
   result.aviso = lim.aviso;
@@ -733,10 +951,16 @@ module.exports = {
   comprobarArchivos,
   asegurarArchivo,
   renovarArchivo,
+  leerDireccion,
+  usoDe,
+  usoDeRotulos,
+  usoDeMazos,
+  claveProyecto,
   crearAnotador,
   limpiarBucket,
   publicarRotulos,
-  quitarModeloDeLaWeb,
+  compararConLaWeb,
+  pedidosSinArmar,
   publicarMazo,
   borrarMazo,
   mazosSinCache,

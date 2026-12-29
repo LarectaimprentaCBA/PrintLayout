@@ -15,7 +15,10 @@
 //     trae `updated_at` y `version`, que cambian al volver a subirlo (y
 //     `created_at` no). `prefix` es obligatorio.
 //   - Toda respuesta trae la cabecera `Date` (la hora del servidor).
-//   - Tablas (GET / POST con merge-duplicates / PATCH / DELETE por id).
+//   - Tablas (GET / POST con merge-duplicates / PATCH / DELETE por id). El GET
+//     corta en `estado.maxFilas` filas por respuesta (1.000, como Supabase),
+//     atiende `limit` / `offset` y, si se lo piden (`Prefer: count=exact`),
+//     informa el total en `Content-Range`. `estado.sinTotal` lo calla.
 //
 // El RELOJ es de mentira si se le pone hora (`estado.ahora`, `avanzar`): así se
 // prueba "pasó más de un día" sin esperar. Y `cuando(...)` deja meter lo que
@@ -27,7 +30,10 @@
 
 const http = require('node:http');
 
-const TABLAS = ['modelos_rotulos', 'tipografias_rotulos', 'mazos_busca2'];
+const TABLAS = ['modelos_rotulos', 'tipografias_rotulos', 'mazos_busca2', 'pedido_rotulo', 'fuentes_fotos'];
+// Dirección pública de un archivo, escrita de cualquier manera (otro dominio,
+// mayúsculas, http): lo que importa es la forma.
+const FORMA_PUBLICA = /\/storage\/v1\/object\/public\/([^/?#]+)\/([^?#]+)/i;
 
 function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   const objetos = new Map(); // '<bucket>/<ruta>' → { buf, contentType, cacheControl }
@@ -35,8 +41,9 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   const registro = []; // todo lo pedido, en orden
   const roturas = []; // veces que una fila nombró un archivo inexistente
   let fallas = []; // fallas a pedido: { metodo, ruta: RegExp, status, veces, saltear, si }
-  let trampas = []; // cosas que pasan "en el medio": { metodo, ruta, si, veces, hacer }
-  const estado = { url: '', ignorarCache: false, ahora: null };
+  let trampas = []; // cosas que pasan "en el medio": { metodo, ruta, si, veces, saltear, hacer }
+  // sinTabla: nombres de tablas que "no existen" (contesta 404 PGRST205, como Supabase).
+  const estado = { url: '', ignorarCache: false, ahora: null, maxFilas: 1000, sinTotal: false, sinTabla: [] };
   let serie = 0;
 
   // La hora del servidor: la de mentira si se puso, si no la de verdad.
@@ -55,17 +62,20 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   function urlsDe(tabla, fila) {
     if (tabla === 'modelos_rotulos') return Object.values(fila.sizes || {}).map((s) => s && s.arte_url);
     if (tabla === 'tipografias_rotulos') return [fila.archivo_url];
-    return [fila.preview_path];
+    if (tabla === 'mazos_busca2') return [fila.preview_path];
+    if (tabla === 'fuentes_fotos') return [fila.archivo_url];
+    return [];
   }
 
   // La regla: la tabla nunca nombra un archivo que no existe.
   function revisar(despuesDe) {
-    const base = `${estado.url}/storage/v1/object/public/`;
     for (const t of TABLAS) {
       for (const fila of tablas[t].values()) {
         for (const u of urlsDe(t, fila)) {
-          if (typeof u !== 'string' || !u.startsWith(base)) continue; // de otro lado: no es nuestro
-          const clave2 = decodeURIComponent(u.slice(base.length));
+          const m = typeof u === 'string' ? FORMA_PUBLICA.exec(u) : null;
+          if (!m) continue; // no es un archivo de un bucket
+          let clave2;
+          try { clave2 = `${m[1]}/${decodeURIComponent(m[2])}`; } catch (_) { continue; }
           if (!objetos.has(clave2)) roturas.push(`${t}/${fila.id} nombra ${clave2}, que no existe (después de: ${despuesDe})`);
         }
       }
@@ -101,6 +111,7 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
 
     // ¿Pasa algo "en el medio" justo antes de atender este pedido? (otra PC)
     for (const t of trampas.filter(coincide)) {
+      if (t.saltear > 0) { t.saltear -= 1; continue; }
       t.veces -= 1;
       registro.push({ op: 'otra-pc', metodo: req.method, camino });
       await t.hacer();
@@ -209,6 +220,10 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
 
     // ---- Tablas ----
     m = /^\/rest\/v1\/([a-z0-9_]+)$/.exec(camino);
+    if (m && estado.sinTabla.includes(m[1])) {
+      registro.push({ op: 'sin-tabla', tabla: m[1] });
+      return responder(res, 404, { code: 'PGRST205', details: null, hint: null, message: `Could not find the table 'public.${m[1]}' in the schema cache` });
+    }
     if (m && tablas[m[1]]) {
       const nombre = m[1];
       const t = tablas[nombre];
@@ -217,9 +232,21 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       if (req.method === 'GET') {
         let filas = [...t.values()];
         if (id != null) filas = filas.filter((x) => String(x.id) === id);
-        if ((u.searchParams.get('order') || '').startsWith('orden')) filas.sort((a, b) => (a.orden || 0) - (b.orden || 0));
-        registro.push({ op: 'leer', tabla: nombre, id });
-        return responder(res, 200, JSON.parse(JSON.stringify(filas)));
+        if (u.searchParams.get('procesado_printlayout') === 'is.false') filas = filas.filter((x) => x.procesado_printlayout === false);
+        const orden = u.searchParams.get('order') || '';
+        const porId = (a, b) => (String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0));
+        if (orden.startsWith('orden')) filas.sort((a, b) => ((a.orden || 0) - (b.orden || 0)) || porId(a, b));
+        else if (orden.startsWith('id')) filas.sort(porId);
+        const total = filas.length;
+        const desde = Number(u.searchParams.get('offset')) || 0;
+        const pedidas = Number(u.searchParams.get('limit')) || Infinity;
+        const pagina = filas.slice(desde, desde + Math.min(pedidas, estado.maxFilas));
+        registro.push({ op: 'leer', tabla: nombre, id, desde, filas: pagina.length });
+        const h = {};
+        if (!estado.sinTotal && /count=exact/.test(req.headers.prefer || '')) {
+          h['content-range'] = pagina.length ? `${desde}-${desde + pagina.length - 1}/${total}` : `*/${total}`;
+        }
+        return responder(res, 200, JSON.parse(JSON.stringify(pagina)), h);
       }
       if (req.method === 'POST') {
         if (!/resolution=merge-duplicates/.test(req.headers.prefer || '')) return responder(res, 409, { message: 'duplicate key' });
@@ -284,7 +311,8 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     fallar: ({ metodo = null, ruta, status = 500, veces = 1, saltear = 0, si = null }) => { fallas.push({ metodo, ruta, status, veces, saltear, si }); },
     sinFallas: () => { fallas = []; trampas = []; },
     // Justo ANTES de atender ese pedido corre `hacer` (lo que haría otra PC en el medio).
-    cuando: ({ metodo = null, ruta, si = null, veces = 1 }, hacer) => { trampas.push({ metodo, ruta, si, veces, hacer }); },
+    //   saltear = deja pasar sin hacer nada las primeras N veces que llegue.
+    cuando: ({ metodo = null, ruta, si = null, veces = 1, saltear = 0 }, hacer) => { trampas.push({ metodo, ruta, si, veces, saltear, hacer }); },
     limpiarRegistro: () => { registro.length = 0; },
     archivosDe: (bucket) => [...objetos.keys()].filter((k) => k.startsWith(`${bucket}/`)).map((k) => k.slice(bucket.length + 1)).sort(),
   };

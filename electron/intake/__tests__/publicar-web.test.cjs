@@ -27,8 +27,21 @@
 //   H) piezas sueltas (huella, direcciones, max-age, listado, anotador);
 //   I) lo que está en la web pero no en el catálogo de esta PC;
 //   J) la limpieza, caso por caso;
-//   K) dos PC publicando a la vez;
-//   L) quitar de la web un modelo que ya no está en el catálogo.
+//   K) dos PC publicando a la vez.
+//
+// Y la orden del 29/12/2026 ("que publicar no pueda romper nada"):
+//   PUNTO 1a  qué archivo nombra una dirección se saca de su FORMA, no del
+//             dominio escrito en la configuración.            → N1, H
+//   PUNTO 1b  una dirección de la tabla que no se entiende: esa pasada no
+//             borra nada y lo dice.                            → N2, G9
+//   PUNTO 1c  la limpieza solo borra lo que ESTA APP subió (su registro).
+//                                                → A2, F1, G3, G6, G7, J1, K2
+//   PUNTO 1d  la tabla se vuelve a leer justo antes de borrar, y entera aunque
+//             pase de 1.000 filas.                             → C, D8, J7, O
+//   PUNTO 2b  un modelo activo en la web que esta PC no tiene se apaga al
+//             publicar, confirmado; la fila no se borra.       → I, L
+//   PUNTO 2c  pedidos sin armar que usan un modelo.            → M
+//   (2a, la casilla sin tildar, y los textos: src/lib/__tests__/rotulosAvisosModelos.test.mjs)
 //
 // Correr:  node electron/intake/__tests__/publicar-web.test.cjs
 
@@ -130,7 +143,7 @@ function urlsDeLasTablas(falso) {
   for (const f of falso.tablas.modelos_rotulos.values()) for (const s of Object.values(f.sizes || {})) urls.push(s.arte_url);
   for (const f of falso.tablas.tipografias_rotulos.values()) urls.push(f.archivo_url);
   for (const f of falso.tablas.mazos_busca2.values()) urls.push(f.preview_path);
-  return urls.filter((u) => typeof u === 'string' && u.startsWith(falso.url));
+  return urls.filter((u) => typeof u === 'string' && /\/storage\/v1\/object\/public\//i.test(u));
 }
 async function direccionesDeLasTablas(falso) {
   const out = [];
@@ -139,11 +152,12 @@ async function direccionesDeLasTablas(falso) {
 }
 // Los archivos de un bucket que ninguna tabla nombra.
 function sueltos(falso, bucket) {
-  const base = `${falso.url}/storage/v1/object/public/${bucket}/`;
-  const nombrados = new Set(urlsDeLasTablas(falso).filter((u) => u.startsWith(base)).map((u) => decodeURIComponent(u.slice(base.length))));
+  const nombrados = new Set(urlsDeLasTablas(falso).map((u) => pw.rutaEnBucket(bucket, u)).filter(Boolean));
   return falso.archivosDe(bucket).filter((n) => !nombrados.has(n));
 }
-const rutaDe = (falso, bucket, url) => decodeURIComponent(String(url).slice(`${falso.url}/storage/v1/object/public/${bucket}/`.length));
+const rutaDe = (falso, bucket, url) => pw.rutaEnBucket(bucket, url);
+// Lo que el registro de una PC tiene esperando su día, en un bucket.
+const esperando = (anot, cfg, bucket) => Object.entries(anot.leer(cfg, bucket)).filter(([, e]) => Number.isFinite(e.visto)).map(([k]) => k).sort();
 
 // Un "mundo": un Supabase de mentira nuevo, con su reloj, y el anotador de la PC.
 const mundos = [];
@@ -159,7 +173,7 @@ async function mundo(nombre) {
   const anot = anotadorDe('pc-a');
   const m = {
     falso, url, cfg, anot, anotadorDe, archivoDe,
-    publicar: (cat, a = anot) => pw.publicarRotulos({ supabase, cfg, store: cat.store, anotador: a }),
+    publicar: (cat, a = anot, extra = {}) => pw.publicarRotulos({ supabase, cfg, store: cat.store, anotador: a, ...extra }),
   };
   mundos.push(m);
   return m;
@@ -171,7 +185,7 @@ async function main() {
   // ================================================================ A … F
   const m1 = await mundo('m1');
   {
-    const { falso, cfg, url, publicar } = m1;
+    const { falso, cfg, url, publicar, anot } = m1;
 
     // -------------------------------------------------------------- A
     console.log('\nA) Lo ya publicado a la vieja pasa a caché de un año, y lo viejo NO se borra ese día');
@@ -187,7 +201,8 @@ async function main() {
     const regA = falso.registro.slice(); // lo que pidió la publicación (y nada más)
     igual([r.total, r.publicados, r.fuentesTotal, r.fuentesPublicadas], [2, 2, 2, 2], 'se publican los 2 modelos y las 2 tipografías');
     igual([r.errores, r.fuentesErrores, r.saltados, r.avisos, r.sinCacheLargo, r.faltanArchivos], [[], [], [], [], [], []], 'sin errores, sin avisos');
-    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [7, 0, 0, 7], '7 subidos, 0 sin cambios, 0 borrados, 7 viejos esperando su día');
+    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [7, 0, 0, 0], '7 subidos, 0 sin cambios, 0 borrados; los 7 de antes no esperan nada (no los subió esta app)');
+    igual([Object.keys(anot.leer(cfg, 'rotulos-modelos')).length, Object.keys(anot.leer(cfg, 'rotulos-fuentes')).length, esperando(anot, cfg, 'rotulos-modelos')], [5, 2, []], 'PUNTO 1c: al registro de esta PC entran los 7 archivos que subió (y solo esos)');
     ok(r.cacheControl === UN_ANIO, `el resumen trae la cabecera que devolvió la web: "${r.cacheControl}"`);
 
     const subs = subidas(falso);
@@ -238,27 +253,19 @@ async function main() {
     igual([fy.familia, fy.ext, fy.orden, fy.activo], ['Lobster', 'otf', 7, true], 'fila de la tipografía correcta');
     ok(fy.archivo_url === falso.publica('rotulos-fuentes', `font_y-${pw.huella(fs.readFileSync(cat.archivo('fonts', 'font_y.otf')))}.otf`), 'la dirección lleva la huella del contenido');
 
-    console.log('\nA2) CASO 1: lo viejo se borra en una publicación de MÁS DE UN DÍA después');
-    falso.avanzar(23 * HORA);
-    falso.limpiarRegistro();
-    r = await publicar(cat);
-    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [0, 7, 0, 7], 'a las 23 horas: no se borra nada, siguen esperando los 7');
-    igual([borrados(falso), await estados(antes.map((x) => x.url))], [[], Array(7).fill(200)], 'y las direcciones de antes siguen respondiendo');
-    falso.avanzar(2 * HORA);
-    falso.limpiarRegistro();
-    r = await publicar(cat);
-    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [0, 7, 7, 0], 'a las 25 horas: se borran los 7 viejos');
-    igual(borrados(falso).slice().sort(), nombresViejos, 'exactamente los 7 que las tablas habían dejado de nombrar');
-    igual(await estados(antes.map((x) => x.url)), Array(7).fill(400), 'las direcciones de antes ya no están');
-    igual([falso.archivosDe('rotulos-modelos').length, falso.archivosDe('rotulos-fuentes').length], [5, 2], 'en los buckets queda exactamente lo que nombran las tablas');
-    {
-      const iB = pos(falso, (x) => x.op === 'borrar' && x.bucket === 'rotulos-modelos');
-      const ultTabla = Math.max(...todos(falso, (x) => x.op === 'tabla'));
-      const previa = falso.registro[iB - 1];
-      ok(ultTabla < iB, 'la limpieza va al final, después de escribir todas las filas');
-      ok(previa.op === 'leer' && previa.tabla === 'modelos_rotulos' && previa.id === null, 'y lo último antes de borrar es volver a leer la tabla');
+    console.log('\nA2) PUNTO 1c: lo publicado a la vieja no está en el registro de esta PC: no se borra solo');
+    for (let i = 0; i < 2; i++) {
+      falso.avanzar(25 * HORA);
+      falso.limpiarRegistro();
+      r = await publicar(cat);
+      igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera, borrados(falso)], [0, 7, 0, 0, []], `${i + 1} día(s) después: no sube nada y no borra nada`);
     }
+    igual(await estados(antes.map((x) => x.url)), Array(7).fill(200), 'las 7 direcciones de antes siguen ahí: nadie puede probar que las subió esta app');
+    igual([falso.archivosDe('rotulos-modelos').length, falso.archivosDe('rotulos-fuentes').length], [10, 4], 'arriba siguen los nuevos y los viejos');
     igual([r.avisos, falso.roturas], [[], []], 'sin avisos, sin roturas');
+    // (El caso real de la PC que ya corrió la 0.1.250, que sí los tiene anotados, está en J1.)
+    for (const n of nombresViejos) falso.objetos.delete(`${n.startsWith('font_') ? 'rotulos-fuentes' : 'rotulos-modelos'}/${n}`);
+    igual([falso.archivosDe('rotulos-modelos').length, falso.archivosDe('rotulos-fuentes').length], [5, 2], '(los saca el test a mano para seguir: queda lo que nombran las tablas)');
 
     // -------------------------------------------------------------- B
     console.log('\nB) Publicar de nuevo sin cambios no sube nada (pero comprueba cada archivo)');
@@ -299,6 +306,15 @@ async function main() {
     r = await publicar(cat);
     igual([r.archivosSubidos, r.archivosBorrados, r.archivosEnEspera], [0, 2, 0], 'pasado el día: la publicación siguiente borra esos 2');
     igual(await estados([urlViejaArte, urlViejaFuente]), [400, 400], 'los viejos ya no están');
+    {
+      const iB = pos(falso, (x) => x.op === 'borrar' && x.bucket === 'rotulos-modelos');
+      const ultTabla = Math.max(...todos(falso, (x) => x.op === 'tabla'));
+      const previas = falso.registro.slice(iB - 3, iB);
+      ok(ultTabla < iB, 'la limpieza va al final, después de escribir todas las filas');
+      igual(previas.map((x) => [x.op, x.tabla, x.id]), [['leer', 'modelos_rotulos', null], ['leer', 'tipografias_rotulos', null], ['leer', 'fuentes_fotos', null]], 'PUNTO 1d: lo último antes de borrar es volver a leer las tablas (modelos, tipografías y letras de fotos)');
+      const lecturas = todos(falso, (x) => x.op === 'leer' && x.tabla === 'modelos_rotulos' && x.id === null);
+      ok(lecturas.filter((i) => i > ultTabla && i < iB).length === 2, 'PUNTO 1d: la tabla se lee al clasificar y OTRA VEZ justo antes del borrado');
+    }
     igual([falso.archivosDe('rotulos-modelos').length, falso.archivosDe('rotulos-fuentes').length, falso.roturas], [5, 2, []], 'no quedó ningún archivo de más; sin roturas');
 
     // -------------------------------------------------------------- D
@@ -371,8 +387,14 @@ async function main() {
     falso.limpiarRegistro();
     falso.fallar({ metodo: 'GET', ruta: /\/rest\/v1\/modelos_rotulos$/, si: (u) => !u.searchParams.has('id'), saltear: 1 });
     r = await publicar(cat);
-    ok(r.publicados === 2 && r.avisos.length === 1 && /No se pudieron revisar/.test(r.avisos[0]), 'no se puede volver a leer la tabla antes de borrar: avisa');
+    ok(r.publicados === 2 && r.avisos.length === 1 && /No se pudieron revisar/.test(r.avisos[0]), 'no se puede leer la tabla para saber qué está en uso: avisa');
     igual(borrados(falso), [], 'y no borra nada (sin saber qué está en uso, no se borra)');
+    // D8: ya tiene elegido qué borrar y falla la relectura de JUSTO ANTES de borrar.
+    falso.limpiarRegistro();
+    falso.fallar({ metodo: 'GET', ruta: /\/rest\/v1\/modelos_rotulos$/, si: (u) => !u.searchParams.has('id'), saltear: 2 });
+    r = await publicar(cat);
+    ok(r.publicados === 2 && r.avisos.length === 1 && /No se pudieron revisar/.test(r.avisos[0]), 'PUNTO 1d: no se puede volver a leer la tabla justo antes de borrar: avisa');
+    igual(borrados(falso), [], 'PUNTO 1d: y no borra nada');
     r = await publicar(cat);
     igual([r.archivosBorrados, r.archivosEnEspera, r.avisos], [1, 0, []], 'la publicación siguiente lo borra');
 
@@ -400,6 +422,8 @@ async function main() {
       ['rotulos-modelos', 'de-otro/grande.png'], // con forma de los nuestros, de un modelo que nadie conoce
       ['rotulos-modelos', 'rot_a/viejos/grande.png'], // más adentro
       ['rotulos-fuentes', 'Pacifico.ttf'], // una tipografía que no es de ninguna fila
+      ['rotulos-modelos', 'rot_a/grande-0123456789ab.png'], // con huella y de un modelo conocido, pero NO lo subió esta app
+      ['rotulos-fuentes', 'font_x-0123456789ab.ttf'], // ídem, tipografía
     ];
     const urlAjeno = ajenos.map(([b, n]) => falso.ponerArchivo(b, n, arte(`ajeno ${n}`), 'image/png'))[0];
     const filaRara = copia(falso.tablas.modelos_rotulos.get('rot_a'));
@@ -411,7 +435,8 @@ async function main() {
     igual(r.errores, [], 'publica sin error');
     for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); r = await publicar(cat); }
     ok(ajenos.every(([b, n]) => falso.objetos.has(`${b}/${n}`)), 'pasados dos días y dos publicaciones, lo ajeno sigue ahí');
-    ok(!borrados(falso).some((p) => /otra-web|extra|logo|de-otro|viejos|Pacifico/.test(p)), 'y nunca se intentó borrar');
+    ok(!borrados(falso).some((p) => /otra-web|extra|logo|de-otro|viejos|Pacifico|0123456789ab/.test(p)), 'y nunca se intentó borrar');
+    ok(falso.objetos.has('rotulos-modelos/rot_a/grande-0123456789ab.png'), 'PUNTO 1c: ni el que tiene nombre con huella: no está en el registro de lo que subió esta app');
     for (const [b, n] of ajenos) falso.objetos.delete(`${b}/${n}`);
     igual([sueltos(falso, 'rotulos-modelos'), sueltos(falso, 'rotulos-fuentes')], [[], []], 'de lo nuestro no quedó nada suelto');
 
@@ -487,15 +512,57 @@ async function main() {
     ok(/^[0-9a-f]{12}$/.test(pw.huella(img1)) && pw.huella(img1) === pw.huella(Buffer.from(img1)) && pw.huella(img1) !== pw.huella(img2), 'huella: 12 letras, igual para lo igual, distinta para lo distinto');
     igual([pw.tieneHuella('a/grande-0123456789ab.png'), pw.tieneHuella('a/grande.png'), pw.tieneHuella('edicion-toy-story.png')], [true, false, false], 'reconoce el nombre con huella');
     const B = 'rotulos-modelos';
+    const P1 = '/storage/v1/object/public';
     igual([
-      pw.rutaEnBucket(cfg, B, `${url}/storage/v1/object/public/${B}/rot_a/grande.png`),
-      pw.rutaEnBucket(cfg, B, `${url}/storage/v1/object/public/${B}/rot_a/gr%20ande.png?v=3`),
-      pw.rutaEnBucket(cfg, B, `${url}/storage/v1/object/public/otro-bucket/rot_a/grande.png`),
-      pw.rutaEnBucket(cfg, B, `https://otra-web.example/storage/v1/object/public/${B}/rot_a/grande.png`),
-      pw.rutaEnBucket(cfg, B, `${url}/storage/v1/object/public/${B}/rot_a/../rot_b/x.png`),
-      pw.rutaEnBucket(cfg, B, '/dobble-mazos/mundialista.preview.png'),
-      pw.rutaEnBucket(cfg, B, null),
-    ], ['rot_a/grande.png', 'rot_a/gr ande.png', null, null, null, null, null], 'solo reconoce direcciones de este proyecto y este bucket');
+      pw.rutaEnBucket(B, `${url}${P1}/${B}/rot_a/grande.png`),
+      pw.rutaEnBucket(B, `${url}${P1}/${B}/rot_a/gr%20ande.png?v=3`),
+      pw.rutaEnBucket(B, `${url}${P1}/otro-bucket/rot_a/grande.png`),
+      pw.rutaEnBucket(B, `https://otro-dominio.example${P1}/${B}/rot_a/grande.png`),
+      pw.rutaEnBucket(B, `HTTP://PROYECTO.Supabase.CO/${P1}/${B}/rot_a/grande.png`),
+      pw.rutaEnBucket(B, `${P1}/${B}/rot_a/grande.png`),
+      pw.rutaEnBucket(B, `${url}${P1}/${B}/rot_a/../rot_b/x.png`),
+      pw.rutaEnBucket(B, '/dobble-mazos/mundialista.preview.png'),
+      pw.rutaEnBucket(B, null),
+    ], ['rot_a/grande.png', 'rot_a/gr ande.png', null, 'rot_a/grande.png', 'rot_a/grande.png', 'rot_a/grande.png', null, null, null], 'PUNTO 1a: el archivo se reconoce por la FORMA de la dirección (bucket y ruta), esté escrito el dominio como esté');
+    const tipo = (v) => { const d = pw.leerDireccion(v); return d.tipo === 'archivo' ? `${d.bucket}|${d.ruta}` : (d.tipo === 'ajena' ? `ajena:${d.nombre}` : d.tipo); };
+    igual([null, undefined, '', '   '].map(tipo), ['nada', 'nada', 'nada', 'nada'], 'leerDireccion: vacía = no nombra nada');
+    igual([
+      `https://x.example${P1}/${B}/a/b.png`,
+      `  https://x.example${P1}/${B}/a/b%20c.png?v=3#x  `,
+      `https://x.example/storage/v1/object/sign/${B}/a/b.png?token=abc`,
+      `https://x.example/storage/v1/object/authenticated/${B}/a/b.png`,
+      `https://x.example/storage/v1/render/image/public/${B}/a/b.png?width=200`,
+      `https://X.EXAMPLE/STORAGE/V1/OBJECT/PUBLIC/${B}/a/b.png`,
+    ].map(tipo), [`${B}|a/b.png`, `${B}|a/b c.png`, `${B}|a/b.png`, `${B}|a/b.png`, `${B}|a/b.png`, `${B}|a/b.png`], 'leerDireccion: las formas de Storage que nombran un archivo');
+    igual(['/dobble-mazos/mundialista.preview.png', 'https://otra-web.example/img/arte%20final.png?v=2', 'arte.png'].map(tipo), ['ajena:mundialista.preview.png', 'ajena:arte final.png', 'ajena:arte.png'], 'leerDireccion: lo que no es de Storage es de otro sitio (con su nombre de archivo)');
+    igual([
+      `https://x.example${P1}/${B}`,
+      `https://x.example${P1}/${B}/`,
+      `https://x.example${P1}/${B}/a/../b.png`,
+      `https://x.example${P1}/${B}/a//b.png`,
+      `https://x.example${P1}/${B}/a/./b.png`,
+      `https://x.example${P1}/${B}/%E0%A4%A.png`,
+      `https://x.example/storage/v1/object/list/${B}`,
+      `https://x.example/storage/v1/otra-cosa`,
+      `https://web.example/_next/image?url=https%3A%2F%2Fx.example%2Fstorage%2Fv1%2Fobject%2Fpublic%2F${B}%2Fa%2Fb.png&w=640`,
+      42, {}, ['a'], true,
+    ].map(tipo), Array(13).fill('rara'), 'PUNTO 1b: leerDireccion: lo que parece de Storage y no se entiende (o no es un texto) es "rara"');
+    {
+      const uso = pw.usoDe(B, [
+        { quien: 'a', direccion: `${url}${P1}/${B}/rot_a/grande.png` },
+        { quien: 'b', direccion: `https://otro-dominio.example${P1}/${B}/rot_b/chico.png` },
+        { quien: 'c', direccion: `${url}${P1}/rotulos-fuentes/font_x.ttf` },
+        { quien: 'd', direccion: '/dobble-mazos/mundialista.preview.png' },
+        { quien: 'e', direccion: null },
+        { quien: 'f', direccion: `${url}${P1}/${B}` },
+        { quien: 'g', direccion: 7 },
+      ]);
+      igual([[...uso.rutas], [...uso.nombres], uso.raras], [['rot_a/grande.png', 'rot_b/chico.png'], ['mundialista.preview.png'], [{ quien: 'f', direccion: `${url}${P1}/${B}` }, { quien: 'g', direccion: '(no es un texto)' }]], 'usoDe: las rutas de este bucket, los nombres de lo que sirve otro sitio y las que no se entienden (con de quién son)');
+    }
+    igual([
+      pw.claveProyecto({ supabaseUrl: 'https://Proyecto.supabase.co/' }), pw.claveProyecto({ supabaseUrl: 'http://proyecto.supabase.co' }),
+      pw.claveProyecto({ supabaseUrl: ' https://PROYECTO.SUPABASE.CO/// ' }), pw.claveProyecto({ supabaseUrl: 'http://127.0.0.1:5000' }),
+    ], ['proyecto.supabase.co', 'proyecto.supabase.co', 'proyecto.supabase.co', '127.0.0.1:5000'], 'el proyecto es su dominio, esté escrita la dirección como esté');
     igual([
       pw.esDeEste('font_x', 'font_x.ttf'), pw.esDeEste('font_x', 'font_x-0123456789ab.ttf'),
       pw.esDeEste('font_x', 'font_xy.ttf'), pw.esDeEste('font_x', 'font_x/otro.ttf'), pw.esDeEste('font_x', 'font_x-largo.ttf'),
@@ -528,19 +595,44 @@ async function main() {
     for (const k of [...falso.objetos.keys()]) if (k.startsWith('muchos/')) falso.objetos.delete(k);
     falso.objetos.delete(`${B}/rot_a/mas/adentro.png`);
     falso.objetos.delete(`${B}/en-la-raiz.png`);
-    // El anotador.
+    // El registro de esta PC (lo que subió esta app).
     const an = pw.crearAnotador(path.join(TMP, 'anotador', 'a.json'));
-    igual(an.leer(cfg, B), {}, 'anotador nuevo: vacío');
-    an.guardar(cfg, B, { 'rot_a/grande.png': { visto: 5, sello: 's1' } });
-    an.guardar(cfg, 'rotulos-fuentes', { 'font_x.ttf': { visto: 7, sello: 's2' } });
-    an.guardar({ ...cfg, supabaseUrl: 'https://otro-proyecto.example' }, B, { 'x/chico.png': { visto: 9, sello: 's3' } });
-    igual([an.leer(cfg, B), an.leer(cfg, 'rotulos-fuentes')], [{ 'rot_a/grande.png': { visto: 5, sello: 's1' } }, { 'font_x.ttf': { visto: 7, sello: 's2' } }], 'anota por bucket (y por proyecto), y queda en disco');
-    igual(pw.crearAnotador(path.join(TMP, 'anotador', 'a.json')).leer(cfg, B), { 'rot_a/grande.png': { visto: 5, sello: 's1' } }, 'otra sesión lo lee igual');
+    igual(an.leer(cfg, B), {}, 'registro nuevo: vacío');
+    const regB = { 'rot_a/grande.png': { desde: 1, visto: 5, sello: 's1' }, 'rot_a/chico.png': { desde: 2 } };
+    an.guardar(cfg, B, regB);
+    an.guardar(cfg, 'rotulos-fuentes', { 'font_x.ttf': { desde: 3, visto: 7, sello: 's2' } });
+    an.guardar({ ...cfg, supabaseUrl: 'https://otro-proyecto.example' }, B, { 'x/chico.png': { desde: 4, visto: 9, sello: 's3' } });
+    igual([an.leer(cfg, B), an.leer(cfg, 'rotulos-fuentes')], [regB, { 'font_x.ttf': { desde: 3, visto: 7, sello: 's2' } }], 'registra por bucket (y por proyecto), y queda en disco');
+    igual(pw.crearAnotador(path.join(TMP, 'anotador', 'a.json')).leer(cfg, B), regB, 'otra sesión lo lee igual');
+    igual(an.leer({ ...cfg, supabaseUrl: `${url.replace('http://', 'HTTP://')}/` }, B), regB, 'PUNTO 1a: y es el mismo aunque la configuración tenga la dirección escrita distinto');
+    igual(an.registrar(cfg, B, ['rot_a/grande.png', 'rot_b/grande-0123456789ab.jpg', 'rot_b/grande-0123456789ab.jpg', '']), 1, 'registrar suma solo lo que no estaba');
+    {
+      const reg = an.leer(cfg, B);
+      ok(JSON.stringify(reg['rot_a/grande.png']) === JSON.stringify(regB['rot_a/grande.png']) && Number.isFinite(reg['rot_b/grande-0123456789ab.jpg'].desde) && reg['rot_b/grande-0123456789ab.jpg'].visto === undefined, 'el que ya estaba queda como estaba (sigue esperando); el nuevo entra "en uso"');
+    }
     an.guardar(cfg, B, {});
-    igual([an.leer(cfg, B), an.leer(cfg, 'rotulos-fuentes')], [{}, { 'font_x.ttf': { visto: 7, sello: 's2' } }], 'guardar reemplaza lo de ese bucket y no toca lo demás');
+    igual([an.leer(cfg, B), an.leer(cfg, 'rotulos-fuentes')], [{}, { 'font_x.ttf': { desde: 3, visto: 7, sello: 's2' } }], 'guardar reemplaza lo de ese bucket y no toca lo demás');
     const mem = pw.crearAnotador(null);
-    mem.guardar(cfg, B, { 'a/chico.png': { visto: 1, sello: 's' } });
-    igual(mem.leer(cfg, B), { 'a/chico.png': { visto: 1, sello: 's' } }, 'sin archivo anota en memoria');
+    mem.guardar(cfg, B, { 'a/chico.png': { desde: 6, visto: 1, sello: 's' } });
+    igual(mem.leer(cfg, B), { 'a/chico.png': { desde: 6, visto: 1, sello: 's' } }, 'sin archivo registra en memoria');
+    // El registro que dejó la 0.1.250 (v 1: lo que había visto sin nombrar).
+    {
+      const archV1 = path.join(TMP, 'anotador', 'v1.json');
+      fs.writeFileSync(archV1, JSON.stringify({ v: 1, proyectos: { [cfg.supabaseUrl]: {
+        [`${B}/rot_a/grande.png`]: { visto: 100, sello: 'a' },
+        [`${B}/rot_a/chico-0123456789ab.png`]: { visto: 200, sello: 'b' },
+        'rotulos-fuentes/font_x.ttf': { visto: 300, sello: 'c' },
+        'mazos-busca2/banner.png': { visto: 400, sello: 'd' },
+        'mazos-busca2/toy-0123456789ab.png': { visto: 500, sello: 'e' },
+        [`${B}/sin-fecha.png`]: { sello: 'f' },
+      } } }));
+      const anV1 = pw.crearAnotador(archV1);
+      igual(anV1.leer(cfg, B), { 'rot_a/grande.png': { desde: 100, visto: 100, sello: 'a' }, 'rot_a/chico-0123456789ab.png': { desde: 200, visto: 200, sello: 'b' } }, 'PUNTO 1c: del registro viejo (v 1) se conserva lo de rótulos, con su fecha');
+      igual([anV1.leer(cfg, 'rotulos-fuentes'), anV1.leer(cfg, 'mazos-busca2')], [{ 'font_x.ttf': { desde: 300, visto: 300, sello: 'c' } }, {}], 'PUNTO 1c: y lo del bucket de mazos se descarta (ahí también sube la web)');
+      anV1.registrar(cfg, 'mazos-busca2', ['toy-ba9876543210.png']);
+      const enDisco = JSON.parse(fs.readFileSync(archV1, 'utf8'));
+      igual([enDisco.v, Object.keys(enDisco.proyectos), Object.keys(enDisco.proyectos[pw.claveProyecto(cfg)]).length], [2, [pw.claveProyecto(cfg)], 4], 'al escribir queda en el formato nuevo, con el proyecto por su dominio');
+    }
     // Sin la clave, el Supabase de mentira rechaza escribir (como el de verdad).
     let sinClave = null;
     try { await supabase.uploadPublicObject({ ...cfg, serviceKey: 'otra' }, 'mazos-busca2', 'x.png', img1, 'image/png', { cacheSegundos: 60 }); } catch (e) { sinClave = e; }
@@ -551,7 +643,7 @@ async function main() {
   // ================================================================ G
   console.log('\nG) Imagen de los mazos de /busca2');
   {
-    const { falso, cfg, anot } = await mundo('m2');
+    const { falso, cfg, url, anot } = await mundo('m2');
     const con = (extra) => ({ supabase, cfg, anotador: anot, ...extra });
     const fila = (id, extra = {}) => ({ id, nombre: `Mazo ${id}`, descripcion: '', precio_id: null, activo: true, orden: 0, ...extra });
     const img1 = arte('vista previa 1');
@@ -564,6 +656,7 @@ async function main() {
     igual((await cacheDe(pm.previewUrl)).cache, UN_ANIO, 'la web la devuelve con "max-age=31536000"');
     igual(falso.tablas.mazos_busca2.get('toy').preview_path, pm.previewUrl, 'la ficha guarda la dirección nueva');
     ok(pos(falso, (x) => x.op === 'subir') < pos(falso, (x) => x.op === 'pedir') && pos(falso, (x) => x.op === 'pedir') < pos(falso, (x) => x.op === 'tabla'), 'CASO 3: orden: subir → pedir la imagen → ficha');
+    igual(Object.keys(anot.leer(cfg, 'mazos-busca2')), [rutaDe(falso, 'mazos-busca2', pm.previewUrl)], 'PUNTO 1c: la imagen que subió esta app entra a su registro');
     // G2: republicar igual no sube; con otra imagen, nombre nuevo y la vieja queda un día.
     falso.limpiarRegistro();
     const pmIgual = await pw.publicarMazo(con({ fila: fila('toy', { nombre: 'Toy Story' }), buf: img1 }));
@@ -573,11 +666,17 @@ async function main() {
     const pm2 = await pw.publicarMazo(con({ fila: fila('toy'), buf: img2 }));
     ok(pm2.previewUrl !== pm.previewUrl && pm2.subido, 'imagen distinta: dirección nueva');
     igual([(await cacheDe(pm2.previewUrl)).cache, (await cacheDe(pm.previewUrl)).status, borrados(falso)], [UN_ANIO, 200, []], 'CASO 1 (mazos): la nueva responde con caché; la de antes SIGUE respondiendo; no se borró nada');
-    igual(pm2.limpieza, { borrados: 0, enEspera: 1, aviso: '' }, 'queda 1 imagen vieja esperando su día');
+    igual(pm2.limpieza, { borrados: 0, enEspera: 1, aviso: '' }, 'queda 1 imagen vieja (subida por esta app) esperando su día');
     falso.avanzar(23 * HORA);
     igual((await pw.publicarMazo(con({ fila: fila('toy'), buf: img2 }))).limpieza, { borrados: 0, enEspera: 1, aviso: '' }, 'a las 23 horas: sigue esperando');
     falso.avanzar(2 * HORA);
+    falso.limpiarRegistro();
     igual([(await pw.publicarMazo(con({ fila: fila('toy'), buf: img2 }))).limpieza, (await cacheDe(pm.previewUrl)).status], [{ borrados: 1, enEspera: 0, aviso: '' }, 400], 'a las 25 horas: la publicación siguiente la borra');
+    {
+      const iB = pos(falso, (x) => x.op === 'borrar');
+      const lecturas = todos(falso, (x) => x.op === 'leer' && x.tabla === 'mazos_busca2' && x.id === null);
+      ok(iB > 0 && falso.registro[iB - 1].op === 'leer' && falso.registro[iB - 1].tabla === 'mazos_busca2' && lecturas.filter((i) => i < iB).length === 2, 'PUNTO 1d (mazos): lee la tabla al clasificar y OTRA VEZ justo antes de borrar');
+    }
     // G3: mazo publicado a la vieja + ficha con imagen de otro lado + un archivo ajeno en el bucket.
     const viejaUrl = falso.ponerArchivo('mazos-busca2', 'edicion-vieja.png', img1, 'image/png');
     falso.ponerFila('mazos_busca2', fila('edicion-vieja', { preview_path: viejaUrl, orden: 2 }));
@@ -585,12 +684,13 @@ async function main() {
     falso.ponerArchivo('mazos-busca2', 'banner.png', img2, 'image/png'); // no es de ninguna ficha: ajeno
     const filas = await supabase.listMazosBusca2(cfg);
     igual(filas.map((f) => f.id), ['toy', 'mundialista', 'edicion-vieja'], 'la lista trae los 3 mazos');
-    igual(pw.mazosSinCache(cfg, filas), 1, 'solo 1 quedó a la vieja (la de otro lado y la nueva no cuentan)');
+    igual(pw.mazosSinCache(filas), 1, 'solo 1 quedó a la vieja (la de otro lado y la nueva no cuentan)');
     falso.limpiarRegistro();
     const rn = await pw.renovarMazos(con({}));
     const fRn = foto(falso);
     igual([rn.total, rn.renovadas, rn.yaEstaban, rn.ajenas, rn.errores, rn.sinCacheLargo], [3, 1, 1, 1, [], []], 'arreglar: 1 renovada, 1 ya estaba, 1 ajena');
-    igual([rn.archivosBorrados, rn.archivosEnEspera, rn.aviso], [0, 1, ''], 'la imagen vieja no se borra ahora: queda esperando');
+    igual([rn.archivosBorrados, rn.archivosEnEspera, rn.aviso], [0, 0, ''], 'PUNTO 1c: la imagen de antes no queda "esperando": no se sabe quién la subió');
+    igual(rn.aviso, '', 'PUNTO 1a: una ficha con imagen de otro sitio (/dobble-mazos/…) no es una dirección rara: no frena la limpieza');
     const nuevaUrl = falso.tablas.mazos_busca2.get('edicion-vieja').preview_path;
     ok(/\/edicion-vieja-[0-9a-f]{12}\.png$/.test(nuevaUrl), 'la ficha pasa a la dirección nueva');
     igual([(await cacheDe(nuevaUrl)).cache, (await cacheDe(viejaUrl)).status, borrados(falso)], [UN_ANIO, 200, []], 'CASO 1 (mazos): responde con caché de un año; la vieja sigue arriba');
@@ -602,30 +702,56 @@ async function main() {
       const pedidos = todos(fRn, (x) => x.op === 'pedir' && /^edicion-vieja-/.test(x.ruta));
       ok(a < b && pedidos.length > 0 && Math.max(...pedidos) < b, 'orden: subir → pedir → ficha');
     }
-    igual(pw.mazosSinCache(cfg, await supabase.listMazosBusca2(cfg)), 0, 'ya no queda ninguna a la vieja');
-    falso.avanzar(25 * HORA);
+    igual(pw.mazosSinCache(await supabase.listMazosBusca2(cfg)), 0, 'ya no queda ninguna a la vieja');
+    for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); await pw.renovarMazos(con({})); }
     const rn2 = await pw.renovarMazos(con({}));
-    igual([rn2.renovadas, rn2.archivosBorrados, rn2.archivosEnEspera, (await cacheDe(viejaUrl)).status], [0, 1, 0, 400], 'pasado el día: arreglar de nuevo no renueva nada y borra la vieja');
+    igual([rn2.renovadas, rn2.archivosBorrados, rn2.archivosEnEspera, (await cacheDe(viejaUrl)).status], [0, 0, 0, 200], 'PUNTO 1c: pasados dos días, arreglar de nuevo no renueva nada y la imagen de antes SIGUE arriba (no la subió esta app)');
     // G4: publicar encima de una ficha con imagen ajena no borra lo ajeno.
     falso.limpiarRegistro();
     await pw.publicarMazo(con({ fila: fila('mundialista'), buf: img2 }));
     igual(borrados(falso), [], 'publicar sobre una ficha con imagen de otro lado: no borra nada ajeno');
-    // G5: borrar un mazo: se va la ficha; la imagen, pasado un día.
+    // G5: borrar un mazo: se va la ficha; la imagen (la subió esta app), pasado un día.
     falso.limpiarRegistro();
     const urlToy = falso.tablas.mazos_busca2.get('toy').preview_path;
     const bm = await pw.borrarMazo(con({ id: 'toy' }));
     ok(!falso.tablas.mazos_busca2.has('toy'), 'borrar mazo: se va la ficha');
-    igual([(await cacheDe(urlToy)).status, borrados(falso), bm.limpieza.enEspera], [200, [], 1], 'CASO 1 (mazos): su imagen sigue arriba (la web guarda la lista unos minutos) y queda anotada');
+    igual([(await cacheDe(urlToy)).status, borrados(falso), bm.limpieza.enEspera], [200, [], 1], 'CASO 1 (mazos): su imagen sigue arriba (la web guarda la lista unos minutos) y queda esperando');
     falso.avanzar(25 * HORA);
     igual([(await pw.renovarMazos(con({}))).archivosBorrados, (await cacheDe(urlToy)).status], [1, 400], 'pasado el día, se borra');
-    // G6: mazo viejo (imagen sin huella) borrado: su imagen se reconoce aunque la ficha ya no exista.
+    // G6: mazo publicado a la vieja (imagen sin huella), borrado: esa imagen no la subió esta versión → queda.
     const viejito = falso.ponerArchivo('mazos-busca2', 'viejito.png', img2, 'image/png');
     falso.ponerFila('mazos_busca2', fila('viejito', { preview_path: viejito }));
     await pw.borrarMazo(con({ id: 'viejito' }));
-    ok((await cacheDe(viejito)).status === 200, 'mazo publicado a la vieja, borrado: la imagen queda ese día');
+    for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); await pw.publicarMazo(con({ fila: fila('otro'), buf: img1 })); }
+    igual((await cacheDe(viejito)).status, 200, 'PUNTO 1c: mazo publicado a la vieja, borrado: su imagen no se borra sola (no está en el registro)');
+    // G7: lo que sube el PANEL DE LA WEB a este mismo bucket, aunque el nombre parezca de los nuestros.
+    const panel1 = falso.ponerArchivo('mazos-busca2', 'panel-0123456789ab.png', img1, 'image/png', UN_ANIO);
+    falso.ponerFila('mazos_busca2', fila('panel', { preview_path: panel1, orden: 5 }));
+    const rnP = await pw.renovarMazos(con({})); // esta app la ve en uso, ya con caché: no la toca
+    igual([rnP.renovadas, rnP.errores], [0, []], 'una imagen subida desde el panel, ya con caché: arreglar no la toca');
+    const panel2 = falso.ponerArchivo('mazos-busca2', 'panel-ba9876543210.png', img2, 'image/png', UN_ANIO);
+    falso.ponerFila('mazos_busca2', fila('panel', { preview_path: panel2, orden: 5 })); // desde el panel le cambian la imagen
+    falso.limpiarRegistro();
+    for (let i = 0; i < 3; i++) {
+      falso.avanzar(25 * HORA);
+      await pw.renovarMazos(con({}));
+      await pw.publicarMazo(con({ fila: fila('otro'), buf: img1 }));
+    }
+    igual([(await cacheDe(panel1)).status, borrados(falso)], [200, []], 'PUNTO 1c: la imagen que subió el panel y quedó sin usar NO se borra: pasaron tres días y varias limpiezas');
+    ok(!Object.keys(anot.leer(cfg, 'mazos-busca2')).some((k) => /^panel-|viejito|banner|edicion-vieja\.png/.test(k)), 'PUNTO 1c: nada de eso está en el registro de lo que subió esta app');
+    // G9: PUNTO 1b — una ficha con una dirección que no se entiende: no se borra nada y se dice.
+    const u1 = (await pw.publicarMazo(con({ fila: fila('uno'), buf: img1 }))).previewUrl;
+    await pw.publicarMazo(con({ fila: fila('uno'), buf: img2 })); // la primera queda esperando
     falso.avanzar(25 * HORA);
-    const pm3 = await pw.publicarMazo(con({ fila: fila('otro'), buf: img1 }));
-    igual([pm3.limpieza.borrados, (await cacheDe(viejito)).status], [1, 400], 'y se borra pasado el día, aunque su ficha ya no esté (quedó anotada)');
+    falso.ponerFila('mazos_busca2', fila('rota', { nombre: 'Rota', preview_path: `${url}/storage/v1/object/public/mazos-busca2`, orden: 9 }));
+    falso.limpiarRegistro();
+    const rr = await pw.renovarMazos(con({}));
+    igual([rr.archivosBorrados, rr.archivosEnEspera, borrados(falso), (await cacheDe(u1)).status, rr.errores], [0, 1, [], 200, []], 'PUNTO 1b (mazos): con una dirección que no se entiende, esa pasada no borra nada');
+    ok(/no se entiende/.test(rr.aviso) && /el mazo «Rota»/.test(rr.aviso), `PUNTO 1b (mazos): y dice cuál: "${rr.aviso}"`);
+    const pr = await pw.publicarMazo(con({ fila: fila('otro'), buf: img1 }));
+    ok(pr.limpieza.borrados === 0 && /no se entiende/.test(pr.limpieza.aviso) && borrados(falso).length === 0, 'publicar un mazo tampoco borra mientras esa dirección siga así');
+    falso.tablas.mazos_busca2.delete('rota');
+    igual([(await pw.renovarMazos(con({}))).archivosBorrados, (await cacheDe(u1)).status], [1, 400], 'corregida la ficha, la limpieza siguiente lo borra');
     ok(falso.objetos.has('mazos-busca2/banner.png'), 'el archivo ajeno del bucket sigue ahí después de todas las limpiezas');
     igual(falso.roturas, [], 'en todo el recorrido de mazos, ninguna ficha nombró una imagen que no existe');
     ok(!falso.registro.some((x) => x.op === 'desconocido'), 'no se pidió nada que el Supabase de mentira no conozca');
@@ -651,16 +777,17 @@ async function main() {
     const bytesFuente = arte('tipografía borrada acá');
     falso.ponerFila('tipografias_rotulos', { id: 'font_z', familia: 'Pacifico', ext: 'ttf', activo: true, orden: 3, archivo_url: falso.ponerArchivo('rotulos-fuentes', 'font_z.ttf', bytesFuente, 'font/ttf') });
     falso.limpiarRegistro();
-    r = await publicar(cat3);
+    r = await publicar(cat3); // sin confirmar que se apague nada
     const fI = foto(falso);
-    igual(r.soloEnLaWeb, [{ tipo: 'modelo', nombre: '86', id: 'rot_z' }, { tipo: 'tipografía', nombre: 'Pacifico', id: 'font_z' }], 'avisa qué está en la web y no en esta PC (con su id, para poder quitarlo)');
+    igual(r.soloEnLaWeb, [{ tipo: 'tipografía', nombre: 'Pacifico', id: 'font_z' }], 'avisa qué tipografía está en la web y no en esta PC');
+    igual([r.activosSinApagar, r.apagados], [[{ id: 'rot_z', nombre: '86' }], []], 'PUNTO 2b: y qué modelo sigue ACTIVO en la web sin estar en esta PC (no estaba confirmado: no se apagó)');
     igual([r.errores, r.fuentesErrores, r.sinCacheLargo], [[], [], []], 'sin errores');
-    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [3, 7, 0, 3], '3 renovados (2 artes + 1 tipografía), 7 de esta PC sin cambios, 0 borrados, 3 viejos esperando');
+    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera], [3, 7, 0, 0], '3 renovados (2 artes + 1 tipografía), 7 de esta PC sin cambios, 0 borrados, nada esperando');
     igual([r.total, r.publicados, r.fuentesPublicadas], [2, 2, 2], 'los contadores de modelos y tipografías son los de esta PC');
     const hz = falso.tablas.modelos_rotulos.get('rot_z');
     ok(/\/rot_z\/grande-[0-9a-f]{12}\.png$/.test(hz.sizes.grande.arte_url) && /\/rot_z\/chico-[0-9a-f]{12}\.jpg$/.test(hz.sizes.chico.arte_url), 'sus direcciones pasan a tener huella (misma extensión)');
     igual(hz.sizes.intermedio.arte_url, 'https://otra-web.example/intermedio.png', 'una dirección de otra web no se toca');
-    igual(sinUrl(hz), sinUrl(filaHuerfana), 'de la fila solo cambian las direcciones');
+    igual(sinUrl(hz), sinUrl(filaHuerfana), 'de la fila solo cambian las direcciones (sigue activa)');
     igual([(await cacheDe(hz.sizes.grande.arte_url)).cache, (await cacheDe(hz.sizes.chico.arte_url)).cache], [UN_ANIO, UN_ANIO], 'responden con caché de un año');
     ok(Buffer.compare(falso.objetos.get(`rotulos-modelos/rot_z/${hz.sizes.grande.arte_url.split('/').pop()}`).buf, bytesHuerfano.grande) === 0, 'es el mismo archivo, byte por byte');
     igual(subidas(falso).filter((s) => s.ruta.startsWith('rot_z/')).map((s) => [s.contentType, s.cacheControl]).sort(), [['image/jpeg', UN_ANIO], ['image/png', UN_ANIO]], 'suben con su tipo y con caché');
@@ -676,13 +803,13 @@ async function main() {
     ok(/\/font_z-[0-9a-f]{12}\.ttf$/.test(fz.archivo_url) && (await cacheDe(fz.archivo_url)).cache === UN_ANIO, 'la tipografía también: dirección nueva y caché de un año');
     igual([fz.familia, fz.ext, fz.orden, fz.activo], ['Pacifico', 'ttf', 3, true], 'y el resto de su fila igual');
     igual(falso.roturas, [], 'sin roturas');
-    // De nuevo, pasado el día: ya están al día y se van los viejos.
+    // De nuevo, pasado el día: ya están al día. Los de antes no los subió esta app: quedan.
     falso.avanzar(25 * HORA);
     falso.limpiarRegistro();
     r = await publicar(cat3);
-    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera, subidas(falso).length], [0, 10, 3, 0, 0], 'publicar otra vez, pasado el día: no sube nada (10 sin cambios) y borra los 3 viejos');
-    igual([falso.objetos.has('rotulos-modelos/rot_z/grande.png'), falso.objetos.has('rotulos-modelos/rot_z/chico.jpg'), falso.objetos.has('rotulos-fuentes/font_z.ttf')], [false, false, false], 'los de antes ya no están');
-    igual(r.soloEnLaWeb.length, 2, 'y sigue avisando que están en la web y no acá');
+    igual([r.archivosSubidos, r.archivosSinCambios, r.archivosBorrados, r.archivosEnEspera, subidas(falso).length], [0, 10, 0, 0, 0], 'publicar otra vez, pasado el día: no sube nada (10 sin cambios) y no borra nada');
+    igual([falso.objetos.has('rotulos-modelos/rot_z/grande.png'), falso.objetos.has('rotulos-modelos/rot_z/chico.jpg'), falso.objetos.has('rotulos-fuentes/font_z.ttf')], [true, true, true], 'PUNTO 1c: los de antes (no los subió esta app) siguen arriba');
+    igual([r.soloEnLaWeb.length, r.activosSinApagar.length], [1, 1], 'y sigue avisando: la tipografía que está en la web y no acá, y el modelo activo sin apagar');
     ok(!falso.registro.some((x) => x.op === 'tabla' && (x.id === 'rot_z' || x.id === 'font_z')), 'sin volver a escribir sus filas');
     // Falla el cambio de la tabla → queda como estaba.
     const otro = { id: 'rot_w', numero: '9', nombre: '9', activo: true, orden: 8, sizes: { grande: { arte_url: falso.ponerArchivo('rotulos-modelos', 'rot_w/grande.png', arte('otro borrado'), 'image/png'), textBox: null, cutMm: null } } };
@@ -698,39 +825,62 @@ async function main() {
     ok(r.errores.length === 0 && /rot_w\/grande-[0-9a-f]{12}\.png$/.test(falso.tablas.modelos_rotulos.get('rot_w').sizes.grande.arte_url), 'la próxima publicación lo deja bien');
     falso.avanzar(25 * HORA);
     r = await publicar(cat3);
-    igual([falso.archivosDe('rotulos-modelos').filter((n) => !/-[0-9a-f]{12}\./.test(n)), sueltos(falso, 'rotulos-modelos')], [[], []], 'pasado el día no queda ningún arte con nombre viejo ni suelto');
+    igual(urlsDeLasTablas(falso).filter((u) => !/-[0-9a-f]{12}\./.test(u)), [], 'las tablas ya no nombran ningún archivo con nombre viejo');
+    igual(sueltos(falso, 'rotulos-modelos'), ['rot_w/grande.png', 'rot_z/chico.jpg', 'rot_z/grande.png'], 'PUNTO 1c: los tres de antes quedan arriba, sueltos (los subió otro: no se borran solos)');
     ok(!falso.registro.some((x) => x.op === 'desconocido'), 'no se pidió nada que el Supabase de mentira no conozca');
   }
 
   // ================================================================ J
   console.log('\nJ) La limpieza, caso por caso');
   {
-    const { falso, cfg, anot, publicar, archivoDe } = await mundo('m4');
+    const { falso, cfg, anot, publicar, archivoDe, anotadorDe } = await mundo('m4');
+    const BM = 'rotulos-modelos';
     const cat4 = armarCatalogo('cat4');
     r = await publicar(cat4);
-    igual([r.archivosSubidos, r.archivosEnEspera, sueltos(falso, 'rotulos-modelos')], [7, 0, []], 'punto de partida: todo publicado, nada suelto');
+    igual([r.archivosSubidos, r.archivosEnEspera, sueltos(falso, BM)], [7, 0, []], 'punto de partida: todo publicado, nada suelto');
 
-    // J1: los sueltos que antes quedaban para siempre.
+    // J1: PUNTO 1c — los sueltos que esta PC no subió ni tiene anotados no se borran nunca.
     const restos = [
-      ['rotulos-modelos', 'rot_a/grande-000000000001.png'], // arte que cambió dos veces / corte entre la tabla y el borrado
-      ['rotulos-modelos', 'rot_a/chico.png'], // nombre viejo de un modelo conocido (borrado que falló)
-      ['rotulos-modelos', 'rot_ido/grande-000000000002.png'], // de un modelo que ya no está en ningún lado
+      [BM, 'rot_a/grande-000000000001.png'], // arte que cambió dos veces / corte entre la tabla y el borrado
+      [BM, 'rot_a/chico.png'], // nombre viejo de un modelo conocido (borrado que falló)
+      [BM, 'rot_ido/grande-000000000002.png'], // de un modelo que ya no está en ningún lado
       ['rotulos-fuentes', 'font_x-000000000003.ttf'],
       ['rotulos-fuentes', 'font_y.otf'],
     ];
     for (const [b, n] of restos) falso.ponerArchivo(b, n, arte(`resto ${n}`), 'image/png');
+    falso.ponerArchivo(BM, 'logo.png', arte('logo'), 'image/png'); // sin forma de archivo de PrintLayout
+    for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); falso.limpiarRegistro(); r = await publicar(cat4); }
+    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso), restos.every(([b, n]) => falso.objetos.has(`${b}/${n}`))], [0, 0, [], true], 'PUNTO 1c: sueltos que esta PC no subió: pasados dos días y dos publicaciones siguen ahí');
+
+    // J1b: la PC que ya publicó con la 0.1.250 SÍ los tiene anotados (registro viejo, v 1):
+    // esos se borran cuando cumplen su día. Es el caso de la PC del taller.
+    const sellos = {};
+    for (const [b, niveles] of [[BM, 1], ['rotulos-fuentes', 0]]) {
+      for (const a of (await supabase.listarBucket(cfg, b, { niveles })).archivos) sellos[`${b}/${a.ruta}`] = a.sello;
+    }
+    const hace23 = falso.estado.ahora - 23 * HORA;
+    const v1 = { v: 1, proyectos: { [cfg.supabaseUrl]: Object.fromEntries([
+      ...restos.map(([b, n]) => [`${b}/${n}`, { visto: hace23, sello: sellos[`${b}/${n}`] }]),
+      [`${BM}/logo.png`, { visto: hace23, sello: sellos[`${BM}/logo.png`] }], // anotado, pero sin nombre de archivo de la app
+      ['mazos-busca2/banner.png', { visto: hace23, sello: 'x' }], // de mazos: ahí también sube la web
+      [`${BM}/sin-fecha.png`, { sello: 'y' }], // anotación rota
+    ]) } };
+    fs.mkdirSync(path.dirname(archivoDe('pc-v1')), { recursive: true });
+    fs.writeFileSync(archivoDe('pc-v1'), JSON.stringify(v1));
+    const anotV1 = anotadorDe('pc-v1');
+    igual([Object.keys(anotV1.leer(cfg, BM)).length, Object.keys(anotV1.leer(cfg, 'rotulos-fuentes')).length, anotV1.leer(cfg, 'mazos-busca2')], [4, 2, {}], 'del registro de la 0.1.250 se conserva lo de los dos buckets de rótulos; lo de mazos se descarta');
+    igual(anotV1.leer(cfg, BM)['rot_a/chico.png'], { desde: hace23, visto: hace23, sello: sellos[`${BM}/rot_a/chico.png`] }, 'cada anotación conserva desde cuándo estaba sin nombrar');
     falso.limpiarRegistro();
-    r = await publicar(cat4);
-    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso)], [0, 5, []], 'CASO 1: los sueltos de antes se anotan la primera vez que se los ve; no se borran ese día');
-    ok(Object.values(anot.leer(cfg, 'rotulos-modelos')).every((e) => e.visto === falso.estado.ahora), 'se anotan con la hora del servidor (la PC está en otro año)');
-    falso.avanzar(23 * HORA);
-    r = await publicar(cat4);
-    igual([r.archivosBorrados, r.archivosEnEspera], [0, 5], 'a las 23 horas siguen');
+    r = await publicar(cat4, anotV1);
+    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso)], [0, 5, []], 'a las 23 horas de anotados: los 5 siguen esperando (logo.png no cuenta: no tiene nombre de archivo de la app)');
+    igual(JSON.parse(fs.readFileSync(archivoDe('pc-v1'), 'utf8')).v, 2, 'el registro queda guardado en el formato nuevo');
     falso.avanzar(2 * HORA);
     falso.limpiarRegistro();
-    r = await publicar(cat4);
-    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso).slice().sort()], [5, 0, restos.map(([, n]) => n).sort()], 'CASO 1: a las 25 horas la limpieza se lleva los 5 (ya no quedan para siempre)');
+    r = await publicar(cat4, anotV1);
+    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso).slice().sort()], [5, 0, restos.map(([, n]) => n).sort()], 'CASO 1: a las 25 horas la limpieza se lleva los 5 que esa PC tenía anotados');
+    ok(falso.objetos.has(`${BM}/logo.png`), 'PUNTO 1c: lo que no tiene nombre de archivo de PrintLayout no se borra aunque esté anotado');
     ok((await direccionesDeLasTablas(falso)).every((x) => x.status === 200), 'y todo lo que nombran las tablas sigue respondiendo');
+    falso.objetos.delete(`${BM}/logo.png`);
 
     // J2: un archivo que vuelve a estar en uso sale de la lista.
     const grandeV1 = fs.readFileSync(cat4.archivo('models', 'rot_a', 'grande.png'));
@@ -752,41 +902,50 @@ async function main() {
     igual([r.archivosBorrados, await estados([url1, url2])], [1, [200, 400]], 'y el otro se borra cuando cumple SU día');
 
     // J3: si alguien lo volvió a subir, la cuenta empieza de nuevo.
+    const enUso = (extra = []) => pw.usoDe(BM, [...urlsDeLasTablas(falso).map((u) => ({ quien: 'una fila', direccion: u })), ...extra]);
+    const limpiar = (mas = {}) => pw.limpiarBucket({ supabase, cfg, anotador: anot, bucket: BM, recien: new Set(), nombradas: async () => enUso(), ...mas });
     const X = 'rot_a/intermedio-00000000000a.png';
-    falso.ponerArchivo('rotulos-modelos', X, arte('X'), 'image/png');
-    const enUso = () => new Set(urlsDeLasTablas(falso).filter((u) => u.includes('/rotulos-modelos/')).map((u) => rutaDe(falso, 'rotulos-modelos', u)));
-    const limpiar = (a = anot) => pw.limpiarBucket({ supabase, cfg, anotador: a, bucket: 'rotulos-modelos', recien: new Set(), ids: new Set(), nombradas: async () => ({ rutas: enUso(), ids: [] }) });
-    igual(await limpiar(), { borrados: 0, enEspera: 1, aviso: '' }, 'un archivo suelto: anotado');
+    falso.ponerArchivo(BM, X, arte('X'), 'image/png');
+    igual(await limpiar({ subidos: [X] }), { borrados: 0, enEspera: 1, aviso: '' }, 'un archivo que subió esta app y nadie nombra: anotado');
     falso.avanzar(20 * HORA);
-    falso.ponerArchivo('rotulos-modelos', X, arte('X'), 'image/png'); // otra PC lo volvió a subir (lo usó y lo dejó)
+    falso.ponerArchivo(BM, X, arte('X'), 'image/png'); // otra PC lo volvió a subir (lo usó y lo dejó)
     falso.avanzar(10 * HORA);
-    igual([await limpiar(), falso.objetos.has(`rotulos-modelos/${X}`)], [{ borrados: 0, enEspera: 1, aviso: '' }, true], 'a las 30 horas NO se borra: lo volvieron a subir a las 20 y la cuenta empezó de nuevo');
+    igual([await limpiar(), falso.objetos.has(`${BM}/${X}`)], [{ borrados: 0, enEspera: 1, aviso: '' }, true], 'a las 30 horas NO se borra: lo volvieron a subir a las 20 y la cuenta empezó de nuevo');
     falso.avanzar(23 * HORA);
     igual((await limpiar()).borrados, 0, '23 horas después de eso: todavía no');
     falso.avanzar(2 * HORA);
-    igual([(await limpiar()).borrados, falso.objetos.has(`rotulos-modelos/${X}`)], [1, false], '25 horas después: sí');
+    igual([(await limpiar()).borrados, falso.objetos.has(`${BM}/${X}`)], [1, false], '25 horas después: sí');
+    // … y el mismo archivo SIN pasar por el registro no se borra nunca.
+    const Y = 'rot_a/intermedio-00000000000b.png';
+    falso.ponerArchivo(BM, Y, arte('Y'), 'image/png');
+    igual(await limpiar(), { borrados: 0, enEspera: 0, aviso: '' }, 'PUNTO 1c: el mismo caso con un archivo que esta app no subió: ni se anota');
+    falso.avanzar(49 * HORA);
+    igual([await limpiar(), falso.objetos.has(`${BM}/${Y}`)], [{ borrados: 0, enEspera: 0, aviso: '' }, true], 'PUNTO 1c: y dos días después sigue ahí');
+    falso.objetos.delete(`${BM}/${Y}`);
 
     // J4: nunca en la misma publicación, aunque estuviera anotado de antes.
-    const rutaChicoB = rutaDe(falso, 'rotulos-modelos', falso.tablas.modelos_rotulos.get('rot_b').sizes.chico.arte_url);
+    const rutaChicoB = rutaDe(falso, BM, falso.tablas.modelos_rotulos.get('rot_b').sizes.chico.arte_url);
     const urlChicoB = falso.tablas.modelos_rotulos.get('rot_b').sizes.chico.arte_url;
-    const selloChicoB = (await supabase.listarBucket(cfg, 'rotulos-modelos', { niveles: 1 })).archivos.find((a) => a.ruta === rutaChicoB).sello;
-    anot.guardar(cfg, 'rotulos-modelos', { [rutaChicoB]: { visto: falso.estado.ahora - 10 * 24 * HORA, sello: selloChicoB } }); // anotación vieja y equivocada: hace 10 días
+    const selloChicoB = (await supabase.listarBucket(cfg, BM, { niveles: 1 })).archivos.find((a) => a.ruta === rutaChicoB).sello;
+    anot.guardar(cfg, BM, { ...anot.leer(cfg, BM), [rutaChicoB]: { desde: 1, visto: falso.estado.ahora - 10 * 24 * HORA, sello: selloChicoB } }); // anotación vieja y equivocada: hace 10 días
     fs.writeFileSync(cat4.archivo('models', 'rot_b', 'chico.png'), arte('rot_b chico NUEVO'));
     falso.limpiarRegistro();
     r = await publicar(cat4);
-    igual([(await cacheDe(urlChicoB)).status, borrados(falso), r.archivosEnEspera], [200, [], 1], 'CASO 1: lo que la tabla dejó de nombrar en ESTA publicación no se borra, aunque el anotador dijera "hace 10 días"');
-    igual(anot.leer(cfg, 'rotulos-modelos')[rutaChicoB].visto, falso.estado.ahora, 'su cuenta empieza hoy');
+    igual([(await cacheDe(urlChicoB)).status, borrados(falso), r.archivosEnEspera], [200, [], 1], 'CASO 1: lo que la tabla dejó de nombrar en ESTA publicación no se borra, aunque el registro dijera "hace 10 días"');
+    igual(anot.leer(cfg, BM)[rutaChicoB].visto, falso.estado.ahora, 'su cuenta empieza hoy');
 
-    // J5: el anotador roto → empieza de nuevo, no borra.
+    // J5: el registro de esta PC roto → se arma de nuevo con lo que está en uso; lo que esperaba ya no se borra.
     falso.avanzar(25 * HORA);
     fs.writeFileSync(archivoDe('pc-a'), '{{{ roto');
     try { fs.rmSync(`${archivoDe('pc-a')}.bak`); } catch (_) { /* no había */ }
     falso.limpiarRegistro();
     r = await publicar(cat4);
-    igual([r.archivosBorrados, borrados(falso), r.archivosEnEspera, r.errores], [0, [], 1, []], 'anotador ilegible: la publicación sale igual, no borra nada y vuelve a anotar');
+    igual([r.archivosBorrados, borrados(falso), r.archivosEnEspera, r.errores], [0, [], 0, []], 'registro ilegible: la publicación sale igual y no borra nada');
+    igual(Object.keys(anot.leer(cfg, BM)).sort(), falso.archivosDe(BM).filter((n) => n !== rutaChicoB), 'vuelven a entrar los archivos que esta PC tiene publicados');
     falso.avanzar(25 * HORA);
     r = await publicar(cat4);
-    igual([r.archivosBorrados, (await cacheDe(urlChicoB)).status], [1, 400], 'y un día después lo borra');
+    igual([r.archivosBorrados, (await cacheDe(urlChicoB)).status], [0, 200], 'PUNTO 1c: el que esperaba quedó fuera del registro: ya no se borra solo (lado seguro)');
+    falso.objetos.delete(`${BM}/${rutaChicoB}`);
 
     // J6: si la hora del servidor va para atrás, no se borra.
     fs.writeFileSync(cat4.archivo('models', 'rot_b', 'chico.png'), arte('rot_b chico OTRO MÁS'));
@@ -799,7 +958,47 @@ async function main() {
     igual((await publicar(cat4)).archivosBorrados, 0, '23 horas después: no');
     falso.avanzar(2 * HORA);
     igual((await publicar(cat4)).archivosBorrados, 1, '25 horas después: sí');
-    igual([falso.roturas, sueltos(falso, 'rotulos-modelos')], [[], []], 'sin roturas; no quedó nada suelto');
+
+    // J7: PUNTO 1d — entre elegir qué borrar y borrarlo, otra PC lo volvió a nombrar.
+    const Z = 'rot_a/chico-00000000000c.png';
+    falso.ponerArchivo(BM, Z, arte('Z'), 'image/png');
+    await limpiar({ subidos: [Z] });
+    falso.avanzar(25 * HORA);
+    let llamadas = 0;
+    falso.limpiarRegistro();
+    let res = await limpiar({ nombradas: async () => { llamadas += 1; const u = enUso(); if (llamadas >= 2) u.rutas.add(Z); return u; } });
+    igual([res, llamadas, falso.objetos.has(`${BM}/${Z}`), borrados(falso)], [{ borrados: 0, enEspera: 0, aviso: '' }, 2, true, []], 'PUNTO 1d: la tabla lo vuelve a nombrar justo antes del borrado: NO se borra');
+    igual(anot.leer(cfg, BM)[Z].visto, undefined, 'y deja de esperar (está en uso)');
+    // … y si justo antes de borrar aparece una dirección que no se entiende, tampoco.
+    igual(await limpiar(), { borrados: 0, enEspera: 1, aviso: '' }, 'vuelve a quedar sin nombrar: la cuenta empieza de nuevo');
+    falso.avanzar(25 * HORA);
+    llamadas = 0;
+    res = await limpiar({ nombradas: async () => { llamadas += 1; const u = enUso(); if (llamadas >= 2) u.raras.push({ quien: 'modelo «9» (grande)', direccion: 'cualquier cosa' }); return u; } });
+    ok(res.borrados === 0 && res.enEspera === 1 && /no se entiende/.test(res.aviso) && /modelo «9» \(grande\)/.test(res.aviso) && falso.objetos.has(`${BM}/${Z}`), `PUNTO 1b: una dirección que no se entiende justo antes de borrar: no borra y lo dice: "${res.aviso}"`);
+    res = await limpiar({ nombradas: async () => { const u = enUso(); u.raras.push({ quien: 'modelo «9» (grande)', direccion: 'cualquier cosa' }); return u; } });
+    ok(res.borrados === 0 && res.enEspera === 1 && /no se entiende/.test(res.aviso), 'PUNTO 1b: lo mismo si aparece al clasificar');
+    // J8: una fila lo nombra desde OTRO sitio (dirección que no es de Storage) con ese mismo nombre de archivo.
+    res = await limpiar({ nombradas: async () => enUso([{ quien: 'modelo «9»', direccion: 'https://imagenes.otra-web.example/rotulos/chico-00000000000c.png?v=2' }]) });
+    igual([res, falso.objetos.has(`${BM}/${Z}`)], [{ borrados: 0, enEspera: 0, aviso: '' }, true], 'un archivo con el mismo nombre que una dirección de otro sitio tampoco se borra (por las dudas)');
+    await limpiar();
+    falso.avanzar(25 * HORA);
+    igual([await limpiar(), falso.objetos.has(`${BM}/${Z}`)], [{ borrados: 1, enEspera: 0, aviso: '' }, false], 'sin nada de eso, pasado el día, se borra');
+    // J9: si no se puede anotar lo que se subió, se avisa (y no se borra).
+    const soloLee = { leer: (...a) => anot.leer(...a), guardar: (...a) => anot.guardar(...a), registrar: () => { throw new Error('disco lleno'); } };
+    res = await pw.limpiarBucket({ supabase, cfg, anotador: soloLee, bucket: BM, recien: new Set(), nombradas: async () => enUso(), subidos: ['rot_a/chico-00000000000d.png'] });
+    ok(res.borrados === 0 && /No se pudo anotar/.test(res.aviso), 'si no se puede anotar lo subido, la limpieza lo avisa');
+    // J10: más de 100 para borrar y la relectura falla en la segunda tanda.
+    const muchos = Array.from({ length: 150 }, (_, i) => `rot_k/grande-${i.toString(16).padStart(12, '0')}.png`);
+    for (const n of muchos) falso.ponerArchivo(BM, n, 'x', 'image/png');
+    igual(await limpiar({ subidos: muchos }), { borrados: 0, enEspera: 150, aviso: '' }, '150 archivos de esta app sin nombrar: anotados');
+    falso.avanzar(25 * HORA);
+    llamadas = 0;
+    falso.limpiarRegistro();
+    res = await limpiar({ nombradas: async () => { llamadas += 1; if (llamadas === 3) throw new Error('se cortó la red'); return enUso(); } });
+    igual([res.borrados, res.enEspera, falso.registro.filter((x) => x.op === 'borrar').map((x) => x.rutas.length)], [100, 50, [100]], 'PUNTO 1d: se relee antes de CADA tanda de 100; si la relectura de la segunda falla, esa tanda no se borra');
+    ok(/No se pudieron revisar/.test(res.aviso) && /se cortó la red/.test(res.aviso) && /no se borró ninguno más/.test(res.aviso), `y el aviso no dice que no se borró nada: "${res.aviso}"`);
+    igual([await limpiar(), falso.archivosDe(BM).filter((n) => n.startsWith('rot_k/')).length], [{ borrados: 50, enEspera: 0, aviso: '' }, 0], 'la pasada siguiente borra los 50 que faltaban');
+    igual([falso.roturas, sueltos(falso, BM)], [[], []], 'sin roturas; no quedó nada suelto');
   }
 
   // ================================================================ K
@@ -834,10 +1033,11 @@ async function main() {
     ok(subidas(falso).some((s) => s.ruta === rutaChico), '(lo intentó subir)');
 
     // K2: otra PC vuelve a publicar un modelo después de que esta leyó la lista del principio.
+    const DE_LA_OTRA = 'rot_b/grande-aaaaaaaaaaaa.jpg';
     let deLaOtra = '';
     falso.limpiarRegistro();
     falso.cuando({ metodo: 'GET', ruta: /\/rest\/v1\/modelos_rotulos$/, si: (u) => u.searchParams.get('id') === 'eq.rot_a' }, () => {
-      deLaOtra = falso.ponerArchivo('rotulos-modelos', 'rot_b/grande-aaaaaaaaaaaa.jpg', arte('rot_b, el de la otra PC'), 'image/jpeg', UN_ANIO);
+      deLaOtra = falso.ponerArchivo('rotulos-modelos', DE_LA_OTRA, arte('rot_b, el de la otra PC'), 'image/jpeg', UN_ANIO);
       const f = copia(falso.tablas.modelos_rotulos.get('rot_b'));
       f.sizes.grande.arte_url = deLaOtra;
       falso.ponerFila('modelos_rotulos', f);
@@ -845,19 +1045,27 @@ async function main() {
     r = await publicar(cat5);
     igual([r.errores, r.publicados], [[], 2], 'la otra PC cambió una fila en el medio: esta publica sin error');
     ok(falso.tablas.modelos_rotulos.get('rot_b').sizes.grande.arte_url !== deLaOtra, 'gana la última en escribir (esta), con un archivo que responde');
-    igual([(await cacheDe(deLaOtra)).status, borrados(falso), falso.roturas], [200, [], []], 'el archivo de la otra PC NO se borra en esta publicación (lo vio al releer la fila); sin roturas');
+    igual([(await cacheDe(deLaOtra)).status, borrados(falso), falso.roturas], [200, [], []], 'el archivo de la otra PC NO se borra en esta publicación; sin roturas');
     igual(await estados(urlsDeLasTablas(falso)), Array(7).fill(200), 'todo lo que nombran las tablas responde');
     falso.avanzar(25 * HORA);
     r = await publicar(cat5);
-    igual([(await cacheDe(deLaOtra)).status, sueltos(falso, 'rotulos-modelos')], [400, []], 'pasado el día, se limpia');
+    igual([(await cacheDe(deLaOtra)).status, r.archivosBorrados, sueltos(falso, 'rotulos-modelos')], [200, 0, [DE_LA_OTRA]], 'PUNTO 1c: pasado el día esta PC tampoco lo borra: no lo subió ella');
+    // La PC que SÍ lo subió lo tiene en su registro: esa lo limpia.
+    const anotB = anotadorDe('pc-b');
+    anotB.registrar(cfg, 'rotulos-modelos', [DE_LA_OTRA]);
+    r = await publicar(cat5, anotB);
+    igual([r.archivosBorrados, r.archivosEnEspera], [0, 1], 'la PC que lo subió lo ve sin nombrar: lo anota');
+    falso.avanzar(25 * HORA);
+    r = await publicar(cat5, anotB);
+    igual([r.archivosBorrados, (await cacheDe(deLaOtra)).status, sueltos(falso, 'rotulos-modelos')], [1, 400, []], 'y pasado SU día lo borra ella');
 
     // K3: cada PC lleva su cuenta; ninguna borra antes del día.
-    const anotB = anotadorDe('pc-b');
     const urlX = falso.tablas.modelos_rotulos.get('rot_a').sizes.chico.arte_url;
     fs.writeFileSync(cat5.archivo('models', 'rot_a', 'chico.png'), arte('rot_a chico de las dos PC'));
     r = await publicar(cat5, anot); // la PC A deja sin nombrar el chico de antes
+    igual(r.archivosEnEspera, 1, 'la PC A cambia un arte: el de antes queda esperando en su registro');
     falso.avanzar(20 * HORA);
-    r = await publicar(cat5, anotB); // la PC B lo ve suelto por primera vez
+    r = await publicar(cat5, anotB); // la PC B (que también lo tenía publicado) lo ve suelto por primera vez
     igual([r.archivosBorrados, r.archivosEnEspera], [0, 1], 'la PC B lo ve suelto por primera vez a las 20 horas: lo anota');
     falso.avanzar(10 * HORA);
     falso.limpiarRegistro();
@@ -871,41 +1079,282 @@ async function main() {
   }
 
   // ================================================================ L
-  console.log('\nL) Quitar de la web un modelo que ya no está en el catálogo');
+  console.log('\nL) PUNTO 2b: un modelo activo en la web que esta PC no tiene se APAGA al publicar (la fila no se borra)');
   {
     const { falso, cfg, anot, publicar } = await mundo('m6');
     const cat6 = armarCatalogo('cat6');
     await publicar(cat6);
-    const sobra = {
-      id: 'rot_z', numero: '86', nombre: '86', activo: true, orden: 7,
-      sizes: {
-        grande: { arte_url: falso.ponerArchivo('rotulos-modelos', 'rot_z/grande.png', arte('sobra grande'), 'image/png'), textBox: null, cutMm: null },
-        chico: { arte_url: falso.ponerArchivo('rotulos-modelos', 'rot_z/chico.png', arte('sobra chico'), 'image/png'), textBox: null, cutMm: null },
-        intermedio: { arte_url: 'https://otra-web.example/intermedio.png', textBox: null, cutMm: null },
-      },
-    };
-    falso.ponerFila('modelos_rotulos', sobra);
-    const quitar = (id) => pw.quitarModeloDeLaWeb({ supabase, cfg, store: cat6.store, anotador: anot, id });
-    let err = null;
-    try { await quitar('rot_a'); } catch (e) { err = e; }
-    ok(!!err && /catálogo de esta PC/.test(err.message) && falso.tablas.modelos_rotulos.has('rot_a'), 'no deja quitar un modelo que está en el catálogo de esta PC');
-    err = null;
-    try { await quitar(''); } catch (e) { err = e; }
-    ok(!!err, 'ni sin decir cuál');
+    const filaWeb = (id, nombre, extra = {}) => ({
+      id, numero: nombre, nombre, activo: true, orden: 7, arte_incluye_recuadro: false,
+      sizes: { grande: { arte_url: falso.ponerArchivo('rotulos-modelos', `${id}/grande.png`, arte(`${id} grande`), 'image/png'), textBox: { x: 1, y: 1, w: 1, h: 1 }, cutMm: { w: 60, h: 40 } } },
+      ...extra,
+    });
+    falso.ponerFila('modelos_rotulos', filaWeb('rot_z', '86'));
+    falso.ponerFila('modelos_rotulos', filaWeb('rot_y', '9'));
+    falso.ponerFila('modelos_rotulos', filaWeb('rot_x', '100', { activo: false })); // ya estaba apagado
+    const activo = (id) => falso.tablas.modelos_rotulos.get(id)?.activo;
+    const comparar = (store = cat6.store) => pw.compararConLaWeb({ supabase, cfg, store });
+
+    // L1: antes de publicar, la comparación dice cuáles se apagan (con nombre) y no escribe nada.
     falso.limpiarRegistro();
-    const q = await quitar('rot_z');
-    igual([q.nombre, q.yaNoEstaba, q.archivosEnEspera, q.aviso], ['86', false, 2, ''], 'quita el modelo que sobra y dice cuántos archivos quedan esperando');
-    ok(!falso.tablas.modelos_rotulos.has('rot_z') && falso.tablas.modelos_rotulos.size === 2, 'se va su fila, y solo la suya');
-    igual([falso.objetos.has('rotulos-modelos/rot_z/grande.png'), falso.objetos.has('rotulos-modelos/rot_z/chico.png'), borrados(falso)], [true, true, []], 'CASO 1: sus archivos NO se borran en el momento');
-    igual(falso.registro.filter((x) => x.op === 'tabla-borrar').map((x) => [x.tabla, x.id]), [['modelos_rotulos', 'rot_z']], 'un solo borrado de fila');
-    igual((await quitar('rot_z')).yaNoEstaba, true, 'quitarlo de nuevo no hace nada');
+    let c = await comparar();
+    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], catalogoVacio: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
+    ok(falso.registro.length > 0 && falso.registro.every((x) => x.op === 'leer'), 'comparar solo lee');
+
+    // L2: publicar SIN confirmar no apaga nada; lo informa.
     r = await publicar(cat6);
-    igual([r.soloEnLaWeb, r.archivosBorrados, r.archivosEnEspera], [[], 0, 2], 'la publicación siguiente ya no lo nombra; sus archivos siguen esperando');
+    igual([r.apagados, r.activosSinApagar, r.catalogoVacio], [[], [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], false], 'sin confirmación no se apaga ninguno; quedan informados como activos sin apagar');
+    igual([activo('rot_y'), activo('rot_z')], [true, true], 'y siguen activos');
+
+    // L3: confirmado uno → ese queda con activo = false. La fila no se borra, sus archivos tampoco.
+    const zAntes = copia(falso.tablas.modelos_rotulos.get('rot_z'));
+    falso.limpiarRegistro();
+    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    igual([r.apagados, r.activosSinApagar, r.errores], [[{ id: 'rot_z', nombre: '86' }], [{ id: 'rot_y', nombre: '9' }], []], 'confirmado «86»: se apaga ese y solo ese');
+    igual([activo('rot_z'), falso.tablas.modelos_rotulos.has('rot_z'), falso.tablas.modelos_rotulos.size], [false, true, 5], 'queda con activo = false; la fila NO se borra');
+    igual(falso.tablas.modelos_rotulos.get('rot_z'), { ...zAntes, activo: false }, 'y de la fila no cambia nada más');
+    igual(falso.registro.filter((x) => x.op === 'tabla' && x.id === 'rot_z').map((x) => x.fila), [{ activo: false }], 'a la tabla solo se le mandó activo = false');
+    ok(!falso.registro.some((x) => x.op === 'tabla-borrar') && borrados(falso).length === 0, 'no se borró ninguna fila ni ningún archivo');
+    igual([activo('rot_a'), activo('rot_b'), activo('rot_y'), activo('rot_x')], [true, true, true, false], 'los demás quedan como estaban');
     falso.avanzar(25 * HORA);
+    falso.limpiarRegistro();
+    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    igual([r.apagados, r.activosSinApagar, falso.registro.some((x) => x.op === 'tabla' && x.id === 'rot_z')], [[], [{ id: 'rot_y', nombre: '9' }], false], 'publicar de nuevo: el que ya está apagado no se vuelve a tocar');
+    igual([(await cacheDe(falso.tablas.modelos_rotulos.get('rot_z').sizes.grande.arte_url)).status, borrados(falso)], [200, []], 'pasado el día sus archivos siguen arriba (la fila los sigue nombrando)');
+    igual((await comparar()).seApagan, [{ id: 'rot_y', nombre: '9' }], 'la comparación ya no lo muestra');
+
+    // L4: nunca apaga un modelo que está en el catálogo de esta PC, aunque venga en la lista.
+    r = await publicar(cat6, anot, { apagar: ['rot_a', 'rot_b', 'rot_y', 'rot_nadie'] });
+    igual([r.apagados, r.activosSinApagar, activo('rot_a'), activo('rot_b'), activo('rot_y')], [[{ id: 'rot_y', nombre: '9' }], [], true, true, false], 'un modelo que esta PC tiene no se apaga aunque venga en la lista');
+
+    // L5: si el modelo vuelve al catálogo, publicar lo prende de nuevo.
+    cat6.modelos.push({ id: 'rot_z', nombre: '86', sizes: { grande: { arteFile: 'grande.png', ext: 'png', textBox: { x: 1, y: 1, w: 1, h: 1 }, cutMm: { w: 60, h: 40 } } } });
+    fs.mkdirSync(cat6.archivo('models', 'rot_z'), { recursive: true });
+    fs.writeFileSync(cat6.archivo('models', 'rot_z', 'grande.png'), arte('rot_z vuelve'));
     r = await publicar(cat6);
-    igual([r.archivosBorrados, falso.objetos.has('rotulos-modelos/rot_z/grande.png'), falso.objetos.has('rotulos-modelos/rot_z/chico.png')], [2, false, false], 'pasado el día se borran (se reconocen porque quedaron anotados)');
-    igual([falso.roturas, sueltos(falso, 'rotulos-modelos')], [[], []], 'sin roturas; nada suelto');
+    igual([activo('rot_z'), r.apagados, r.activosSinApagar, r.publicados], [true, [], [], 3], 'el modelo vuelve al catálogo: al publicar queda activo otra vez');
+    cat6.modelos.pop();
+
+    // L6: con el catálogo VACÍO no se apaga nada (un catálogo que no cargó no deja la web sin modelos).
+    const vacio = { ...cat6.store, listModels: () => [], listFonts: () => [] };
+    c = await comparar(vacio);
+    igual([c.catalogoVacio, c.seApagan, c.activosEnLaWeb], [true, [], 3], 'comparar con el catálogo vacío: no propone apagar nada');
+    r = await pw.publicarRotulos({ supabase, cfg, store: vacio, anotador: anot, apagar: ['rot_a', 'rot_b', 'rot_z'] });
+    igual([r.apagados, r.catalogoVacio, r.activosSinApagar.map((x) => x.id), activo('rot_a'), activo('rot_b'), activo('rot_z')], [[], true, ['rot_a', 'rot_b', 'rot_z'], true, true, true], 'publicar con el catálogo vacío: no apaga nada aunque estuviera confirmado');
+
+    // L7: falla el apagado → error con nombre; sigue activo y se reintenta la próxima vez.
+    falso.limpiarRegistro();
+    falso.fallar({ metodo: 'PATCH', ruta: /\/rest\/v1\/modelos_rotulos$/ });
+    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    ok(r.errores.length === 1 && /86 \(no se pudo apagar en la web\)/.test(r.errores[0].nombre) && activo('rot_z') === true, 'falla el apagado: error con nombre y el modelo sigue activo');
+    igual([r.apagados, r.activosSinApagar], [[], [{ id: 'rot_z', nombre: '86' }]], 'y queda informado como activo sin apagar');
+    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    igual([r.apagados, r.errores, activo('rot_z')], [[{ id: 'rot_z', nombre: '86' }], [], false], 'la publicación siguiente lo apaga');
+
+    // L8: si lo de ESTA PC no quedó publicado entero, no se apaga nada (la web no puede quedar sin modelos).
+    falso.ponerFila('modelos_rotulos', filaWeb('rot_v', '77'));
+    await publicar(cat6); // (deja al día sus archivos; sin confirmar no lo apaga)
+    const chicoB = fs.readFileSync(cat6.archivo('models', 'rot_b', 'chico.png'));
+    fs.writeFileSync(cat6.archivo('models', 'rot_b', 'chico.png'), arte('rot_b chico que no sube'));
+    falso.limpiarRegistro();
+    falso.fallar({ metodo: 'POST', ruta: /\/storage\/v1\/object\/rotulos-modelos\/rot_b\/chico-/ });
+    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    igual([r.errores.length, r.apagados, r.activosSinApagar, activo('rot_v')], [1, [], [{ id: 'rot_v', nombre: '77' }], true], 'un modelo de esta PC no se pudo publicar: NO se apaga el confirmado');
+    ok(r.sinApagarPorque === 'errores' && !falso.registro.some((x) => x.op === 'tabla' && x.id === 'rot_v'), `y dice por qué: "${r.sinApagarPorque}" (no escribió nada en esa fila)`);
+    fs.writeFileSync(cat6.archivo('models', 'rot_b', 'chico.png'), chicoB);
+    const medianoA = fs.readFileSync(cat6.archivo('models', 'rot_a', 'intermedio.png'));
+    fs.rmSync(cat6.archivo('models', 'rot_a', 'intermedio.png'));
+    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    igual([r.errores, r.faltanArchivos.length, r.apagados, activo('rot_v')], [[], 1, [], true], 'a un modelo de esta PC le falta un archivo: tampoco se apaga');
+    igual(r.sinApagarPorque, 'faltan', 'y dice por qué');
+    fs.writeFileSync(cat6.archivo('models', 'rot_a', 'intermedio.png'), medianoA);
+    // Ningún modelo de esta PC llega a publicarse (todas las subidas fallan): la web queda como estaba.
+    const sinArchivos = { ...cat6.store, modelDir: (id) => path.join(TMP, 'no-existe', id) };
+    r = await pw.publicarRotulos({ supabase, cfg, store: sinArchivos, anotador: anot, apagar: ['rot_v'] });
+    igual([r.publicados, r.apagados, activo('rot_v'), activo('rot_a'), activo('rot_b')], [0, [], true, true, true], 'la carpeta del catálogo no se puede leer: no se publica ni se apaga nada');
+    // Un modelo que entró al catálogo MIENTRAS se publicaba ya no es "uno que esta PC no tiene".
+    let lecturas = 0;
+    const entraDespues = { ...cat6.store, listModels: () => { lecturas += 1; const base = cat6.store.listModels(); return lecturas === 1 ? base : [...base, { id: 'rot_v', nombre: '77', sizes: {} }]; } };
+    r = await pw.publicarRotulos({ supabase, cfg, store: entraDespues, anotador: anot, apagar: ['rot_v'] });
+    igual([r.apagados, r.activosSinApagar, activo('rot_v'), r.errores], [[], [], true, []], 'el modelo que entró al catálogo durante la publicación no se apaga');
+    // Ningún modelo de esta PC tiene arte (no hay nada que publicar): tampoco se apaga.
+    const sinArte = { ...cat6.store, listModels: () => cat6.store.listModels().map((m) => ({ ...m, sizes: {} })) };
+    r = await pw.publicarRotulos({ supabase, cfg, store: sinArte, anotador: anot, apagar: ['rot_v'] });
+    igual([r.publicados, r.errores, r.faltanArchivos.filter((f) => f.tipo === 'modelo'), r.apagados, activo('rot_v')], [0, [], [], [], true], 'ningún modelo de esta PC llegó a publicarse (sin errores ni archivos que falten): no se apaga nada');
+    igual(r.sinApagarPorque, 'nada', 'y dice por qué');
+    // Con todo publicado, sí.
+    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    igual([r.errores, r.faltanArchivos, r.apagados, activo('rot_v'), r.avisos, r.sinApagarPorque], [[], [], [{ id: 'rot_v', nombre: '77' }], false, [], null], 'con todo lo de esta PC publicado, la publicación siguiente lo apaga');
+    igual([falso.roturas, falso.tablas.modelos_rotulos.size], [[], 6], 'sin roturas; las 6 filas siguen en la tabla');
+    ok(!falso.registro.some((x) => x.op === 'desconocido' || x.op === 'tabla-borrar'), 'no se pidió nada raro ni se borró ninguna fila');
+  }
+
+  // ================================================================ M
+  console.log('\nM) PUNTO 2c: pedidos de rótulos SIN ARMAR que usan un modelo');
+  {
+    const { falso, cfg } = await mundo('m7');
+    const pedido = (id, modelo, extra = {}) => ({ id, numero_presupuesto: 1000 + id, nombre: `Cliente ${id}`, modelo_id: modelo, procesado_printlayout: false, ...extra });
+    falso.ponerFila('pedido_rotulo', pedido(1, 'rot_a'));
+    falso.ponerFila('pedido_rotulo', pedido(2, 'rot_b'));
+    falso.ponerFila('pedido_rotulo', pedido(3, 'rot_a', { procesado_printlayout: true })); // ya armado
+    falso.ponerFila('pedido_rotulo', pedido(4, 'rot_a', { numero_presupuesto: null, nombre: '  Ana \n María ' })); // sin pagar todavía
+    falso.ponerFila('pedido_rotulo', pedido(5, 'rot_c'));
+    falso.limpiarRegistro();
+    const p = await pw.pedidosSinArmar({ supabase, cfg, ids: ['rot_a', 'rot_c', 'rot_nadie'] });
+    igual(p, [
+      { id: 1, modeloId: 'rot_a', etiqueta: 'PR-1001', nombre: 'Cliente 1' },
+      { id: 4, modeloId: 'rot_a', etiqueta: 'sin número todavía', nombre: 'Ana María' },
+      { id: 5, modeloId: 'rot_c', etiqueta: 'PR-1005', nombre: 'Cliente 5' },
+    ], 'trae los pedidos sin armar de esos modelos (no los ya armados ni los de otros modelos)');
+    ok(falso.registro.length > 0 && falso.registro.every((x) => x.op === 'leer' && x.tabla === 'pedido_rotulo'), 'solo lee la tabla de pedidos');
+    falso.limpiarRegistro();
+    igual([await pw.pedidosSinArmar({ supabase, cfg, ids: [] }), falso.registro.length], [[], 0], 'sin modelos que mirar no pregunta nada');
+    falso.fallar({ metodo: 'GET', ruta: /\/rest\/v1\/pedido_rotulo$/ });
+    let tiro = null;
+    try { await pw.pedidosSinArmar({ supabase, cfg, ids: ['rot_a'] }); } catch (e) { tiro = e; }
+    ok(!!tiro, 'si la web no contesta tira error (la pantalla dice que no se pudo comprobar y pide confirmar)');
+    // Más de 1.000 pedidos sin armar: los mira todos.
+    for (let i = 10; i < 1110; i++) falso.ponerFila('pedido_rotulo', pedido(i, i === 999 ? 'rot_q' : 'rot_b'));
+    igual((await pw.pedidosSinArmar({ supabase, cfg, ids: ['rot_q'] })).map((x) => x.id), [999], 'PUNTO 1d: con más de 1.000 pedidos sin armar encuentra el que está más allá del 1.000');
     ok(!falso.registro.some((x) => x.op === 'desconocido'), 'no se pidió nada que el Supabase de mentira no conozca');
+  }
+
+  // ================================================================ N
+  console.log('\nN) PUNTO 1a / 1b: la dirección se entiende por su forma; si no se entiende, no se borra');
+  {
+    const { falso, cfg, url, anot, publicar } = await mundo('m8');
+    const BM = 'rotulos-modelos';
+    const cat8 = armarCatalogo('cat8');
+    await publicar(cat8);
+    // N1: las filas tienen el dominio escrito de OTRA forma que la configuración de esta PC.
+    const otroDominio = 'https://Proyecto-De-Prueba.Supabase.CO';
+    for (const f of falso.tablas.modelos_rotulos.values()) for (const s of Object.values(f.sizes)) s.arte_url = s.arte_url.replace(url, otroDominio);
+    for (const f of falso.tablas.tipografias_rotulos.values()) f.archivo_url = f.archivo_url.replace(url, otroDominio);
+    // Un modelo que esta PC no tiene (apagado), con su archivo al día y la dirección con ese otro dominio.
+    falso.ponerArchivo(BM, 'rot_q/grande-0123456789ab.png', arte('rot_q'), 'image/png', UN_ANIO);
+    falso.ponerFila('modelos_rotulos', { id: 'rot_q', numero: '7', nombre: '7', activo: false, orden: 9, sizes: { grande: { arte_url: `${otroDominio}/storage/v1/object/public/${BM}/rot_q/grande-0123456789ab.png`, textBox: null, cutMm: null } } });
+    ok(urlsDeLasTablas(falso).length === 8 && urlsDeLasTablas(falso).every((u) => u.startsWith(otroDominio)), 'punto de partida: las 8 direcciones de las tablas con un dominio distinto al de la configuración');
+    // Lo peor que pudo dejar anotado una versión que comparaba el dominio: TODO "sin nombrar" hace dos días.
+    const marcarTodo = async (bucket, niveles) => {
+      const reg = {};
+      for (const a of (await supabase.listarBucket(cfg, bucket, { niveles })).archivos) reg[a.ruta] = { desde: 1, visto: falso.estado.ahora - 48 * HORA, sello: a.sello };
+      anot.guardar(cfg, bucket, reg);
+      return Object.keys(reg).length;
+    };
+    igual([await marcarTodo(BM, 1), await marcarTodo('rotulos-fuentes', 0)], [6, 2], 'y los 8 archivos en uso anotados como "sin nombrar" hace dos días');
+    falso.limpiarRegistro();
+    r = await publicar(cat8);
+    igual([r.archivosSubidos, r.archivosSinCambios, subidas(falso).length, r.errores], [0, 8, 0, []], 'PUNTO 1a: el mismo archivo con el dominio escrito distinto NO se vuelve a subir');
+    igual([r.archivosBorrados, borrados(falso), r.archivosEnEspera, r.avisos], [0, [], 0, []], 'PUNTO 1a: y no se borra NINGUNO: están en uso aunque la dirección tenga otro dominio');
+    igual([falso.archivosDe(BM).length, falso.archivosDe('rotulos-fuentes').length, falso.roturas], [6, 2, []], 'los 8 siguen arriba; sin roturas');
+    ok(falso.tablas.modelos_rotulos.get('rot_q').sizes.grande.arte_url.startsWith(otroDominio), 'la fila que esta PC no tiene quedó con su dirección como estaba (otro dominio) y su archivo en uso');
+    igual([esperando(anot, cfg, BM), esperando(anot, cfg, 'rotulos-fuentes')], [[], []], 'y dejan de figurar como "sin nombrar"');
+    // La configuración de esta PC escrita distinto (mayúsculas): mismo registro, nada que subir ni borrar.
+    const cfgMayus = { ...cfg, supabaseUrl: url.replace('http://', 'HTTP://') };
+    igual([pw.claveProyecto(cfgMayus) === pw.claveProyecto(cfg), anot.leer(cfgMayus, BM)], [true, anot.leer(cfg, BM)], 'PUNTO 1a: el registro de esta PC es el mismo aunque la configuración tenga la dirección escrita distinto');
+    falso.limpiarRegistro();
+    r = await pw.publicarRotulos({ supabase, cfg: cfgMayus, store: cat8.store, anotador: anot });
+    igual([r.errores, r.archivosSubidos, r.archivosBorrados, borrados(falso), falso.roturas], [[], 0, 0, [], []], 'PUNTO 1a: publicar con la configuración escrita distinto: no sube ni borra nada');
+
+    // N2: PUNTO 1b — una dirección de la tabla que no se entiende: esa publicación no borra nada y lo dice.
+    fs.writeFileSync(cat8.archivo('models', 'rot_a', 'chico.png'), arte('rot_a chico v2'));
+    fs.writeFileSync(cat8.archivo('fonts', 'font_x.ttf'), arte('fuente font_x v2'));
+    r = await publicar(cat8);
+    igual(r.archivosEnEspera, 2, 'cambian un arte y una tipografía: los 2 de antes quedan esperando');
+    falso.avanzar(25 * HORA);
+    falso.ponerFila('tipografias_rotulos', { id: 'font_r', familia: 'Rara', ext: 'ttf', activo: false, orden: 9, archivo_url: `${url}/storage/v1/object/public/rotulos-fuentes/%E0%A4%A.ttf` });
+    falso.limpiarRegistro();
+    r = await publicar(cat8);
+    igual([r.archivosBorrados, r.archivosEnEspera, borrados(falso), r.errores, r.fuentesErrores, r.publicados], [0, 2, [], [], [], 2], 'PUNTO 1b: con una dirección que no se entiende (en una tipografía), no se borra nada en NINGUNO de los dos buckets; se publica igual');
+    ok(r.avisos.length === 1 && /no se entiende/.test(r.avisos[0]) && /la tipografía «Rara»/.test(r.avisos[0]), `PUNTO 1b: y lo dice una vez, con el nombre de la fila: "${r.avisos[0]}"`);
+    falso.tablas.tipografias_rotulos.delete('font_r');
+    for (const sizes of ['esto no es una lista de tamaños', ['a'], { grande: 'ni esto' }, { grande: { arte_url: 123 } }, { grande: { arte_url: `${url}/storage/v1/object/public/${BM}/rot_r/../rot_a/x.png` } }, { grande: { arte_url: `${url}/storage/v1/object/list/${BM}` } }]) {
+      falso.ponerFila('modelos_rotulos', { id: 'rot_r', numero: '8', nombre: 'Raro', activo: false, orden: 9, sizes });
+      falso.limpiarRegistro();
+      const antes = falso.roturas.length;
+      r = await publicar(cat8);
+      falso.roturas.length = antes; // (la fila rara del test "nombra" algo que no existe: no es una rotura de la publicación)
+      ok(r.archivosBorrados === 0 && borrados(falso).length === 0 && r.errores.length === 0 && r.avisos.length === 1 && /no se entiende/.test(r.avisos[0]) && /el modelo «Raro»/.test(r.avisos[0]), `PUNTO 1b: fila de modelo con sizes = ${JSON.stringify(sizes).slice(0, 60)}: no borra y avisa`);
+    }
+    falso.tablas.modelos_rotulos.delete('rot_r');
+    falso.limpiarRegistro();
+    r = await publicar(cat8);
+    igual([r.archivosBorrados, r.archivosEnEspera, r.avisos, borrados(falso).length], [2, 0, [], 2], 'corregida la fila, la publicación siguiente borra los 2 que esperaban');
+    falso.ponerFila('modelos_rotulos', { id: 'rot_r', numero: '8', nombre: 'Raro', activo: false, orden: 9, sizes: { grande: { arte_url: 123 } } });
+    r = await publicar(cat8);
+    ok(r.archivosEnEspera === 0 && r.archivosBorrados === 0 && r.avisos.length === 1 && /no se entiende/.test(r.avisos[0]), 'PUNTO 1b: lo dice aunque ese día no hubiera nada para borrar');
+    falso.tablas.modelos_rotulos.delete('rot_r');
+
+    // N3: OTRA tabla de la web (las letras de fotos) que nombra un archivo de estos buckets.
+    const fyVieja = falso.tablas.tipografias_rotulos.get('font_y').archivo_url;
+    const rutaFyVieja = rutaDe(falso, 'rotulos-fuentes', fyVieja);
+    fs.writeFileSync(cat8.archivo('fonts', 'font_y.otf'), arte('fuente font_y v2'));
+    r = await publicar(cat8);
+    igual(r.archivosEnEspera, 1, 'cambia una tipografía: la de antes queda esperando');
+    falso.avanzar(25 * HORA);
+    falso.limpiarRegistro();
+    falso.fallar({ metodo: 'GET', ruta: /\/rest\/v1\/fuentes_fotos$/, veces: 99 });
+    r = await publicar(cat8);
+    ok(r.archivosBorrados === 0 && borrados(falso).length === 0 && r.avisos.length === 2 && r.avisos.every((a) => /No se pudieron revisar/.test(a)), 'no se puede leer la tabla de letras de fotos: no se borra nada (y se avisa)');
+    falso.sinFallas();
+    falso.ponerFila('fuentes_fotos', { id: 'ff1', familia: 'Lobster', ext: 'otf', archivo_url: fyVieja.replace(url, otroDominio) });
+    falso.limpiarRegistro();
+    r = await publicar(cat8);
+    igual([r.archivosBorrados, r.archivosEnEspera, r.avisos, falso.objetos.has(`rotulos-fuentes/${rutaFyVieja}`)], [0, 0, [], true], 'la tabla de letras de fotos nombra ese archivo: está en uso, no se borra');
+    falso.tablas.fuentes_fotos.delete('ff1');
+    falso.estado.sinTabla = ['fuentes_fotos']; // una web que todavía no tiene esa tabla
+    falso.limpiarRegistro();
+    r = await publicar(cat8);
+    igual([r.archivosBorrados, r.archivosEnEspera, r.avisos, r.errores, falso.registro.some((x) => x.op === 'sin-tabla')], [0, 1, [], [], true], 'si esa tabla no existe en la web, la limpieza sigue igual (sin aviso): el archivo vuelve a esperar');
+    falso.avanzar(25 * HORA);
+    r = await publicar(cat8);
+    igual([r.archivosBorrados, r.archivosEnEspera, r.avisos, falso.objetos.has(`rotulos-fuentes/${rutaFyVieja}`)], [1, 0, [], false], 'y pasado su día se borra');
+    falso.estado.sinTabla = [];
+    igual([falso.roturas, sueltos(falso, BM), sueltos(falso, 'rotulos-fuentes')], [[], [], []], 'sin roturas; nada suelto');
+    ok(!falso.registro.some((x) => x.op === 'desconocido'), 'no se pidió nada que el Supabase de mentira no conozca');
+  }
+
+  // ================================================================ O
+  console.log('\nO) PUNTO 1d: la tabla se lee ENTERA aunque pase de 1.000 filas');
+  {
+    const { falso, cfg, anot, publicar } = await mundo('m9');
+    const BM = 'rotulos-modelos';
+    const cat9 = armarCatalogo('cat9');
+    await publicar(cat9);
+    // 1.200 filas de modelos viejos (apagados) que quedan ANTES que las de esta PC en la lista.
+    for (let i = 0; i < 1200; i++) falso.ponerFila('modelos_rotulos', { id: `m${String(i).padStart(4, '0')}`, numero: String(i), nombre: `viejo ${i}`, activo: false, orden: i, sizes: {} });
+    const paginas = () => falso.registro.filter((x) => x.op === 'leer' && x.tabla === 'modelos_rotulos' && x.id === null).map((x) => [x.desde, x.filas]);
+    falso.limpiarRegistro();
+    let filas = await supabase.listModelosRotulos(cfg);
+    igual([filas.length, filas[0].id, filas[1201].id, new Set(filas.map((f) => f.id)).size], [1202, 'm0000', 'rot_b', 1202], 'trae las 1.202 filas, sin repetir');
+    igual(paginas(), [[0, 1000], [1000, 202]], 'de a páginas de 1.000');
+    falso.estado.maxFilas = 500; // el servidor entrega menos de lo pedido
+    falso.limpiarRegistro();
+    filas = await supabase.listModelosRotulos(cfg);
+    igual([filas.length, paginas()], [1202, [[0, 500], [500, 500], [1000, 202]]], 'si el servidor corta en 500, sigue pidiendo hasta tenerlas todas');
+    falso.estado.maxFilas = 1000;
+    falso.estado.sinTotal = true; // el servidor no dice cuántas hay
+    falso.limpiarRegistro();
+    filas = await supabase.listModelosRotulos(cfg);
+    igual([filas.length, paginas()], [1202, [[0, 1000], [1000, 202], [1202, 0]]], 'si no dice el total, pide hasta que una página viene vacía');
+    falso.estado.sinTotal = false;
+    falso.fallar({ metodo: 'GET', ruta: /\/rest\/v1\/modelos_rotulos$/, si: (u) => u.searchParams.get('offset') === '1000' });
+    let tiro = null;
+    try { await supabase.listModelosRotulos(cfg); } catch (e) { tiro = e; }
+    ok(!!tiro, 'si falla una página no devuelve la lista a medias: tira error');
+    // Las filas de esta PC quedaron después de la 1.000. Con los archivos en uso anotados
+    // como "sin nombrar" hace dos días, la limpieza tiene que verlas igual.
+    const reg = {};
+    for (const a of (await supabase.listarBucket(cfg, BM, { niveles: 1 })).archivos) reg[a.ruta] = { desde: 1, visto: falso.estado.ahora - 48 * HORA, sello: a.sello };
+    anot.guardar(cfg, BM, reg);
+    falso.limpiarRegistro();
+    const res = await pw.limpiarBucket({ supabase, cfg, anotador: anot, bucket: BM, recien: new Set(), nombradas: () => pw.usoDeRotulos(supabase, cfg, BM) });
+    igual([res, falso.archivosDe(BM).length, borrados(falso)], [{ borrados: 0, enEspera: 0, aviso: '' }, 5, []], 'PUNTO 1d: los archivos que nombran las filas de después de la 1.000 están en uso: no se borra ninguno');
+    igual((await pw.compararConLaWeb({ supabase, cfg, store: cat9.store })).activosEnLaWeb, 2, 'y la comparación ve los 2 activos, que están después de la fila 1.000');
+    // Lo mismo, con una fila ACTIVA que esta PC no tiene más allá de la 1.000.
+    falso.ponerFila('modelos_rotulos', { id: 'rot_zz', numero: '99', nombre: '99', activo: true, orden: 5, sizes: {} });
+    igual((await pw.compararConLaWeb({ supabase, cfg, store: cat9.store })).seApagan, [{ id: 'rot_zz', nombre: '99' }], 'PUNTO 2b: un modelo activo más allá de la fila 1.000 también se ve');
+    igual([falso.roturas, falso.registro.some((x) => x.op === 'desconocido')], [[], false], 'sin roturas ni pedidos desconocidos');
   }
 
   for (const m of mundos) await m.falso.cerrar();
