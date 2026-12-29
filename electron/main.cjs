@@ -1140,6 +1140,33 @@ ipcMain.handle('rotulos:font-remove', (_evt, id) => {
   }
 });
 
+// ¿La web ofrece esta tipografía? (antes de borrarla de la PC) Solo lee.
+ipcMain.handle('rotulos:font-en-la-web', async (_evt, id) => {
+  try {
+    const cfg = intakeService.getConfig();
+    if (!cfg?.supabaseUrl || !cfg?.serviceKey) return { ok: true, sinWeb: true, publicada: false, otras: 0 };
+    return { ok: true, ...(await publicarWeb.fuenteEnLaWeb({ supabase, cfg, id })) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('rotulos:font-apagar-web', async (_evt, id) => {
+  try {
+    return { ok: true, ...(await publicarWeb.apagarFuente({ supabase, cfg: intakeService.getConfig(), id })) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Los artes del catálogo que faltan o están rotos (van a "Para revisar").
+ipcMain.handle('rotulos:artes-mal', async () => {
+  try {
+    return { ok: true, artes: await rotulosModelo.artesConProblema(rotulosStore.listModels(), rotulosStore.modelDir) };
+  } catch (err) {
+    return { ok: false, error: err.message, artes: [] };
+  }
+});
+
 ipcMain.handle('rotulos:models-list', () => rotulosStore.listModels());
 
 // Guarda el modelo: escribe las imágenes (dataURL -> archivo full-res) al catálogo
@@ -1295,6 +1322,16 @@ ipcMain.handle('rotulos:respaldo-leer', (_evt, nombre) => {
   }
 });
 
+// Qué pasaría al volver a una copia de la lista (para decirlo antes). No escribe.
+ipcMain.handle('rotulos:respaldo-mirar', (_evt, nombre) => {
+  try {
+    if (!rotulosCarpeta.esCopiaDeLista(nombre)) return { ok: true, vistos: [], otroArte: [] };
+    return { ok: true, ...rotulosCarpeta.restaurarCopiaDeLista(rotulosStore.rotulosDir(), nombre, { simular: true }) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 // Volver a poner un respaldo: el catálogo queda como estaba ese día (antes se
 // guarda una copia del de hoy).
 ipcMain.handle('rotulos:respaldo-restaurar', (_evt, nombre) => {
@@ -1412,9 +1449,10 @@ ipcMain.handle('rotulos:publish-web', async (_evt, opts) => {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
     const apagar = Array.isArray(opts?.apagar) ? opts.apagar.map(String) : [];
+    const apagarFuentes = Array.isArray(opts?.apagarFuentes) ? opts.apagarFuentes.map(String) : [];
     // Apagar "muchos" de una vez: solo si la pantalla lo confirmó aparte.
     const confirmaMuchos = opts?.confirmaMuchos === true;
-    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), apagar, confirmaMuchos });
+    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), apagar, apagarFuentes, confirmaMuchos });
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };

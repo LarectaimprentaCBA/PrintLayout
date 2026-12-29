@@ -376,8 +376,8 @@ export default function PrintModal({
               <div data-aviso="papel-chico" className="mt-1.5 rounded border border-red-600 bg-red-950/50 px-2 py-1.5 text-[11px] leading-relaxed text-red-200">
                 <b className="block text-xs">{faltaPapel.girada ? 'El papel de la impresora está girado' : 'El papel de la impresora es más chico que la hoja'}</b>
                 La hoja del trabajo mide <b>{medida(sheetMm.w, sheetMm.h)}</b> y la impresora está
-                configurada en <b>{medida(papelDriver.w, papelDriver.h)}</b>. Se van a
-                cortar {textoDelCorte(faltaPapel)}. Entrá a “Configurar impresora” y
+                configurada en <b>{medida(papelDriver.w, papelDriver.h)}</b>. Quedan
+                afuera {textoDelCorte(faltaPapel)}: lo que haya impreso ahí sale cortado. Entrá a “Configurar impresora” y
                 {faltaPapel.girada ? ' cambiá la orientación.' : ' elegí el papel correcto.'}
               </div>
             )}
@@ -615,7 +615,7 @@ export default function PrintModal({
             disabled={!canPrint || esperandoPapel || openingConfig}
             className={`rounded px-3 py-1 text-xs font-medium text-white disabled:opacity-40 ${faltaPapel ? 'bg-red-700 hover:bg-red-600' : 'bg-accent-600 hover:bg-accent-500'}`}
           >
-            {faltaPapel ? 'Imprimir igual (sale cortado)' : 'Imprimir'}
+            {esperandoPapel ? 'Consultando la impresora…' : faltaPapel ? 'Imprimir igual (puede salir cortado)' : 'Imprimir'}
           </button>
         </div>
       </div>

@@ -105,11 +105,96 @@ export function avisoSeApagan(comparar) {
   };
 }
 
+// Lo mismo con las TIPOGRAFÍAS que la web ofrece y esta PC ya no tiene.
+//   comparar = { fuentesSeApagan: [{ id, nombre }], fuentesActivas, fuentesMuchas }
+export function avisoFuentesSeApagan(comparar) {
+  const lista2 = (comparar?.fuentesSeApagan || []).filter((x) => x && x.id);
+  if (lista2.length === 0) return null;
+  const uno = lista2.length === 1;
+  const activas = Number(comparar?.fuentesActivas) || 0;
+  const cuantas = `${lista2.length}${activas > 0 ? ` de las ${activas}` : ''} ${uno && !activas ? 'tipografía' : 'tipografías'}${activas > 0 ? ' que la web ofrece' : ''}`;
+  return {
+    ids: lista2.map((x) => String(x.id)),
+    nombres: lista2.map((x) => String(x.nombre || x.id)),
+    muchos: !!comparar?.fuentesMuchas,
+    cuantas,
+    titulo: uno
+      ? 'La web ofrece 1 tipografía que ya no está en esta PC. Al publicar SE APAGA EN LA WEB:'
+      : `La web ofrece ${lista2.length} tipografías que ya no están en esta PC. Al publicar SE APAGAN EN LA WEB:`,
+    detalle: uno
+      ? 'El cliente deja de verla y ya no la puede elegir. No se borra nada: si la volvés a cargar y publicás, se prende de nuevo.'
+      : 'El cliente deja de verlas y ya no las puede elegir. No se borra nada: si las volvés a cargar y publicás, se prenden de nuevo.',
+  };
+}
+
+// El cartel de antes de publicar, con los modelos y las tipografías juntos.
+// → null, o { ids, nombres, titulo, detalle (modelos; vacío si no hay), fuentes, ... }
+export function cartelDePublicar(comparar) {
+  const modelos = avisoSeApagan(comparar);
+  const fuentes = avisoFuentesSeApagan(comparar);
+  if (!fuentes) return modelos;
+  const n = (modelos?.ids.length || 0) + fuentes.ids.length;
+  const muchos = !!modelos?.muchos || fuentes.muchos;
+  const alertaFuentes = fuentes.muchos
+    ? `${fuentes.ids.length === 1 ? 'Es' : 'Son'} ${fuentes.cuantas}. Si a esta PC le faltan letras, NO ${fuentes.ids.length === 1 ? 'la' : 'las'} apagues: usá «Publicar sin apagar».`
+    : '';
+  return {
+    ids: [], nombres: [], titulo: '', detalle: '',
+    ...(modelos || {}),
+    fuentes,
+    muchos,
+    alerta: [modelos?.alerta, alertaFuentes].filter(Boolean).join(' '),
+    sinApagar: 'Publicar sin apagar',
+    detalleSinApagar: '«Publicar sin apagar» sube lo de esta PC y deja eso como está en la web.',
+    confirmar: muchos
+      ? [
+        `Vas a APAGAR en la web: ${[modelos && `${modelos.ids.length} ${modelos.ids.length === 1 ? 'modelo' : 'modelos'} (${modelos.nombres.join(', ')})`, `${fuentes.cuantas} (${fuentes.nombres.join(', ')})`].filter(Boolean).join(' y ')}.`,
+        'Los clientes no lo van a poder pedir hasta que se publique de nuevo desde una PC que lo tenga.',
+        '¿Apagar?',
+      ].join('\n\n')
+      : '',
+    boton: modelos ? `Publicar y apagar todo eso (${n})` : (n === 1 ? 'Publicar y apagar esa tipografía' : `Publicar y apagar esas ${n}`),
+  };
+}
+
+// Antes de BORRAR una tipografía de esta PC.
+//   enWeb = lo que devuelve api.fontEnLaWeb(id): { ok, sinWeb, publicada, otras, pedidos, error }
+// → { pregunta, ofrecer: texto de la segunda pregunta ('' = no hay nada que apagar), nota }
+export function avisoBorrarFuente(familia, enWeb) {
+  const base = `¿Eliminar la tipografía «${familia}» de esta PC?`;
+  if (!enWeb || enWeb.sinWeb) return { pregunta: base, ofrecer: '', nota: '' };
+  if (!enWeb.ok) {
+    return { pregunta: `${base}\n\nNo se pudo comprobar si la web la ofrece (${enWeb.error || 'sin respuesta'}). Si está publicada, los clientes la siguen pudiendo elegir hasta que toques «Publicar a la web» y confirmes que se apague.`, ofrecer: '', nota: '' };
+  }
+  const pedidos = enWeb.pedidos || [];
+  const dePedidos = pedidos.length ? [
+    `Hay ${cuantos(pedidos.length, 'pedido', 'pedidos')} de la web SIN ARMAR con esta letra:`,
+    ...pedidos.slice(0, TOPE_LISTA).map((p) => `• ${p.etiqueta}${p.nombre ? ` «${p.nombre}»` : ''}`),
+    ...(pedidos.length > TOPE_LISTA ? [`• … y ${pedidos.length - TOPE_LISTA} más`] : []),
+    pedidos.length === 1 ? 'Si seguís, ese pedido no se va a poder armar.' : 'Si seguís, esos pedidos no se van a poder armar.',
+  ].join('\n') : '';
+  const unir = (...xs) => xs.filter(Boolean).join('\n\n');
+  if (!enWeb.publicada) return { pregunta: unir(base, dePedidos), ofrecer: '', nota: '' };
+  if (!(enWeb.otras > 0)) {
+    return {
+      pregunta: unir(base, 'OJO: es la ÚNICA tipografía que la web ofrece, así que no se puede apagar. Los clientes la van a seguir eligiendo y esos pedidos no se van a poder armar en esta PC. Antes de borrarla, cargá otra y publicá.', dePedidos),
+      ofrecer: '',
+      nota: `«${familia}» sigue ACTIVA en la web: es la única que tiene. Cargá otra tipografía y tocá «Publicar a la web».`,
+    };
+  }
+  return {
+    pregunta: unir(base, 'OJO: está publicada, los clientes la pueden elegir en la web. Si la borrás, después te pregunto si también la apago ahí.', dePedidos),
+    ofrecer: `¿Apagar también «${familia}» en la web?\n\nEl cliente deja de verla. No se borra nada: si la volvés a cargar y publicás, se prende de nuevo.\n\nSi la dejás prendida, los pedidos que la elijan no se van a poder armar en esta PC.`,
+    nota: `«${familia}» sigue ACTIVA en la web: los pedidos que la elijan no se van a poder armar en esta PC. Se apaga al «Publicar a la web».`,
+  };
+}
+
 // Lo que hace el botón "Publicar y apagar" del cartel. Si son muchos, antes
 // pregunta aparte (`preguntar(texto)` → sí/no; en la pantalla es window.confirm).
-// → { publicar: false } | { publicar: true, apagar: [ids], confirmaMuchos }
+// → { publicar: false } | { publicar: true, apagar: [ids], confirmaMuchos, apagarFuentes? }
 export function decidirApagar(cartel, preguntar) {
-  if (!cartel || !Array.isArray(cartel.ids) || cartel.ids.length === 0) return { publicar: false };
+  const fuentes = cartel?.fuentes?.ids || [];
+  if (!cartel || !Array.isArray(cartel.ids) || cartel.ids.length + fuentes.length === 0) return { publicar: false };
   if (cartel.muchos && !preguntar(cartel.confirmar)) return { publicar: false };
-  return { publicar: true, apagar: cartel.ids, confirmaMuchos: !!cartel.muchos };
+  return { publicar: true, apagar: cartel.ids, confirmaMuchos: !!cartel.muchos, ...(fuentes.length ? { apagarFuentes: fuentes } : {}) };
 }

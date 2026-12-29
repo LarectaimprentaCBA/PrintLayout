@@ -9,7 +9,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { limpiarDeteccion, limpiarCaja, escribirTamanos, anotarEnLista } = require('../rotulos-modelo.cjs');
+const { limpiarDeteccion, limpiarCaja, escribirTamanos, anotarEnLista, artesConProblema, huellaDe } = require('../rotulos-modelo.cjs');
 const { respaldarModelos, respaldarIndice, listarRespaldos, leerRespaldo, restaurarRespaldo, restaurarCopiaDeLista } = require('../rotulos-carpeta.cjs');
 
 let pass = 0, fail = 0;
@@ -165,13 +165,13 @@ try {
       const copia = path.basename(respaldarIndice(CAT, new Date(2026, 11, 30, 9, 30, 0)));
       // Después el programa cambió una marca y un recuadro; llegó un modelo y se fue otro.
       const caja2 = { x: 9, y: 9, w: 9, h: 9, rotation: 0 };
-      const hoy = antes.filter((m) => m.id !== 'rot_86').map((m) => ({ ...m, nombre: '50 bis', sizes: { ...m.sizes, grande: { ...m.sizes.grande, wPx: 777, textBox: caja2, arteIncluyeRecuadro: false, deteccion: { tipo: 'libre', confianza: 'alta', visto: false, marcaCambiada: true } } } }));
+      const hoy = antes.filter((m) => m.id !== 'rot_86').map((m) => ({ ...m, nombre: '50 bis', sizes: { ...m.sizes, grande: { ...m.sizes.grande, dpi: 777, textBox: caja2, arteIncluyeRecuadro: false, deteccion: { tipo: 'libre', confianza: 'alta', visto: false, marcaCambiada: true } } } }));
       hoy.push({ id: 'rot_z', nombre: '99', sizes: { grande: { arteFile: 'grande.png', textBox: caja2 } } });
       escribirIndice(hoy);
       const r2 = restaurarCopiaDeLista(CAT, copia, { escribirIndice, ahora: new Date(2026, 11, 30, 9, 40, 0) });
       const queda = JSON.parse(leer(CAT, 'models-index.json'));
       igual([r2.modelos, r2.quitados, r2.soloLista, path.basename(r2.copiaDeHoy)], [1, 0, true, 'indice-20261230-094000.json'], 'copia de la lista: cambia 1 modelo y antes copia la de hoy');
-      igual([queda.map((m) => m.nombre), queda[0].sizes.grande.textBox, queda[0].sizes.grande.wPx], [['50 bis', '99'], caja, 777], 'vuelve el recuadro; no toca nombres ni dibujos, ni agrega ni quita modelos');
+      igual([queda.map((m) => m.nombre), queda[0].sizes.grande.textBox, queda[0].sizes.grande.dpi], [['50 bis', '99'], caja, 777], 'vuelve el recuadro; no toca nombres ni dibujos, ni agrega ni quita modelos');
       igual([queda[0].sizes.grande.arteIncluyeRecuadro, queda[0].sizes.chico.arteIncluyeRecuadro, 'deteccion' in queda[0].sizes.grande, JSON.stringify(queda[1]) === JSON.stringify(hoy[1])], [true, true, false, true], 'vuelve la marca, escrita en cada tamaño para que la medición no la cambie sola otra vez');
       igual(JSON.parse(leer(r2.copiaDeHoy))[0].nombre, '50 bis', 'y la lista de hoy quedó copiada');
       const otra = restaurarCopiaDeLista(CAT, copia, { escribirIndice: () => { throw new Error('no debía escribir'); }, ahora: new Date(2026, 11, 30, 9, 41, 0) });
@@ -183,6 +183,56 @@ try {
       const main = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8');
       ok(/esCopiaDeLista\(nombre\) \? rotulosCarpeta\.restaurarCopiaDeLista : rotulosCarpeta\.restaurarRespaldo/.test(main), 'el main elige según qué respaldo sea');
       escribirIndice(JSON.parse(original));
+    }
+
+    // Dibujos que cambiaron después de la copia, y "Está bien así" posteriores.
+    {
+      const C = path.join(TMP, 'cat-arte'); const dir = path.join(C, 'models', 'rot_a');
+      fs.mkdirSync(dir, { recursive: true });
+      const idx = path.join(C, 'models-index.json');
+      const leerIdx = () => JSON.parse(leer(idx));
+      const guardar = (l) => fs.writeFileSync(idx, JSON.stringify(l));
+      const con = async (previo, textos) => (await escribirTamanos({ dir, escribir, aBuffer, previo, sizes: Object.fromEntries(Object.entries(textos).map(([k, t]) => [k, { dataUrl: `data:${t}`, ext: 'png', textBox: caja }])) })).savedSizes;
+      const m0 = { id: 'rot_a', nombre: '50', arteIncluyeRecuadro: true, sizes: await con(null, { grande: 'G1', intermedio: 'M1', chico: 'C1' }) };
+      igual(m0.sizes.grande.arteHuella, huellaDe(Buffer.from('G1')), 'cada arte guardado lleva su huella');
+      guardar([m0]);
+      const copia = path.basename(respaldarIndice(C, new Date()));
+      const caja2 = { x: 1, y: 1, w: 20, h: 9, rotation: 0 };
+      const s2 = await con(m0, { grande: 'G2', intermedio: 'M1', chico: 'C1' });
+      for (const k of Object.keys(s2)) { s2[k].textBox = caja2; s2[k].deteccion = { tipo: 'recuadro', confianza: 'alta', visto: k === 'chico' }; }
+      guardar([{ ...m0, arteIncluyeRecuadro: false, sizes: s2 }]);
+      const antes = leer(idx);
+      const mira = restaurarCopiaDeLista(C, copia, { simular: true, escribirIndice: () => { throw new Error('no debía escribir'); } });
+      igual([mira.modelos, mira.otroArte, mira.vistos, mira.copiaDeHoy, leer(idx) === antes, fs.readdirSync(path.join(C, 'respaldos')).length], [1, [{ nombre: '50', key: 'grande' }], [{ nombre: '50', key: 'chico' }], null, true, 1], 'antes de restaurar dice qué dibujo cambió y qué "Está bien así" se pierde, sin escribir');
+      restaurarCopiaDeLista(C, copia, { escribirIndice: guardar });
+      const q = leerIdx()[0].sizes;
+      igual([q.grande.textBox, q.intermedio.textBox, q.chico.textBox], [caja2, caja, caja], 'el tamaño con otro dibujo NO se toca; los demás vuelven');
+      igual([q.grande.arteIncluyeRecuadro, q.grande.deteccion.visto], [false, false], 'y conserva la marca que tenía');
+      // Copias de antes (sin huella): vale la fecha del archivo.
+      const sin = JSON.parse(JSON.stringify([m0])); for (const s of Object.values(sin[0].sizes)) delete s.arteHuella;
+      const hace = (min) => new Date(Date.now() - min * 60000);
+      for (const k of ['grande', 'intermedio', 'chico']) fs.utimesSync(path.join(dir, `${k}.png`), hace(60), hace(60));
+      guardar(sin);
+      const vieja = path.basename(respaldarIndice(C, hace(30)));
+      fs.utimesSync(path.join(dir, 'grande.png'), hace(5), hace(5));
+      igual(restaurarCopiaDeLista(C, vieja, { simular: true }).otroArte.map((x) => x.key), ['grande'], 'copia de antes, sin huella: el dibujo escrito después de la copia no es el mismo');
+      const f0 = fs.statSync(path.join(dir, 'chico.png')).mtimeMs;
+      const s3 = await con(sin[0], { chico: 'C1' });
+      ok(fs.statSync(path.join(dir, 'chico.png')).mtimeMs === f0 && !s3.chico.arteHuella, 'volver a cargar el mismo dibujo no lo reescribe ni lo hace pasar por otro');
+
+      // Varias del mismo segundo: la última primero, contando como número.
+      const seg = new Date(2026, 11, 29, 8, 0, 0);
+      for (let i = 0; i < 11; i++) respaldarIndice(C, seg);
+      igual(listarRespaldos(C).map((x) => x.nombre).filter((n) => /-080000/.test(n)).map((n) => Number(/-080000-(\d+)/.exec(n)?.[1] || 1)), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], 'las copias del mismo segundo salen en orden');
+
+      // Artes con problema.
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40), Buffer.from([0, 0, 0, 0]), Buffer.from('IEND'), Buffer.from([1, 2, 3, 4])]);
+      const D = path.join(TMP, 'artes'); fs.mkdirSync(D);
+      const M = [['bien.png', png], ['bien.jpg', Buffer.from([0xff, 0xd8, 1, 2, 3])], ['vacio.png', Buffer.alloc(0)], ['cortado.png', png.subarray(0, 30)], ['texto.png', Buffer.from('hola, no soy una imagen')], ['falta.png', null]].map(([n, b]) => { if (b) fs.writeFileSync(path.join(D, n), b); return { id: n, sizes: { grande: { arteFile: n } } }; });
+      igual((await artesConProblema(M, () => D)).map((x) => [x.id, x.motivo]), [
+        ['vacio.png', 'El archivo del dibujo está vacío.'], ['cortado.png', 'El archivo del dibujo está cortado.'],
+        ['texto.png', 'El archivo del dibujo está dañado: no es una imagen.'], ['falta.png', 'Falta el archivo del dibujo.'],
+      ], 'artes vacíos, cortados, dañados o que faltan: cada uno con su motivo; los buenos no figuran');
     }
 
     // Copia solo de la lista (antes de anotarle algo).

@@ -94,6 +94,30 @@ export function lineasApagados(r, { sinApagar = false } = {}) {
   return out;
 }
 
+// Las tipografías que la web ofrecía y esta PC no tiene: las que se apagaron y las
+// que siguen activas, con el porqué.
+export function lineasFuentesApagadas(r, { sinApagar = false } = {}) {
+  const out = [];
+  const nombres = (xs) => enumerar(xs.map((x) => `«${x.nombre}»`));
+  const ap = r.fuentesApagadas || [];
+  if (ap.length) {
+    out.push(ap.length === 1
+      ? `Se apagó en la web la tipografía ${nombres(ap)}, que esta PC ya no tiene: el cliente deja de verla. Su ficha y su archivo quedan guardados.`
+      : `Se apagaron en la web ${ap.length} tipografías que esta PC ya no tiene: ${nombres(ap)}. El cliente deja de verlas. Sus fichas y archivos quedan guardados.`);
+  }
+  const sin = (r.soloEnLaWeb || []).filter((x) => x.tipo !== 'modelo');
+  if (sin.length === 0) return out;
+  const uno = sin.length === 1;
+  const sigue = `${uno ? `la tipografía ${nombres(sin)} sigue ACTIVA` : `las tipografías ${nombres(sin)} siguen ACTIVAS`} en la web y esta PC no ${uno ? 'la' : 'las'} tiene: los pedidos que ${uno ? 'la' : 'las'} elijan no se van a poder armar`;
+  const porque = r.fuentesSinApagarPorque === 'muchos'
+    ? ' No se apagó porque son muchas de una vez y faltó la confirmación aparte. Tocá «Publicar a la web» de nuevo.'
+    : NO_SE_APAGO_PORQUE[r.fuentesSinApagarPorque]
+      ? ` No se apagó porque antes tienen que quedar publicadas todas las de esta PC, y ${NO_SE_APAGO_PORQUE[r.fuentesSinApagarPorque].replace('ninguno', 'ninguna')}.`
+      : (sinApagar ? '' : ' Tocá «Publicar a la web» de nuevo para apagarla.'.replace('apagarla', uno ? 'apagarla' : 'apagarlas'));
+  out.push(`${sinApagar && !porque ? 'Publicaste sin apagar: ' : '• Ojo: '}${sigue}.${porque}`);
+  return out;
+}
+
 // → { kind: 'ok' | 'aviso' | 'err', text }
 //   err   = algo no quedó publicado como se pidió (o quedó un modelo activo en
 //           la web que esta PC no tiene, sin que el operador lo haya elegido)
@@ -111,16 +135,17 @@ export function resumenPublicacion(r, { sinApagar = false } = {}) {
     resumenArchivos(r),
     lineaEnEspera(r.archivosEnEspera),
     ...lineasApagados(r, { sinApagar }),
+    ...lineasFuentesApagadas(r, { sinApagar }),
     ...lineasFaltan(r.faltanArchivos),
     ...(r.errores || []).map((e) => `• ${e.nombre}: ${e.error}`),
     ...(r.fuentesErrores || []).map((e) => `• fuente ${e.familia}: ${e.error}`),
     ...(r.sinCacheLargo || []).map((e) => `• ${e.archivo}: la web lo devuelve sin caché largo (${e.cacheControl})`),
     ...(r.avisos || []).map((a) => `• ${a}`),
-    ...(r.soloEnLaWeb || []).filter((x) => x.tipo !== 'modelo').map((x) => `• Ojo: la tipografía «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicada como estaba).`),
   ].filter(Boolean);
   const quedaronActivos = (r.activosSinApagar || []).length > 0;
+  const letrasActivas = (r.soloEnLaWeb || []).some((x) => x.tipo !== 'modelo');
   const loEligio = sinApagar && !r.sinApagarPorque; // quedaron activos porque lo pidió
-  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length || (quedaronActivos && !loEligio));
-  const kind = hayFalla ? 'err' : (((r.avisos || []).length || quedaronActivos) ? 'aviso' : 'ok');
+  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length || (quedaronActivos && !loEligio) || (letrasActivas && r.fuentesSinApagarPorque));
+  const kind = hayFalla ? 'err' : (((r.avisos || []).length || quedaronActivos || letrasActivas) ? 'aviso' : 'ok');
   return { kind, text: lineas.join('\n') };
 }

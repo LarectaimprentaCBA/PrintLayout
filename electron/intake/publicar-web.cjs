@@ -555,10 +555,12 @@ function sonMuchos(seApagan, activos) {
 // `apagar` = ids de modelos que el operador confirmó apagar en la web (los que
 //   compararConLaWeb mostró). Solo se apaga un modelo que al publicar sigue
 //   activo en la web y sigue sin estar en el catálogo de esta PC.
+// `apagarFuentes` = lo mismo con las tipografías (compararConLaWeb → fuentesSeApagan).
+//   La web nunca queda sin ninguna tipografía.
 // `confirmaMuchos` = el operador confirmó aparte que quiere apagar "muchos"
 //   (sonMuchos). Sin eso, siendo muchos, no se apaga ninguno y se informa.
 // No corta si un modelo o una tipografía falla: sigue con el resto y lo informa.
-async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [], confirmaMuchos = false }) {
+async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [], apagarFuentes = [], confirmaMuchos = false }) {
   const models = store.listModels();
   const fonts = store.listFonts();
   const aApagar = new Set((apagar || []).map(String));
@@ -589,7 +591,9 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
     // confirmación aparte). null = no hubo nada que frenar.
     sinApagarPorque: null,
     catalogoVacio: models.length === 0, // sin modelos acá no se apaga nada
-    // Tipografías publicadas en la web que no están en el catálogo de esta PC.
+    fuentesApagadas: [], // [{ id, nombre }] tipografías que quedaron con activo = false
+    fuentesSinApagarPorque: null, // como sinApagarPorque: 'errores' | 'faltan' | 'nada' | 'muchos'
+    // Tipografías ACTIVAS en la web que no están en el catálogo de esta PC.
     soloEnLaWeb: [], // [{ tipo: 'tipografía', nombre, id }]
   };
 
@@ -808,15 +812,36 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   const porNombre = (a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true });
   result.apagados.sort(porNombre);
   result.activosSinApagar.sort(porNombre);
+  // Tipografías activas en la web que esta PC no tiene: igual que los modelos (una
+  // "borrada" en la PC se seguía vendiendo). Sólo con las de esta PC todas publicadas:
+  // así la web siempre queda con alguna.
   const idsFuentes = new Set(fonts.map((f) => String(f.id)));
+  try { for (const f of store.listFonts()) idsFuentes.add(String(f.id)); } catch (_) { /* queda la lista del principio */ }
+  const pedidasFuentes = new Set((apagarFuentes || []).map(String));
+  const fuentesActivas = [...fuentesWeb.values()].filter((f) => f.activo !== false);
+  const nFuentes = fuentesActivas.filter((f) => pedidasFuentes.has(String(f.id)) && !idsFuentes.has(String(f.id))).length;
+  const noApagarFuentes = nFuentes === 0 ? null
+    : result.fuentesErrores.length ? 'errores'
+      : result.faltanArchivos.some((f) => f.tipo === 'tipografía') ? 'faltan'
+        : result.fuentesPublicadas === 0 ? 'nada'
+          : (sonMuchos(nFuentes, fuentesActivas.length) && confirmaMuchos !== true) ? 'muchos' : null;
+  result.fuentesSinApagarPorque = noApagarFuentes;
   for (const [id, filaVieja] of fuentesWeb) {
     if (idsFuentes.has(id)) continue;
     const item = { tipo: 'tipografía', nombre: filaVieja.familia || id, id };
-    result.soloEnLaWeb.push(item);
     try {
       const filaWeb = await supabase.getTipografiaRotulo(cfg, id);
-      if (!filaWeb) { result.soloEnLaWeb.pop(); continue; }
+      if (!filaWeb) continue;
       item.nombre = filaWeb.familia || id;
+      if (filaWeb.activo !== false) {
+        let apagada = false;
+        if (pedidasFuentes.has(id) && !noApagarFuentes) {
+          try { await supabase.apagarTipografiaRotulo(cfg, id); apagada = true; } catch (e) {
+            result.fuentesErrores.push({ familia: `${item.nombre} (no se pudo apagar en la web)`, error: e.message });
+          }
+        }
+        if (apagada) result.fuentesApagadas.push({ id, nombre: item.nombre }); else result.soloEnLaWeb.push(item);
+      }
       for (const r of rutasDeFuentes([filaWeb])) recienFuentes.add(r);
       const x = await renovarArchivo(supabase, cfg, {
         bucket: BUCKET_FUENTES,
@@ -859,7 +884,9 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
 
 // ANTES de publicar: qué modelos tiene ACTIVOS la web que el catálogo de esta PC
 // no tiene. Son los que la publicación va a apagar si el operador confirma.
-// Solo lee. → { enCatalogo, activosEnLaWeb, seApagan: [{ id, nombre }], muchos, catalogoVacio }
+// Lo mismo con las tipografías. Solo lee.
+// → { enCatalogo, activosEnLaWeb, seApagan: [{ id, nombre }], muchos, catalogoVacio,
+//     fuentesActivas, fuentesSeApagan: [{ id, nombre }], fuentesMuchas }
 // (muchos: apagarlos pide una confirmación aparte → sonMuchos)
 async function compararConLaWeb({ supabase, cfg, store }) {
   const models = store.listModels();
@@ -871,7 +898,36 @@ async function compararConLaWeb({ supabase, cfg, store }) {
     .filter((f) => !ids.has(String(f.id)))
     .map((f) => ({ id: String(f.id), nombre: String(f.nombre || f.id) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
-  return { enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, muchos: sonMuchos(seApagan.length, activos.length), catalogoVacio: models.length === 0 };
+  const fonts = store.listFonts();
+  const idsF = new Set(fonts.map((f) => String(f.id)));
+  const fActivas = (await supabase.listTipografiasRotulos(cfg)).filter((f) => f.activo !== false);
+  // Sin ninguna tipografía en esta PC no se apaga ninguna (la web quedaría sin letras).
+  const fuentesSeApagan = fonts.length === 0 ? [] : fActivas
+    .filter((f) => !idsF.has(String(f.id)))
+    .map((f) => ({ id: String(f.id), nombre: String(f.familia || f.id) }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
+  return {
+    enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, muchos: sonMuchos(seApagan.length, activos.length), catalogoVacio: models.length === 0,
+    fuentesActivas: fActivas.length, fuentesSeApagan, fuentesMuchas: sonMuchos(fuentesSeApagan.length, fActivas.length),
+  };
+}
+
+// UNA tipografía que se está por borrar de esta PC: ¿la web la ofrece? Solo lee.
+// → { publicada, otras, pedidos }  (otras = cuántas activas quedarían; pedidos = los
+//   que están sin armar con esa letra, como en pedidosSinArmar)
+async function fuenteEnLaWeb({ supabase, cfg, id, conPedidos = true }) {
+  const activas = (await supabase.listTipografiasRotulos(cfg)).filter((f) => f.activo !== false);
+  const publicada = activas.some((f) => String(f.id) === String(id));
+  const filas = conPedidos ? await supabase.listRotulosSinArmar(cfg) : [];
+  return { publicada, otras: activas.length - (publicada ? 1 : 0), pedidos: filas.filter((f) => String(f.tipografia_id) === String(id)).map(pedidoCorto) };
+}
+// La apaga (activo = false), sin borrar la fila ni el archivo. Nunca la última.
+async function apagarFuente({ supabase, cfg, id }) {
+  const { publicada, otras } = await fuenteEnLaWeb({ supabase, cfg, id, conPedidos: false });
+  if (!publicada) return { apagada: false };
+  if (otras === 0) throw new Error('es la única tipografía que la web tiene activa: no se puede apagar');
+  await supabase.apagarTipografiaRotulo(cfg, id);
+  return { apagada: true };
 }
 
 // Pedidos de rótulos SIN ARMAR que usan alguno de esos modelos: para avisar
@@ -883,13 +939,14 @@ async function pedidosSinArmar({ supabase, cfg, ids }) {
   const filas = await supabase.listRotulosSinArmar(cfg);
   return filas
     .filter((f) => buscados.has(String(f.modelo_id)))
-    .map((f) => ({
-      id: f.id,
-      modeloId: String(f.modelo_id),
-      etiqueta: f.numero_presupuesto != null ? `PR-${f.numero_presupuesto}` : 'sin número todavía',
-      nombre: String(f.nombre || '').replace(/\s+/g, ' ').trim(),
-    }));
+    .map(pedidoCorto);
 }
+const pedidoCorto = (f) => ({
+  id: f.id,
+  modeloId: String(f.modelo_id),
+  etiqueta: f.numero_presupuesto != null ? `PR-${f.numero_presupuesto}` : 'sin número todavía',
+  nombre: String(f.nombre || '').replace(/\s+/g, ' ').trim(),
+});
 
 // ¿El archivo (suelto en la raíz del bucket) es de este id? `<id>.<ext>` (nombre
 // viejo) o `<id>-<huella>.<ext>`.
@@ -1031,6 +1088,8 @@ module.exports = {
   publicarRotulos,
   sonMuchos,
   compararConLaWeb,
+  fuenteEnLaWeb,
+  apagarFuente,
   pedidosSinArmar,
   publicarMazo,
   borrarMazo,

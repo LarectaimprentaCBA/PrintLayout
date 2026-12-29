@@ -1100,7 +1100,7 @@ async function main() {
     // L1: antes de publicar, la comparación dice cuáles se apagan (con nombre) y no escribe nada.
     falso.limpiarRegistro();
     let c = await comparar();
-    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], muchos: true, catalogoVacio: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
+    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], muchos: true, catalogoVacio: false, fuentesActivas: 2, fuentesSeApagan: [], fuentesMuchas: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
     ok(falso.registro.length > 0 && falso.registro.every((x) => x.op === 'leer'), 'comparar solo lee');
 
     // L2: publicar SIN confirmar no apaga nada; lo informa.
@@ -1566,6 +1566,67 @@ async function main() {
     r = await publicar(cat, anot, { apagar: otros });
     falso.sinFallas();
     igual([r.apagados, r.sinApagarPorque, activos()], [[], 'errores', 20], 'si además lo de esta PC no se publicó, el motivo que se dice es ese');
+  }
+
+  // ================================================================ S
+  console.log('\nS) Tipografía borrada en esta PC y activa en la web');
+  {
+    const { falso, cfg, anot, publicar } = await mundo('m13');
+    const cat = armarCatalogo('cat13'); // esta PC: font_x y font_y
+    await publicar(cat);
+    const T = falso.tablas.tipografias_rotulos;
+    const poner = (id, familia, activo = true) => falso.ponerFila('tipografias_rotulos', { id, familia, ext: 'ttf', activo, orden: 5, archivo_url: falso.ponerArchivo('rotulos-fuentes', `${id}.ttf`, arte(id), 'font/ttf') });
+    for (let i = 0; i < 6; i++) poner(`font_o${i}`, `Otra ${i}`);
+    poner('font_z', 'Birds of Paradise');
+    poner('font_apagada', 'Ya apagada', false);
+    const activas = () => [...T.values()].filter((f) => f.activo !== false).map((f) => f.id);
+    const comparar = () => pw.compararConLaWeb({ supabase, cfg, store: cat.store });
+
+    falso.limpiarRegistro();
+    let c = await comparar();
+    igual([c.fuentesSeApagan.map((x) => x.nombre), c.fuentesActivas, c.fuentesMuchas], [['Birds of Paradise', ...[0, 1, 2, 3, 4, 5].map((i) => `Otra ${i}`)], 9, true], 'comparar: las activas que esta PC no tiene, con nombre (la ya apagada no figura)');
+    ok(!falso.registro.some((x) => ['tabla', 'subir', 'borrar'].includes(x.op)), 'comparar solo lee');
+
+    r = await publicar(cat);
+    igual([r.fuentesApagadas, r.soloEnLaWeb.length, activas().length], [[], 7, 9], 'sin confirmar no se apaga ninguna y se informan las 7');
+
+    // Falla algo de esta PC → no se apaga.
+    falso.fallar({ metodo: 'POST', ruta: /\/rest\/v1\/tipografias_rotulos$/, veces: 99 });
+    r = await publicar(cat, anot, { apagarFuentes: ['font_z'] });
+    falso.sinFallas();
+    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, activas().length], [[], 'errores', 9], 'si las de esta PC no quedaron publicadas, no se apaga ninguna');
+
+    const antes = { ...T.get('font_z') };
+    falso.limpiarRegistro();
+    r = await publicar(cat, anot, { apagarFuentes: ['font_z', 'font_x'] });
+    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, r.fuentesErrores], [[{ id: 'font_z', nombre: 'Birds of Paradise' }], null, []], 'confirmada: se apaga esa y sólo esa (una de esta PC nunca)');
+    igual([T.get('font_z').activo, T.get('font_x').activo, T.get('font_z').familia, r.soloEnLaWeb.some((x) => x.id === 'font_z')], [false, true, antes.familia, false], 'queda con activo = false y la fila NO se borra');
+    igual(falso.registro.filter((x) => x.op === 'tabla' && x.fila?.activo === false).map((x) => [x.tabla, x.id, Object.keys(x.fila)]), [['tipografias_rotulos', 'font_z', ['activo']]], 'a la web sólo se le mandó activo = false');
+    igual([borrados(falso), falso.objetos.has('rotulos-fuentes/font_z.ttf')], [[], true], 'y no se borró ningún archivo');
+
+    const otras = [0, 1, 2, 3, 4, 5].map((i) => `font_o${i}`);
+    r = await publicar(cat, anot, { apagarFuentes: otras });
+    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, activas().length], [[], 'muchos', 8], 'muchas de una vez sin la confirmación aparte: ninguna');
+    r = await publicar(cat, anot, { apagarFuentes: otras, confirmaMuchos: true });
+    igual([r.fuentesApagadas.length, activas().sort(), r.soloEnLaWeb], [6, ['font_x', 'font_y'], []], 'con la confirmación aparte, las 6; quedan las de esta PC');
+
+    // Una PC sin ninguna tipografía no puede dejar la web sin letras.
+    const vacio = { ...cat, store: { ...cat.store, listFonts: () => [] } };
+    c = await pw.compararConLaWeb({ supabase, cfg, store: vacio.store });
+    igual([c.fuentesSeApagan, c.fuentesActivas], [[], 2], 'PC sin tipografías: no propone apagar ninguna');
+    r = await publicar(vacio, anot, { apagarFuentes: ['font_x', 'font_y'], confirmaMuchos: true });
+    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, activas().length], [[], 'nada', 2], 'y aunque se lo pidan, no la deja sin ninguna');
+
+    // Al borrar UNA de esta PC.
+    falso.ponerFila('pedido_rotulo', { id: 1, numero_presupuesto: 77, nombre: 'Ana', modelo_id: 'rot_a', tipografia_id: 'font_x', procesado_printlayout: false });
+    falso.ponerFila('pedido_rotulo', { id: 2, numero_presupuesto: 78, nombre: 'Beto', modelo_id: 'rot_a', tipografia_id: 'font_y', procesado_printlayout: false });
+    const w = await pw.fuenteEnLaWeb({ supabase, cfg, id: 'font_x' });
+    igual([w.publicada, w.otras, w.pedidos.map((p) => p.etiqueta)], [true, 1, ['PR-77']], 'al borrarla: dice si está publicada, cuántas quedan y qué pedidos sin armar la usan');
+    igual([(await pw.fuenteEnLaWeb({ supabase, cfg, id: 'font_z' })).publicada, await pw.apagarFuente({ supabase, cfg, id: 'font_z' })], [false, { apagada: false }], 'una apagada no cuenta como publicada');
+    igual([await pw.apagarFuente({ supabase, cfg, id: 'font_x' }), activas()], [{ apagada: true }, ['font_y']], 'se puede apagar en el momento');
+    let error = ''; try { await pw.apagarFuente({ supabase, cfg, id: 'font_y' }); } catch (e) { error = e.message; }
+    ok(/única tipografía/.test(error) && activas().length === 1, 'la última activa no se puede apagar');
+    igual(falso.roturas, [], 'sin roturas');
   }
 
   for (const m of mundos) await m.falso.cerrar();

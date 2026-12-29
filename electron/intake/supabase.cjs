@@ -443,7 +443,7 @@ function listModelosRotulos(cfg) {
   return leerTodas(cfg, 'modelos_rotulos?select=id,nombre,sizes,activo&order=id.asc', 'modelos_rotulos list');
 }
 function listTipografiasRotulos(cfg) {
-  return leerTodas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url&order=id.asc', 'tipografias_rotulos list');
+  return leerTodas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url,activo&order=id.asc', 'tipografias_rotulos list');
 }
 // Cambia SOLO la dirección de los archivos de una fila ya publicada (PATCH por
 // id): para pasar a caché largo algo que está en la web pero no en el catálogo
@@ -472,22 +472,25 @@ async function getModeloRotulo(cfg, id) {
 }
 async function getTipografiaRotulo(cfg, id) {
   const filas = await leerFilas(
-    cfg, `tipografias_rotulos?id=eq.${encodeURIComponent(id)}&select=id,familia,ext,archivo_url`, 'tipografias_rotulos get',
+    cfg, `tipografias_rotulos?id=eq.${encodeURIComponent(id)}&select=id,familia,ext,archivo_url,activo`, 'tipografias_rotulos get',
   );
   return filas[0] || null;
 }
 // APAGA un modelo en la web (PATCH activo=false por id): el cliente deja de
 // verlo. La fila y sus archivos quedan como están (contrato §16.4: no se borra).
-async function apagarModeloRotulo(cfg, id) {
+const apagarModeloRotulo = (cfg, id) => apagarFila(cfg, 'modelos_rotulos', id);
+// Lo mismo con una tipografía.
+const apagarTipografiaRotulo = (cfg, id) => apagarFila(cfg, 'tipografias_rotulos', id);
+async function apagarFila(cfg, tabla, id) {
   assertCfg(cfg);
   const mid = String(id || '');
-  if (!mid) throw new Error('Falta el id del modelo.');
-  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/modelos_rotulos?id=eq.${encodeURIComponent(mid)}`, {
+  if (!mid) throw new Error('Falta el id de lo que hay que apagar.');
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}?id=eq.${encodeURIComponent(mid)}`, {
     method: 'PATCH',
     headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ activo: false }),
   });
-  if (!res.ok) throw await readErr(res, 'modelos_rotulos apagar');
+  if (!res.ok) throw await readErr(res, `${tabla} apagar`);
   return true;
 }
 // ---- Sellos escolares: las tres tablas que publica PrintLayout (contrato §17.2) ----
@@ -522,7 +525,7 @@ async function upsertSellos(cfg, tabla, rows) {
 function listRotulosSinArmar(cfg) {
   return leerTodas(
     cfg,
-    'pedido_rotulo?procesado_printlayout=is.false&select=id,numero_presupuesto,nombre,modelo_id&order=id.asc',
+    'pedido_rotulo?procesado_printlayout=is.false&select=id,numero_presupuesto,nombre,modelo_id,tipografia_id&order=id.asc',
     'pedido_rotulo sin armar',
   );
 }
@@ -934,6 +937,7 @@ module.exports = {
   getModeloRotulo,
   getTipografiaRotulo,
   apagarModeloRotulo,
+  apagarTipografiaRotulo,
   listRotulosSinArmar,
   listSellos,
   upsertSellos,

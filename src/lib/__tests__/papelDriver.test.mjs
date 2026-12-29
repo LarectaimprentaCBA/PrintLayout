@@ -25,5 +25,7 @@ const app = leer('../../App.jsx'); const modal = leer('../../components/PrintMod
 ok(/sheetMm=\{hojaAImprimir\}/.test(app) && /customPaper && !selected\?\.freeSheet && !selected\?\.rotulos/.test(app), 'compara con la hoja que se imprime, incluido "Tamaño de hoja"');
 ok(/if \(!prefs\?\.exists\) return null;/.test(modal), 'sin preferencias guardadas no avisa: el papel lo pide la app');
 ok(/\[open, deviceName, cfgTick, conHoja\]/.test(modal), 'se vuelve a mirar al cambiar de impresora o configurarla');
+ok(/esperandoPapel \? 'Consultando la impresora…'/.test(modal), 'mientras espera a la impresora, el botón lo dice');
+ok(/Imprimir igual \(puede salir cortado\)/.test(modal) && !/\(sale cortado\)/.test(modal) && !/Se van a\s+cortar/.test(modal), 'dice "puede salir cortado": quizá sólo se pierde margen blanco');
 console.log(`\n${oks} OK, ${fallas} fallas`);
 process.exit(fallas ? 1 : 0);

@@ -16,13 +16,13 @@ import {
 import { incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
 import {
   pendientes, sinMedir, estaPendiente, motivosDe as motivosDePendiente, marcarVisto, mismaCaja,
-  diferenciasConRespaldo, cambiosDesdeRespaldo, faltaMedir, avisoDeMarcas, deshacerMarca,
+  diferenciasConRespaldo, cambiosDesdeRespaldo, avisosDeRestaurar, noPublicarPorRotos, faltaMedir, avisoDeMarcas, deshacerMarca,
 } from '../rotulos/paraRevisar.js';
 import { medirCatalogo, cambiosVigentes } from '../rotulos/medirCatalogo.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
 import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './RotulosRevisar.jsx';
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, decidirApagar } from '../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, cartelDePublicar, decidirApagar } from '../rotulos/avisosModelos.js';
 
 // Marcas cambiadas solas que ya se avisaron en esta PC ("id/tamaño").
 const MARCAS_AVISADAS_KEY = 'rotulos.marcasAvisadas';
@@ -466,9 +466,9 @@ export default function RotulosManagerModal({ open, onClose }) {
   const [cfg, setCfg] = useState({ rotulosSharedDir: '' });
   const [sharedDraft, setSharedDraft] = useState('');
   const [publishing, setPublishing] = useState(false);
-  // Antes de publicar: los modelos que la web tiene activos y esta PC no tiene.
+  // Antes de publicar: los modelos y las tipografías que la web tiene activos y esta PC no tiene.
   // Se muestran con nombre y la publicación los apaga recién al confirmar.
-  const [seApagan, setSeApagan] = useState(null); // avisoSeApagan(...) | null
+  const [seApagan, setSeApagan] = useState(null); // cartelDePublicar(...) | null
 
   // Modelo en edición (nuevo o re-editado): { id?, nombre, slots:{grande,intermedio,chico} }
   // Con `lote` = número del modelo: se está corrigiendo uno de "Cargar carpeta".
@@ -486,6 +486,11 @@ export default function RotulosManagerModal({ open, onClose }) {
   // Medición de los modelos cargados antes de que existiera "Para revisar"
   const [medicion, setMedicion] = useState(null); // { hecho, total } mientras mide
   const medicionRef = useRef({ corriendo: false, intentados: new Set() });
+  // Artes que faltan o están dañados: van a "Para revisar" con el motivo.
+  const [artesMal, setArtesMal] = useState([]); // [{ id, key, motivo }] mirando el archivo
+  const [noLeidos, setNoLeidos] = useState([]); // [{ id, key, motivo, updatedAt }] no se pudieron abrir al medir
+  // "Deshacer" guarda UNA copia de la lista por vez que se entra a "Para revisar".
+  const copiaDeLaTanda = useRef(false);
   const [marcasAvisadas, setMarcasAvisadas] = useState(leerMarcasAvisadas);
   const [respaldos, setRespaldos] = useState(null); // [{ nombre, fecha, modelos, soloLista? }]
   const [traer, setTraer] = useState(null); // { respaldo, difs, elegidos:["id/tamaño"] }
@@ -514,6 +519,7 @@ export default function RotulosManagerModal({ open, onClose }) {
     setVista('lista');
     setTraer(null);
     medicionRef.current.intentados = new Set();
+    setNoLeidos([]);
     loadCfg();
     refresh();
   }, [open, refresh, loadCfg]);
@@ -547,6 +553,14 @@ export default function RotulosManagerModal({ open, onClose }) {
         if (!r) return; // se cortó: no se anota nada
         // Lo que no se pudo leer no se reintenta mientras la ventana siga abierta.
         for (const clave of r.sinLeer) estado.intentados.add(clave);
+        if (r.sinLeer.length > 0) {
+          const fechaDe = new Map(models.map((m) => [m.id, m.updatedAt || '']));
+          setNoLeidos((prev) => [...prev, ...r.sinLeer.map((clave) => {
+            const corte = clave.lastIndexOf('/');
+            const id = clave.slice(0, corte);
+            return { id, key: clave.slice(corte + 1), motivo: 'El dibujo no se puede abrir: está dañado o falta.', updatedAt: fechaDe.get(id) || '' };
+          })]);
+        }
         if (r.cambios.length === 0) return;
         // Lo medido vale solo si el catálogo sigue como cuando se midió.
         const frescos = await api.modelsList();
@@ -582,6 +596,18 @@ export default function RotulosManagerModal({ open, onClose }) {
     })();
   }, [open, api, models, lote, draft]);
 
+  // Se miran los archivos de arte cada vez que cambia algún modelo.
+  const firmaArtes = models.map((m) => `${m.id}:${m.updatedAt || ''}`).join('|');
+  useEffect(() => {
+    if (!open || !api?.artesMal) return undefined;
+    let vivo = true;
+    api.artesMal().then((r) => { if (vivo && r?.ok) setArtesMal(r.artes || []); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [open, api, firmaArtes]);
+
+  // Cada vez que se entra a "Para revisar" arranca una tanda nueva de "Deshacer".
+  useEffect(() => { if (open && vista === 'revisar') copiaDeLaTanda.current = false; }, [open, vista]);
+
   // Guardar la carpeta compartida → recargar el catálogo desde la base nueva.
   const saveSharedDir = useCallback(async () => {
     try {
@@ -610,12 +636,12 @@ export default function RotulosManagerModal({ open, onClose }) {
   // `apagar` = ids de los modelos que el operador confirmó apagar en la web.
   // `confirmaMuchos` = eran muchos y lo confirmó aparte (sin eso el programa no
   // los apaga). `sinApagar` = eligió "Publicar sin apagar".
-  const publicarAhora = useCallback(async (apagar, { confirmaMuchos = false, sinApagar = false } = {}) => {
+  const publicarAhora = useCallback(async (apagar, { confirmaMuchos = false, sinApagar = false, apagarFuentes = [] } = {}) => {
     setSeApagan(null);
     setPublishing(true);
     setFeedback({ kind: 'ok', text: 'Publicando a la web…' });
     try {
-      const r = await api.publishWeb({ apagar, confirmaMuchos });
+      const r = await api.publishWeb({ apagar, confirmaMuchos, apagarFuentes });
       if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo publicar.' }); return; }
       const res = resumenPublicacion(r, { sinApagar });
       setFeedback({ kind: res.kind, text: res.text });
@@ -626,11 +652,16 @@ export default function RotulosManagerModal({ open, onClose }) {
     }
   }, [api]);
 
-  // Primero se compara con la web. Si la web tiene activo algún modelo que esta
+  // Primero se compara con la web. Si la web tiene activo algún modelo o tipografía que esta
   // PC ya no tiene, se muestra con nombre ("se apaga en la web") y se publica
   // recién cuando el operador lo confirma con el botón del cartel.
   const publishWeb = useCallback(async () => {
     if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
+    // Se vuelven a mirar los archivos: pudieron dañarse con la ventana abierta.
+    const mirados = await api.artesMal?.().catch(() => null);
+    if (mirados?.ok) setArtesMal(mirados.artes || []);
+    const freno = noPublicarPorRotos(models, [...noLeidos.filter((x) => models.some((m) => m.id === x.id && (m.updatedAt || '') === x.updatedAt)), ...(mirados?.ok ? mirados.artes : artesMal)]);
+    if (freno) { setFeedback({ kind: 'err', text: freno }); return; }
     setPublishing(true);
     setSeApagan(null);
     setFeedback({ kind: 'ok', text: 'Mirando qué tiene la web…' });
@@ -638,7 +669,7 @@ export default function RotulosManagerModal({ open, onClose }) {
     try {
       const c = await api.webComparar();
       if (!c?.ok) { setFeedback({ kind: 'err', text: c?.error || 'No se pudo leer lo que tiene la web: no se publicó nada.' }); return; }
-      cartel = avisoSeApagan(c);
+      cartel = cartelDePublicar(c);
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo leer lo que tiene la web: no se publicó nada.' });
       return;
@@ -649,7 +680,7 @@ export default function RotulosManagerModal({ open, onClose }) {
     if (cartel) { setSeApagan(cartel); return; }
     if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
     await publicarAhora([]);
-  }, [api, models, publicarAhora]);
+  }, [api, models, publicarAhora, noLeidos, artesMal]);
 
   // Pregunta a la web si hay pedidos SIN ARMAR que usen esos modelos y arma el
   // aviso para confirmar ('' = nada que avisar). No frena si la web no contesta:
@@ -724,9 +755,26 @@ export default function RotulosManagerModal({ open, onClose }) {
     } finally { setBusy(false); }
   };
   const removeFont = async (f) => {
-    if (!window.confirm(`¿Eliminar la tipografía "${f.familia}"?`)) return;
-    await api.fontRemove(f.id);
-    await refresh();
+    if (busy) return;
+    setBusy(true);
+    setFeedback({ kind: 'ok', text: 'Mirando si la web ofrece esta tipografía…' });
+    try {
+      let enWeb;
+      try { enWeb = await api.fontEnLaWeb(f.id); } catch (e) { enWeb = { ok: false, error: e.message }; }
+      setFeedback(null);
+      const a = avisoBorrarFuente(f.familia, enWeb);
+      if (!window.confirm(a.pregunta)) return;
+      await api.fontRemove(f.id);
+      await refresh();
+      if (a.ofrecer && window.confirm(a.ofrecer)) {
+        const r = await api.fontApagarWeb(f.id);
+        setFeedback(r?.ok
+          ? { kind: 'ok', text: `Listo: «${f.familia}» se borró de esta PC y se apagó en la web.` }
+          : { kind: 'err', text: `«${f.familia}» se borró de esta PC pero NO se pudo apagar en la web (${r?.error || 'sin detalle'}). ${a.nota}` });
+      } else if (a.nota) setFeedback({ kind: 'aviso', text: a.nota });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo eliminar la tipografía.' });
+    } finally { setBusy(false); }
   };
 
   // --- Modelos ---
@@ -1190,7 +1238,8 @@ export default function RotulosManagerModal({ open, onClose }) {
     setBusy(true);
     setFeedback(null);
     try {
-      const r = await api.modelsAnotar([cambio], { copia: true });
+      const r = await api.modelsAnotar([cambio], { copia: !copiaDeLaTanda.current });
+      if (r?.ok) copiaDeLaTanda.current = true;
       setFeedback(r?.ok
         ? { kind: 'ok', text: `Listo: en el ${p.tamano} del modelo ${p.nombre} volvió la marca de antes.` }
         : { kind: 'err', text: r?.error || 'No se pudo deshacer.' });
@@ -1225,6 +1274,11 @@ export default function RotulosManagerModal({ open, onClose }) {
       const soloLista = !!resp.soloLista;
       const seVan = soloLista ? [] : models.filter((m) => !delRespaldo.has(m.id));
       const cambian = models.filter((m) => delRespaldo.has(m.id));
+      let antes = null;
+      if (soloLista) {
+        antes = await api.respaldoMirar(resp.nombre);
+        if (!antes?.ok) { setFeedback({ kind: 'err', text: antes?.error || 'No se pudo leer ese respaldo.' }); return; }
+      }
       setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
       const pedidos = await avisoDePedidos({
         borrar: seVan.map((m) => ({ id: m.id, nombre: m.nombre })),
@@ -1235,6 +1289,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       const pregunta = soloLista ? [
         `Vas a volver los recuadros del nombre y las marcas «el arte ya trae el recuadro» a como estaban el ${fechaDeRespaldo(resp.fecha)}, en ${cambian.length} modelo(s).`,
         'Los dibujos no cambian, y no se agrega ni se quita ningún modelo. Antes se guarda una copia de la lista de hoy (queda en esta misma pantalla, para volver).',
+        ...avisosDeRestaurar(antes),
         pedidos ? `\n${pedidos}\n` : '',
         '¿Restaurar?',
       ].filter(Boolean).join('\n') : [
@@ -1256,7 +1311,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         kind: 'ok',
         text: [
           r.soloLista
-            ? (r.modelos === 0 ? 'Los recuadros y las marcas ya estaban igual que ese día: no cambió nada.' : `Listo: los recuadros y las marcas volvieron a como estaban el ${fechaDeRespaldo(resp.fecha)} (${r.modelos === 1 ? 'cambió 1 modelo' : `cambiaron ${r.modelos} modelos`}).`)
+            ? (r.modelos === 0 ? 'Los recuadros y las marcas ya estaban igual que ese día: no cambió nada.' : `Listo: los recuadros y las marcas volvieron a como estaban el ${fechaDeRespaldo(resp.fecha)} (${r.modelos === 1 ? 'cambió 1 modelo' : `cambiaron ${r.modelos} modelos`}).`) + (r.otroArte?.length ? ` No toqué ${r.otroArte.length === 1 ? '1 tamaño' : `${r.otroArte.length} tamaños`}: su dibujo ya no es el de ese día.` : '')
             : `Listo: el catálogo volvió a como estaba el ${fechaDeRespaldo(resp.fecha)} (${r.modelos} modelos).`,
           `\nCopia de lo que había hoy: ${r.copiaDeHoy}`,
           `\nCuando quieras, “Publicar a la web”${r.quitados > 0 ? `: ahí se apagan ${r.quitados === 1 ? 'el modelo' : `los ${r.quitados} modelos`} que la web tiene de más` : ''}.`,
@@ -1318,7 +1373,9 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   const fbColor = feedback?.kind === 'ok' ? 'text-green-300' : feedback?.kind === 'err' ? 'text-red-300' : feedback?.kind === 'aviso' ? 'text-amber-300' : 'text-sky-300';
   const slotsFilled = draft ? SIZE_KEYS.filter((k) => draft.slots[k]).length : 0;
-  const porRevisar = pendientes(models);
+  const fechaDeModelo = new Map(models.map((m) => [m.id, m.updatedAt || '']));
+  const rotos = [...noLeidos.filter((x) => fechaDeModelo.get(x.id) === x.updatedAt), ...artesMal];
+  const porRevisar = pendientes(models, rotos);
   const enModelos = tab === 'modelos' && !draft && !lote;
   const vistaAncha = !!lote || (tab === 'modelos' && !draft && vista !== 'lista');
 
@@ -1396,20 +1453,25 @@ export default function RotulosManagerModal({ open, onClose }) {
             </div>
             {seApagan && (
               <div data-aviso="rotulos-se-apagan" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
-                <div className="font-medium">{seApagan.titulo}</div>
-                <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
-                  {seApagan.nombres.map((nombre, i) => (
-                    <span key={seApagan.ids[i]} data-se-apaga={seApagan.ids[i]} className="rounded border border-amber-500/40 bg-ink-900/60 px-1.5 py-0.5 text-amber-100">{nombre}</span>
-                  ))}
-                </div>
-                <div className="mt-1.5 text-amber-200/80">{seApagan.detalle} {seApagan.detalleSinApagar}</div>
+                {[seApagan, seApagan.fuentes].filter((x) => x?.ids?.length > 0).map((x) => (
+                  <div key={x.titulo} className="mb-2">
+                    <div className="font-medium">{x.titulo}</div>
+                    <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                      {x.nombres.map((nombre, i) => (
+                        <span key={x.ids[i]} data-se-apaga={x.ids[i]} className="rounded border border-amber-500/40 bg-ink-900/60 px-1.5 py-0.5 text-amber-100">{nombre}</span>
+                      ))}
+                    </div>
+                    <div className="mt-1.5 text-amber-200/80">{x.detalle}</div>
+                  </div>
+                ))}
+                <div className="text-amber-200/80">{seApagan.detalleSinApagar}</div>
                 {seApagan.alerta && (
                   <div data-alerta="rotulos-muchos" className="mt-1.5 rounded border border-red-500/50 bg-red-500/10 px-2 py-1 font-medium text-red-200">{seApagan.alerta}</div>
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {/* Siendo muchos, el botón de apagar deja de ser el principal y pregunta aparte. */}
                   <button type="button" data-accion="publicar-y-apagar" disabled={publishing}
-                    onClick={() => { const d = decidirApagar(seApagan, (t) => window.confirm(t)); if (d.publicar) publicarAhora(d.apagar, { confirmaMuchos: d.confirmaMuchos }); }}
+                    onClick={() => { const d = decidirApagar(seApagan, (t) => window.confirm(t)); if (d.publicar) publicarAhora(d.apagar, { confirmaMuchos: d.confirmaMuchos, apagarFuentes: d.apagarFuentes }); }}
                     className={seApagan.muchos
                       ? 'rounded border border-red-500/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-500/10 disabled:opacity-40'
                       : 'rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40'}>
@@ -1510,6 +1572,7 @@ export default function RotulosManagerModal({ open, onClose }) {
             <RotulosParaRevisar
               api={api}
               models={models}
+              rotos={rotos}
               ocupado={busy}
               onCorregir={corregirTamano}
               onAceptar={aceptarTamano}

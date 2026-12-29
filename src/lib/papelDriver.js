@@ -28,7 +28,7 @@ export function papelMasChico(hoja, papel) {
   };
 }
 
-/** Lo que se pierde, en palabras. */
+/** Lo que queda afuera del papel, en palabras (puede ser sólo margen blanco). */
 export function textoDelCorte(r) {
   const partes = [];
   if (r.cortaAncho > TOLERANCIA_MM / 2) partes.push(`${mm(r.cortaAncho)} mm de cada costado`);

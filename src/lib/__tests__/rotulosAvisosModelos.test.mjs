@@ -13,7 +13,7 @@
 // Correr: node src/lib/__tests__/rotulosAvisosModelos.test.mjs
 
 import fs from 'node:fs';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, decidirApagar } from '../../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, avisoBorrarFuente, cartelDePublicar, decidirApagar } from '../../rotulos/avisosModelos.js';
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
@@ -51,12 +51,33 @@ console.log('B. PUNTO 2b: "se apaga en la web", con nombre, antes de publicar');
   ok(/Hay 3 modelos activos en la web/.test(tres.titulo) && /SE APAGAN EN LA WEB/.test(tres.titulo) && tres.boton === 'Publicar y apagar esos 3', 'en plural');
   // La ventana: primero compara, muestra el cartel y publica recién al confirmar.
   const publicar = tramo(modal, 'const publishWeb', 'const avisoDePedidos');
-  ok(/await api\.webComparar\(\)/.test(publicar) && /avisoSeApagan\(c\)/.test(publicar), 'la ventana compara con la web ANTES de publicar');
+  ok(/await api\.webComparar\(\)/.test(publicar) && /cartelDePublicar\(c\)/.test(publicar), 'la ventana compara con la web ANTES de publicar');
   ok(/if \(cartel\) \{ setSeApagan\(cartel\); return; \}/.test(publicar), 'si hay modelos para apagar muestra el cartel y NO publica todavía');
   ok(/no se publicó nada/.test(publicar) && !/api\.publishWeb/.test(publicar), 'si no se puede leer la web, no publica (y esa función nunca publica por su cuenta)');
-  ok(/const d = decidirApagar\(seApagan, \(t\) => window\.confirm\(t\)\); if \(d\.publicar\) publicarAhora\(d\.apagar, \{ confirmaMuchos: d\.confirmaMuchos \}\);/.test(modal) && /api\.publishWeb\(\{ apagar, confirmaMuchos \}\)/.test(modal), 'el botón del cartel publica con la lista confirmada (y, si eran muchos, con la confirmación aparte)');
-  ok(/data-aviso="rotulos-se-apagan"/.test(modal) && /seApagan\.nombres\.map/.test(modal) && /\{seApagan\.titulo\}/.test(modal), 'el cartel muestra el título y cada nombre');
+  ok(/const d = decidirApagar\(seApagan, \(t\) => window\.confirm\(t\)\); if \(d\.publicar\) publicarAhora\(d\.apagar, \{ confirmaMuchos: d\.confirmaMuchos, apagarFuentes: d\.apagarFuentes \}\);/.test(modal) && /api\.publishWeb\(\{ apagar, confirmaMuchos, apagarFuentes \}\)/.test(modal), 'el botón del cartel publica con la lista confirmada (y, si eran muchos, con la confirmación aparte)');
+  ok(/data-aviso="rotulos-se-apagan"/.test(modal) && /\[seApagan, seApagan\.fuentes\]\.filter/.test(modal) && /x\.nombres\.map/.test(modal) && /\{x\.titulo\}/.test(modal), 'el cartel muestra el título y cada nombre');
   ok(/setSeApagan\(null\); setFeedback\(\{ kind: 'aviso', text: 'No se publicó nada\.' \}\)/.test(modal), '"Cancelar" cierra el cartel sin publicar');
+}
+
+console.log('B1. Tipografías: el cartel y el borrado');
+{
+  const f = (n) => Array.from({ length: n }, (_, i) => ({ id: `font_${i}`, nombre: `Letra ${i}` }));
+  const si = () => true;
+  ok(cartelDePublicar({}) === null && cartelDePublicar({ seApagan: [], fuentesSeApagan: [] }) === null, 'nada que apagar: sin cartel');
+  const m = cartelDePublicar({ seApagan: [{ id: 'a', nombre: '9' }], activosEnLaWeb: 91 });
+  ok(JSON.stringify(m) === JSON.stringify(avisoSeApagan({ seApagan: [{ id: 'a', nombre: '9' }], activosEnLaWeb: 91 })), 'sólo modelos: el cartel de siempre');
+  const una = cartelDePublicar({ fuentesSeApagan: f(1), fuentesActivas: 9 });
+  ok(una.ids.length === 0 && /1 tipografía que ya no está en esta PC/.test(una.fuentes.titulo) && una.boton === 'Publicar y apagar esa tipografía' && !una.muchos, 'una tipografía: con nombre y su botón');
+  ok(JSON.stringify(decidirApagar(una, () => false)) === '{"publicar":true,"apagar":[],"confirmaMuchos":false,"apagarFuentes":["font_0"]}', 'y se manda a apagar');
+  const todo = cartelDePublicar({ seApagan: [{ id: 'a', nombre: '9' }], activosEnLaWeb: 91, fuentesSeApagan: f(3), fuentesActivas: 5, fuentesMuchas: true });
+  ok(todo.muchos && /Son 3 de las 5 tipografías que la web ofrece/.test(todo.alerta) && /1 modelo \(9\) y 3 de las 5 tipografías/.test(todo.confirmar) && /\(4\)/.test(todo.boton), 'modelos y tipografías juntos, y siendo muchas pide la confirmación aparte');
+  ok(decidirApagar(todo, () => false).publicar === false && decidirApagar(todo, si).apagarFuentes.length === 3, 'si dice que no, no publica');
+
+  const p = avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 4, pedidos: [{ etiqueta: 'PR-9', nombre: 'Ana' }] });
+  ok(/está publicada/.test(p.pregunta) && /PR-9 «Ana»/.test(p.pregunta) && /¿Apagar también «Birds» en la web\?/.test(p.ofrecer), 'borrar una publicada: avisa, nombra los pedidos sin armar y ofrece apagarla');
+  const ultima = avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 0 });
+  ok(/ÚNICA/.test(ultima.pregunta) && ultima.ofrecer === '' && /sigue ACTIVA/.test(ultima.nota), 'si es la única de la web, no ofrece apagarla y lo dice');
+  ok(/No se pudo comprobar/.test(avisoBorrarFuente('Birds', { ok: false, error: 'x' }).pregunta) && avisoBorrarFuente('Birds', { ok: true, publicada: false }).ofrecer === '' && avisoBorrarFuente('Birds', { ok: true, sinWeb: true }).pregunta === '¿Eliminar la tipografía «Birds» de esta PC?', 'sin respuesta lo dice; si no está publicada o no hay web, la pregunta simple');
 }
 
 console.log('B2. AGREGADO B: apagar muchos de una no puede ser un clic');
@@ -141,7 +162,7 @@ console.log('D. El puente con el programa (main / preload)');
   const preload = leer('../../../electron/preload.cjs');
   ok(/webComparar: \(\) => ipcRenderer\.invoke\('rotulos:web-comparar'\)/.test(preload) && /ipcMain\.handle\('rotulos:web-comparar'/.test(main), 'comparar con la web');
   ok(/pedidosSinArmar: \(ids\) => ipcRenderer\.invoke\('rotulos:pedidos-sin-armar', ids\)/.test(preload) && /ipcMain\.handle\('rotulos:pedidos-sin-armar'/.test(main), 'pedidos sin armar');
-  ok(/publishWeb: \(opts\) => ipcRenderer\.invoke\('rotulos:publish-web', opts\)/.test(preload) && /publicarRotulos\(\{ supabase, cfg, store: rotulosStore, anotador: anotadorWeb\(\), apagar, confirmaMuchos \}\)/.test(main), 'publicar pasa la lista confirmada y la confirmación aparte');
+  ok(/publishWeb: \(opts\) => ipcRenderer\.invoke\('rotulos:publish-web', opts\)/.test(preload) && /publicarRotulos\(\{ supabase, cfg, store: rotulosStore, anotador: anotadorWeb\(\), apagar, apagarFuentes, confirmaMuchos \}\)/.test(main), 'publicar pasa la lista confirmada y la confirmación aparte');
   ok(!/web-quitar-modelo|webQuitarModelo|deleteModeloRotulo|quitarModeloDeLaWeb/.test(main + preload + leer('../../../electron/intake/supabase.cjs') + leer('../../../electron/intake/publicar-web.cjs')), 'ya no existe el camino que BORRABA la fila de un modelo en la web');
 }
 

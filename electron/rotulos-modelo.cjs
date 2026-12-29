@@ -8,11 +8,16 @@
 //   arteIncluyeRecuadro   la marca "el arte ya trae el recuadro" de ESE tamaño
 //   deteccion             lo que se sabe del recuadro: { tipo, confianza, visto }
 //                         (lo usa la vista "Para revisar")
+//   arteHuella            la huella del archivo de arte (para saber, al volver a una
+//                         copia de la lista, si el dibujo es el mismo)
 
 const fs = require('node:fs');
 const path = require('node:path');
 
+const crypto = require('node:crypto');
+
 const TAMANOS = ['grande', 'intermedio', 'chico'];
+const huellaDe = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
 const TIPOS = new Set(['recuadro', 'libre', 'suave', 'nada', 'mano', 'cambio', 'distinto']);
 const CONFIANZAS = new Set(['alta', 'media', 'baja']);
 
@@ -65,7 +70,12 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
     if (!s.dataUrl) continue;
     const ext = String(s.ext || 'png').toLowerCase();
     const arteFile = `${key}.${ext}`;
-    await escribir(path.join(dir, arteFile), aBuffer(s.dataUrl));
+    const ruta = path.join(dir, arteFile);
+    const bytes = aBuffer(s.dataUrl);
+    // El mismo dibujo no se vuelve a escribir: queda con su fecha.
+    let igual = false;
+    try { igual = fs.readFileSync(ruta).equals(bytes); } catch (_) { /* no estaba */ }
+    if (!igual) await escribir(ruta, bytes);
     keepFiles.add(arteFile);
     const entrada = {
       arteFile,
@@ -76,6 +86,10 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
       cutMm: s.cutMm || null, // {w,h,radius} fijo del tamaño
       textBox: s.textBox || null, // {x,y,w,h,rotation} en mm/grados, relativa al rótulo
     };
+    // Un arte de antes que sigue igual queda sin huella, como en las copias viejas.
+    const p = previo?.sizes?.[key];
+    if (!igual || !p || p.arteFile !== arteFile) entrada.arteHuella = huellaDe(bytes);
+    else if (p.arteHuella) entrada.arteHuella = p.arteHuella;
     if (typeof s.arteIncluyeRecuadro === 'boolean') entrada.arteIncluyeRecuadro = s.arteIncluyeRecuadro;
     const deteccion = limpiarDeteccion(s.deteccion);
     if (deteccion) entrada.deteccion = deteccion;
@@ -126,4 +140,36 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
   return { lista: out, tocados };
 }
 
-module.exports = { TAMANOS, limpiarDeteccion, limpiarCaja, escribirTamanos, anotarEnLista };
+// Los artes que no se pueden usar: falta el archivo, está vacío, cortado o no es una
+// imagen. Mira sólo el principio y el final de cada uno.
+// → [{ id, key, motivo }]
+async function artesConProblema(models, modelDir) {
+  const out = [];
+  for (const m of models || []) {
+    for (const key of TAMANOS) {
+      const s = m?.sizes?.[key];
+      if (!s?.arteFile) continue;
+      let motivo = '';
+      let fd = null;
+      try {
+        fd = await fs.promises.open(path.join(modelDir(m.id), path.basename(s.arteFile)), 'r');
+        const { size } = await fd.stat();
+        if (size === 0) motivo = 'El archivo del dibujo está vacío.';
+        else {
+          const punta = Buffer.alloc(Math.min(12, size)); const cola = Buffer.alloc(Math.min(12, size));
+          await fd.read(punta, 0, punta.length, 0); await fd.read(cola, 0, cola.length, size - cola.length);
+          const png = punta.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+          const jpg = punta[0] === 0xff && punta[1] === 0xd8;
+          if (!png && !jpg) motivo = 'El archivo del dibujo está dañado: no es una imagen.';
+          else if (png && cola.toString('latin1').indexOf('IEND') < 0) motivo = 'El archivo del dibujo está cortado.';
+        }
+      } catch (err) {
+        motivo = err.code === 'ENOENT' ? 'Falta el archivo del dibujo.' : `No se puede leer el archivo del dibujo (${err.code || err.message}).`;
+      } finally { if (fd !== null) await fd.close().catch(() => {}); }
+      if (motivo) out.push({ id: m.id, key, motivo });
+    }
+  }
+  return out;
+}
+
+module.exports = { huellaDe, artesConProblema, TAMANOS, limpiarDeteccion, limpiarCaja, escribirTamanos, anotarEnLista };

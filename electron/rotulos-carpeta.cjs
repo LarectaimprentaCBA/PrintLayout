@@ -217,7 +217,9 @@ function listarRespaldos(rotulosDir) {
     try { modelos = leerIndiceDeRespaldo(path.join(base, nombre)).length; } catch (_) { modelos = null; }
     out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos });
   }
-  return out.sort((a, b) => (a.fecha === b.fecha ? (a.nombre < b.nombre ? 1 : -1) : (a.fecha < b.fecha ? 1 : -1)));
+  // Las del mismo segundo llevan un número detrás (-2, -3 … -10): cuenta como número.
+  const vuelta = (n) => Number(/-\d{6}-(\d+)(?:\.json)?$/.exec(n)?.[1] || 1);
+  return out.sort((a, b) => (b.fecha.localeCompare(a.fecha)) || (vuelta(b.nombre) - vuelta(a.nombre)) || b.nombre.localeCompare(a.nombre));
 }
 
 // Los modelos de un respaldo (su índice), para comparar con el catálogo de hoy.
@@ -231,12 +233,28 @@ function leerRespaldo(rotulosDir, nombre) {
 // revisar" de los modelos que siguen estando. No agrega ni quita modelos, ni
 // toca dibujos ni nombres. La marca queda escrita en cada tamaño: así la próxima
 // medición no la vuelve a cambiar sola.
-// → { modelos (los que cambiaron), quitados: 0, copiaDeHoy, soloLista: true }
-function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new Date() } = {}) {
+// Un tamaño cuyo dibujo cambió después de la copia NO se toca: el recuadro de antes
+// caería sobre otro dibujo.
+// `simular` = no escribe nada: sólo dice qué pasaría.
+// → { modelos (los que cambiaron), quitados: 0, copiaDeHoy, soloLista: true,
+//     vistos: [{ nombre, key }]  "Está bien así" posteriores que se pierden,
+//     otroArte: [{ nombre, key }]  tamaños que no se tocan porque su dibujo cambió }
+function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new Date(), simular = false } = {}) {
   if (!esCopiaDeLista(nombre)) throw new Error('Esa no es una copia de la lista de modelos.');
   const deAntes = new Map(leerRespaldo(rotulosDir, nombre).filter((m) => m && m.id).map((m) => [m.id, m]));
   if (deAntes.size === 0) throw new Error('Esa copia no tiene ningún modelo: no hay nada para volver a poner.');
   const hoy = leerCopiaDeLista(path.join(rotulosDir, 'models-index.json'));
+  const f = FORMA_COPIA_LISTA.exec(nombre);
+  const finDeLaCopia = new Date(+f[1], f[2] - 1, +f[3], +f[4], +f[5], +f[6]).getTime() + 1000;
+  // ¿El dibujo es el mismo que cuando se hizo la copia? Con huella se sabe. Las copias de
+  // antes no la traen: ahí vale que el archivo no se haya escrito después de la copia.
+  const mismoArte = (id, v, s) => {
+    if (v.arteHuella || s.arteHuella) return v.arteHuella === s.arteHuella;
+    if (v.arteFile !== s.arteFile || v.wPx !== s.wPx || v.hPx !== s.hPx) return false;
+    try { return fs.statSync(path.join(rotulosDir, 'models', id, path.basename(s.arteFile))).mtimeMs <= finDeLaCopia; } catch (_) { return false; }
+  };
+  const vistos = [];
+  const otroArte = [];
   let modelos = 0;
   const nueva = hoy.map((m) => {
     const viejo = deAntes.get(m?.id);
@@ -245,6 +263,13 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
     for (const [key, s] of Object.entries(sizes)) {
       const v = viejo.sizes?.[key];
       if (!s?.arteFile || !v?.textBox) continue;
+      if (!mismoArte(m.id, v, s)) {
+        // Queda exactamente como hoy, también si su marca salía de la del modelo.
+        otroArte.push({ nombre: m.nombre, key });
+        if (typeof s.arteIncluyeRecuadro !== 'boolean' && !!m.arteIncluyeRecuadro !== !!viejo.arteIncluyeRecuadro) sizes[key] = { ...s, arteIncluyeRecuadro: !!m.arteIncluyeRecuadro };
+        continue;
+      }
+      if (s.deteccion?.visto && !v.deteccion?.visto) vistos.push({ nombre: m.nombre, key });
       const { deteccion: _hoy, ...resto } = s;
       sizes[key] = {
         ...resto,
@@ -258,9 +283,11 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
     modelos += 1;
     return { ...queda, updatedAt: ahora.toISOString() };
   });
+  const res = { modelos, quitados: 0, soloLista: true, vistos, otroArte };
+  if (simular) return { ...res, copiaDeHoy: null };
   const copiaDeHoy = respaldarIndice(rotulosDir, ahora); // tira error si no se pudo → no se sigue
   if (modelos > 0) escribirIndice(nueva);
-  return { modelos, quitados: 0, copiaDeHoy, soloLista: true };
+  return { ...res, copiaDeHoy };
 }
 
 // Vuelve a poner un respaldo: el catálogo de modelos queda como estaba ese día.

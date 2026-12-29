@@ -66,11 +66,11 @@ function useArtes(api, pedidos) {
 
 const ANCHO = { grande: 250, intermedio: 250, chico: 250 };
 
-export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar, onDeshacerMarca, onVolver }) {
-  const lista = pendientes(models);
+export function RotulosParaRevisar({ api, models, rotos = [], ocupado, onCorregir, onAceptar, onDeshacerMarca, onVolver }) {
+  const lista = pendientes(models, rotos);
   const fechaDe = new Map((models || []).map((m) => [m.id, m.updatedAt || '']));
   const clave = (p) => `${p.id}/${p.arteFile}/${fechaDe.get(p.id)}`;
-  const artes = useArtes(api, lista.map((p) => ({ clave: clave(p), modelId: p.id, arteFile: p.arteFile })));
+  const artes = useArtes(api, lista.filter((p) => !p.roto).map((p) => ({ clave: clave(p), modelId: p.id, arteFile: p.arteFile })));
   return (
     <div data-vista="para-revisar">
       <div className="mb-3 rounded-lg border border-ink-700 bg-ink-950/40 p-3">
@@ -87,12 +87,13 @@ export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar
           Son los tamaños donde el programa no encontró un lugar claro para el nombre, o donde cambió algo que conviene mirar.
           El recuadro ámbar es donde va el nombre hoy. Si está bien, tocá “Está bien así”; si no, “Corregir” abre el editor.
           En los dos casos sale de esta lista. Mientras tanto se imprime con el recuadro como está.
+          {lista.some((p) => p.roto) && <b className="text-red-200"> En rojo, los dibujos que faltan o están dañados: hay que volver a cargarlos.</b>}
         </p>
       </div>
       {lista.length > 0 && (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {lista.map((p) => (
-            <li key={`${p.id}/${p.key}`} data-pendiente={`${p.nombre}/${p.key}`} className="flex flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5">
+            <li key={`${p.id}/${p.key}`} data-pendiente={`${p.nombre}/${p.key}`} data-roto={p.roto ? 'si' : undefined} className={`flex flex-col gap-2 rounded-lg border p-2.5 ${p.roto ? 'border-red-500/50 bg-red-500/5' : 'border-amber-500/40 bg-amber-500/5'}`}>
               <div className="text-sm font-semibold text-ink-100">
                 Modelo {p.nombre} <span className="font-normal text-ink-400">· {p.tamano}</span>
               </div>
@@ -100,14 +101,16 @@ export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar
                 tamKey={p.key}
                 ancho={ANCHO[p.key]}
                 imagen={artes[clave(p)] || null}
-                cajas={[{ caja: p.textBox, color: 'ambar' }]}
+                cajas={p.textBox ? [{ caja: p.textBox, color: 'ambar' }] : []}
                 onClick={() => onCorregir(p)}
-                title="Abrir el editor para corregir el recuadro"
+                title={p.roto ? 'Abrir el editor para volver a cargar la imagen' : 'Abrir el editor para corregir el recuadro'}
               />
-              <div className="text-[10px] leading-snug text-amber-200">{p.motivos.join(' ')}</div>
-              <div className="text-[10px] leading-snug text-ink-500">
-                Recuadro de {mm(p.textBox.w)} × {mm(p.textBox.h)} mm · {p.incluye ? 'el arte ya trae el recuadro' : 'el recuadro lo dibuja el programa'}
-              </div>
+              <div className={`text-[10px] leading-snug ${p.roto ? 'text-red-200' : 'text-amber-200'}`}>{p.motivos.join(' ')}</div>
+              {!p.roto && (
+                <div className="text-[10px] leading-snug text-ink-500">
+                  Recuadro de {mm(p.textBox.w)} × {mm(p.textBox.h)} mm · {p.incluye ? 'el arte ya trae el recuadro' : 'el recuadro lo dibuja el programa'}
+                </div>
+              )}
               {p.marcaCambiada && (
                 <button type="button" data-accion="deshacer-marca" disabled={ocupado} onClick={() => onDeshacerMarca(p)}
                   title={p.incluye ? 'Volver a que el recuadro lo dibuje el programa' : 'Volver a marcar que el arte de este tamaño ya trae el recuadro: el programa no lo dibuja'}
@@ -118,12 +121,14 @@ export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar
               <div className="mt-auto flex gap-1.5">
                 <button type="button" data-accion="corregir" disabled={ocupado} onClick={() => onCorregir(p)}
                   className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
-                  Corregir
+                  {p.roto ? 'Cargar la imagen' : 'Corregir'}
                 </button>
-                <button type="button" data-accion="esta-bien" disabled={ocupado} onClick={() => onAceptar(p)}
-                  className="rounded border border-emerald-600/60 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40">
-                  Está bien así
-                </button>
+                {!p.roto && (
+                  <button type="button" data-accion="esta-bien" disabled={ocupado} onClick={() => onAceptar(p)}
+                    className="rounded border border-emerald-600/60 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40">
+                    Está bien así
+                  </button>
+                )}
               </div>
             </li>
           ))}

@@ -8,7 +8,7 @@ import rotulosModelo from '../../../electron/rotulos-modelo.cjs';
 import { incluyeRecuadroDe, dibujaRecuadro, marcaDelModelo, repartoDeMarca, marcasSegunBuscador, marcasAlSubir } from '../../rotulos/marcaRecuadro.js';
 import {
   estaPendiente, motivosDe, pendientes, sinMedir, mismaCaja, anotarMedida, marcarVisto,
-  diferenciasConRespaldo, cambiosDesdeRespaldo, faltaMedir, avisoDeMarcas, deshacerMarca,
+  diferenciasConRespaldo, cambiosDesdeRespaldo, faltaMedir, avisoDeMarcas, deshacerMarca, avisosDeRestaurar, noPublicarPorRotos,
 } from '../../rotulos/paraRevisar.js';
 import { medirCatalogo, cambiosVigentes } from '../../rotulos/medirCatalogo.js';
 
@@ -231,7 +231,23 @@ console.log('C3. Mientras se mide no se carga carpeta; las marcas cambiadas se a
   const src = fs.readFileSync(new URL('../../components/RotulosManagerModal.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   ok(/const midiendo = !!medicion \|\| \(!!api\?\.modelsAnotar && faltaMedir\(models, medicionRef\.current\.intentados\)\);/.test(src) && /if \(midiendo\) return;/.test(src) && /disabled=\{midiendo\}\n\s+title=\{midiendo \? 'Todavía estoy mirando/.test(src) && /se habilita cuando termine\.\n/.test(src), '«Cargar carpeta» está apagado mientras mide, y dice por qué');
   ok(/catch \(e\) \{\n\s+for \(const x of faltan\) estado\.intentados\.add/.test(src), 'si la medición falla, el botón no queda trabado');
-  ok(/onClick=\{\(\) => \{ cerrarAvisoMarcas\(\); setFeedback\(null\); setTab\('modelos'\); setVista\('revisar'\); \}\}/.test(src) && /modelsAnotar\(\[cambio\], \{ copia: true \}\)/.test(src), 'el aviso lleva a «Para revisar», y deshacer guarda antes una copia de la lista');
+  ok(/onClick=\{\(\) => \{ cerrarAvisoMarcas\(\); setFeedback\(null\); setTab\('modelos'\); setVista\('revisar'\); \}\}/.test(src) && /modelsAnotar\(\[cambio\], \{ copia: !copiaDeLaTanda\.current \}\)/.test(src), 'el aviso lleva a «Para revisar», y deshacer guarda antes una copia de la lista');
+}
+
+console.log('C2. Artes rotos y avisos de restaurar');
+{
+  const m = modelo('rot_50', '50', true); const otro = modelo('rot_7', '7', true);
+  m.sizes.chico.deteccion = { tipo: 'recuadro', confianza: 'alta', visto: true };
+  otro.sizes.grande.deteccion = { tipo: 'nada', confianza: 'baja', visto: false };
+  const l = pendientes([otro, m], [{ id: 'rot_50', key: 'chico', motivo: 'Falta el archivo del dibujo.' }]);
+  igual(l.map((x) => [x.nombre, x.key, !!x.roto]), [['50', 'chico', true], ['7', 'grande', false]], 'el roto está en la lista (aunque estuviera visto) y va primero');
+  ok(/^Falta el archivo del dibujo\./.test(l[0].motivos[0]) && /volver|vuelvas a cargar/.test(l[0].motivos[0]), 'con el motivo y qué hacer');
+  igual(pendientes([m], [{ id: 'rot_borrado', key: 'chico', motivo: 'x' }]).length, 0, 'uno de un modelo que ya no está no figura');
+  igual([noPublicarPorRotos([m, otro], []), noPublicarPorRotos([m, otro], [{ id: 'rot_50', key: 'chico', motivo: 'Falta el archivo del dibujo.' }])], ['', ''], 'publicar: sin rotos, o si sólo falta un archivo (en la web queda el de antes), se puede');
+  ok(/^No se publicó nada: hay 1 dibujo dañado en esta PC \(50 chico\)/.test(noPublicarPorRotos([m, otro], [{ id: 'rot_50', key: 'chico', motivo: 'El archivo del dibujo está cortado.' }])), 'un dibujo dañado frena la publicación: taparía al bueno de la web');
+  igual([avisosDeRestaurar(null), avisosDeRestaurar({ vistos: [], otroArte: [] })], [[], []], 'restaurar sin nada que avisar');
+  const a = avisosDeRestaurar({ vistos: [{ nombre: '50', key: 'chico' }], otroArte: [{ nombre: '7', key: 'grande' }, { nombre: '8', key: 'intermedio' }] }).join(' ');
+  ok(/«Está bien así».*se pierde: 50 \(chico\)/.test(a) && /2 tamaños no se tocan.*7 \(grande\), 8 \(mediano\)/.test(a), 'dice qué "Está bien así" se pierden y qué tamaños no se tocan');
 }
 
 console.log('D. Traer de un respaldo solo los recuadros');

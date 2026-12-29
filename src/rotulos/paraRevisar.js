@@ -45,12 +45,27 @@ const porNombre = (a, b) => String(a).localeCompare(String(b), 'es', { numeric: 
 
 // La lista: un renglón por tamaño pendiente, por número de modelo y tamaño.
 // → [{ id, nombre, key, tamano, motivos, textBox, arteFile, ext, incluye }]
-export function pendientes(models) {
+//
+// `rotos` = [{ id, key, motivo }] artes que faltan o no se pueden leer (de main:
+// rotulosModelo.artesConProblema, y los que no se pudieron abrir al medir). Van
+// primero, con `roto: true`: no se aceptan con un clic, hay que cargar la imagen.
+export function pendientes(models, rotos = []) {
   const out = [];
+  const rotoDe = new Map(rotos.map((r) => [`${r.id}/${r.key}`, r.motivo]));
   for (const m of models || []) {
     for (const key of CLAVES_MARCA) {
       const s = m?.sizes?.[key];
-      if (!s?.arteFile || !s?.textBox || !estaPendiente(s.deteccion)) continue;
+      if (!s?.arteFile) continue;
+      const roto = rotoDe.get(`${m.id}/${key}`);
+      if (roto) {
+        out.push({
+          id: m.id, nombre: m.nombre, key, tamano: NOMBRE_TAMANO[key], roto: true,
+          motivos: [`${roto} Los pedidos con este tamaño no salen bien hasta que vuelvas a cargar la imagen.`],
+          marcaCambiada: false, textBox: s.textBox || null, arteFile: s.arteFile, ext: s.ext || 'png', incluye: incluyeRecuadroDe(m, key),
+        });
+        continue;
+      }
+      if (!s.textBox || !estaPendiente(s.deteccion)) continue;
       const incluye = incluyeRecuadroDe(m, key);
       out.push({
         id: m.id, nombre: m.nombre, key, tamano: NOMBRE_TAMANO[key],
@@ -59,7 +74,7 @@ export function pendientes(models) {
       });
     }
   }
-  return out.sort((a, b) => porNombre(a.nombre, b.nombre) || (CLAVES_MARCA.indexOf(a.key) - CLAVES_MARCA.indexOf(b.key)));
+  return out.sort((a, b) => (Number(!!b.roto) - Number(!!a.roto)) || porNombre(a.nombre, b.nombre) || (CLAVES_MARCA.indexOf(a.key) - CLAVES_MARCA.indexOf(b.key)));
 }
 
 // Los tamaños de los que todavía no se sabe nada (modelos cargados antes de que
@@ -167,6 +182,27 @@ export function anotarMedida(model, medidas) {
 export function marcarVisto(model, key) {
   const d = model?.sizes?.[key]?.deteccion;
   return { id: model.id, sizes: { [key]: { deteccion: { tipo: d?.tipo || 'mano', confianza: d?.confianza || 'alta', ...(d?.marcaCambiada ? { marcaCambiada: true } : {}), visto: true } } } };
+}
+
+// Dibujos dañados: si se publica, pisarían al bueno que ya está en la web. Los que
+// FALTAN no (al publicar, lo que falta queda en la web como estaba).
+// → '' o el texto de por qué no se publica.
+export function noPublicarPorRotos(models, rotos) {
+  const l = pendientes(models, rotos).filter((p) => p.roto && !/^Falta /.test(p.motivos[0]));
+  if (l.length === 0) return '';
+  return `No se publicó nada: hay ${l.length === 1 ? '1 dibujo dañado' : `${l.length} dibujos dañados`} en esta PC (${l.map((p) => `${p.nombre} ${p.tamano}`).join(', ')}) y en la web ${l.length === 1 ? 'taparía al bueno' : 'taparían a los buenos'}. Volvé a ${l.length === 1 ? 'cargarlo' : 'cargarlos'} desde «Para revisar» y publicá de nuevo.`;
+}
+
+// Lo que hay que decir ANTES de volver los recuadros a una copia de la lista.
+//   r = { vistos: [{ nombre, key }], otroArte: [{ nombre, key }] } (de main: respaldo-mirar)
+export function avisosDeRestaurar(r) {
+  const TOPE = 12;
+  const lista = (xs) => xs.slice(0, TOPE).map((x) => `${x.nombre} (${NOMBRE_TAMANO[x.key] || x.key})`).join(', ') + (xs.length > TOPE ? ` y ${xs.length - TOPE} más` : '');
+  const out = [];
+  const v = r?.vistos || []; const o = r?.otroArte || [];
+  if (v.length) out.push(`\nOJO: después de esa copia ${v.length === 1 ? 'diste por bueno 1 tamaño' : `diste por buenos ${v.length} tamaños`} («Está bien así» o corregido a mano) y eso se pierde: ${lista(v)}.`);
+  if (o.length) out.push(`\n${o.length === 1 ? '1 tamaño no se toca porque su dibujo ya no es' : `${o.length} tamaños no se tocan porque su dibujo ya no es`} el de ese día: ${lista(o)}.`);
+  return out;
 }
 
 // Lo que cambia si se traen los recuadros de un respaldo: los tamaños de los
