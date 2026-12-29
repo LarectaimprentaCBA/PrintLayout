@@ -10,7 +10,16 @@
 //   - Pedirlo con HEAD: devuelve "private, no-cache" (¡otra cabecera que el GET!).
 //   - Un archivo que no existe: 400 (no 404).
 //   - Borrar (DELETE /storage/v1/object/<bucket> con { prefixes }).
+//   - Listar (POST /storage/v1/object/list/<bucket> con { prefix, limit, offset }):
+//     UN nivel; las carpetas vienen con `id: null` y sin fechas; cada archivo
+//     trae `updated_at` y `version`, que cambian al volver a subirlo (y
+//     `created_at` no). `prefix` es obligatorio.
+//   - Toda respuesta trae la cabecera `Date` (la hora del servidor).
 //   - Tablas (GET / POST con merge-duplicates / PATCH / DELETE por id).
+//
+// El RELOJ es de mentira si se le pone hora (`estado.ahora`, `avanzar`): así se
+// prueba "pasó más de un día" sin esperar. Y `cuando(...)` deja meter lo que
+// haría OTRA PC justo en el medio de una publicación.
 //
 // Además VIGILA la regla de la orden: después de cada cambio revisa que ninguna
 // fila de las tablas nombre un archivo que no existe (`roturas`), y anota todo
@@ -25,8 +34,20 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   const tablas = Object.fromEntries(TABLAS.map((t) => [t, new Map()]));
   const registro = []; // todo lo pedido, en orden
   const roturas = []; // veces que una fila nombró un archivo inexistente
-  let fallas = []; // fallas a pedido: { metodo, ruta: RegExp, status, veces }
-  const estado = { url: '', ignorarCache: false };
+  let fallas = []; // fallas a pedido: { metodo, ruta: RegExp, status, veces, saltear, si }
+  let trampas = []; // cosas que pasan "en el medio": { metodo, ruta, si, veces, hacer }
+  const estado = { url: '', ignorarCache: false, ahora: null };
+  let serie = 0;
+
+  // La hora del servidor: la de mentira si se puso, si no la de verdad.
+  const reloj = () => (estado.ahora != null ? estado.ahora : Date.now());
+  // Guarda un archivo como lo guarda Supabase: `creado` queda, lo demás cambia.
+  function guardarObjeto(k, datos) {
+    const previo = objetos.get(k);
+    const iso = new Date(reloj()).toISOString();
+    serie += 1;
+    objetos.set(k, { ...datos, id: previo ? previo.id : `obj-${serie}`, creado: previo ? previo.creado : iso, actualizado: iso, version: `v-${serie}` });
+  }
 
   const publica = (bucket, ruta) => `${estado.url}/storage/v1/object/public/${bucket}/${ruta}`;
 
@@ -57,6 +78,7 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     res.writeHead(status, {
       'content-type': esBuf ? 'application/octet-stream' : 'application/json',
       'content-length': buf.length,
+      date: new Date(reloj()).toUTCString(),
       ...headers,
     });
     res.end(buf);
@@ -75,9 +97,20 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     const camino = decodeURIComponent(u.pathname);
     const cuerpo = await leerCuerpo(req);
 
+    const coincide = (x) => x.veces > 0 && (!x.metodo || x.metodo === req.method) && x.ruta.test(camino) && (!x.si || x.si(u));
+
+    // ¿Pasa algo "en el medio" justo antes de atender este pedido? (otra PC)
+    for (const t of trampas.filter(coincide)) {
+      t.veces -= 1;
+      registro.push({ op: 'otra-pc', metodo: req.method, camino });
+      await t.hacer();
+    }
+
     // ¿Falla pedida para este pedido?
-    const f = fallas.find((x) => x.veces > 0 && (!x.metodo || x.metodo === req.method) && x.ruta.test(camino));
-    if (f) {
+    const f = fallas.find(coincide);
+    if (f && f.saltear > 0) {
+      f.saltear -= 1;
+    } else if (f) {
       f.veces -= 1;
       registro.push({ op: 'falla', metodo: req.method, camino, status: f.status });
       return responder(res, f.status, { message: 'falla de prueba' });
@@ -122,6 +155,32 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       return responder(res, 200, borradas.map((name) => ({ name, bucket_id: bucket })));
     }
 
+    // ---- Listar un nivel de un bucket: POST /storage/v1/object/list/<bucket> ----
+    m = /^\/storage\/v1\/object\/list\/([^/]+)$/.exec(camino);
+    if (m && req.method === 'POST') {
+      const bucket = m[1];
+      const pedido = JSON.parse(cuerpo.toString('utf8') || '{}');
+      if (typeof pedido.prefix !== 'string') return responder(res, 400, { message: 'body must have required property prefix' });
+      const base = `${bucket}/${pedido.prefix}`;
+      const carpetas = new Set();
+      const sueltos = [];
+      for (const [k, o] of objetos) {
+        if (!k.startsWith(base)) continue;
+        const resto = k.slice(base.length);
+        const corte = resto.indexOf('/');
+        if (corte >= 0) carpetas.add(resto.slice(0, corte));
+        else if (resto) sueltos.push({ name: resto, id: o.id, updated_at: o.actualizado, created_at: o.creado, last_accessed_at: o.creado, metadata: { size: o.buf.length, mimetype: o.contentType, cacheControl: o.cacheControl }, version: o.version });
+      }
+      const items = [
+        ...[...carpetas].map((name) => ({ name, id: null, updated_at: null, created_at: null, last_accessed_at: null, metadata: null, version: null })),
+        ...sueltos,
+      ].sort((a, b) => (a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)));
+      const desde = Number(pedido.offset) || 0;
+      const tope = Number(pedido.limit) || 100;
+      registro.push({ op: 'listar', bucket, prefijo: pedido.prefix, desde });
+      return responder(res, 200, items.slice(desde, desde + tope));
+    }
+
     // ---- Subir / bajar un archivo (con clave) ----
     m = /^\/storage\/v1\/object\/([^/]+)\/(.+)$/.exec(camino);
     if (m && req.method === 'POST') {
@@ -130,7 +189,7 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       const pisar = req.headers['x-upsert'] === 'true';
       if (objetos.has(k) && !pisar) return responder(res, 400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
       const pedido = req.headers['cache-control'];
-      objetos.set(k, {
+      guardarObjeto(k, {
         buf: cuerpo,
         contentType: req.headers['content-type'] || 'application/octet-stream',
         // Como el Supabase real: el valor del pedido tal cual, o "no-cache".
@@ -214,13 +273,18 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     cerrar: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); }),
     // Deja un archivo "como estaba antes": sin caché, salvo que se indique.
     ponerArchivo: (bucket, ruta, buf, contentType = 'application/octet-stream', cacheControl = 'no-cache') => {
-      objetos.set(`${bucket}/${ruta}`, { buf: Buffer.from(buf), contentType, cacheControl });
+      guardarObjeto(`${bucket}/${ruta}`, { buf: Buffer.from(buf), contentType, cacheControl });
       return publica(bucket, ruta);
     },
+    // El reloj de mentira: adelantarlo.
+    avanzar: (ms) => { estado.ahora = reloj() + ms; },
     ponerFila: (tabla, fila) => { tablas[tabla].set(String(fila.id), JSON.parse(JSON.stringify(fila))); },
     // La próxima vez (o `veces`) que llegue ese pedido, contesta con error.
-    fallar: ({ metodo = null, ruta, status = 500, veces = 1 }) => { fallas.push({ metodo, ruta, status, veces }); },
-    sinFallas: () => { fallas = []; },
+    //   saltear = deja pasar bien las primeras N veces;  si(u) = condición sobre la dirección entera.
+    fallar: ({ metodo = null, ruta, status = 500, veces = 1, saltear = 0, si = null }) => { fallas.push({ metodo, ruta, status, veces, saltear, si }); },
+    sinFallas: () => { fallas = []; trampas = []; },
+    // Justo ANTES de atender ese pedido corre `hacer` (lo que haría otra PC en el medio).
+    cuando: ({ metodo = null, ruta, si = null, veces = 1 }, hacer) => { trampas.push({ metodo, ruta, si, veces, hacer }); },
     limpiarRegistro: () => { registro.length = 0; },
     archivosDe: (bucket) => [...objetos.keys()].filter((k) => k.startsWith(`${bucket}/`)).map((k) => k.slice(bucket.length + 1)).sort(),
   };

@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useReducer } from 'react';
+import { AVISOS_VACIOS, avisosReducer } from '../lib/mazosWebAvisos.js';
 
 // Panel de gestión de los mazos Dobble publicados en la web /busca2.
 // Lista las fichas (tabla mazos_busca2), permite editar (nombre, descripción,
@@ -7,7 +8,11 @@ import { useEffect, useState, useCallback } from 'react';
 export default function MazosPublicadosModal({ open, onClose }) {
   const [mazos, setMazos] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // Dos mensajes separados (lib/mazosWebAvisos.js): `error` es de la lista y de
+  // las ediciones, y se limpia al recargar la lista; `arreglo` es el resultado de
+  // "Arreglar ahora" y queda en pantalla hasta que se cierre o se reintente.
+  const [{ error, arreglo }, avisar] = useReducer(avisosReducer, AVISOS_VACIOS);
+  const setError = useCallback((texto) => avisar({ tipo: 'error', texto }), []);
   const [editId, setEditId] = useState(null);
   const [draft, setDraft] = useState(null); // { nombre, descripcion, orden }
   const [busyId, setBusyId] = useState(null);
@@ -15,11 +20,10 @@ export default function MazosPublicadosModal({ open, onClose }) {
   // Imágenes publicadas a la vieja (sin caché: cada visita las baja enteras).
   const [sinCache, setSinCache] = useState(0);
   const [renovando, setRenovando] = useState(false);
-  const [aviso, setAviso] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    avisar({ tipo: 'cargando' }); // limpia el error de la lista, NO el de "Arreglar ahora"
     try {
       const res = await window.printlayout.busca2.listMazos();
       if (res?.ok) {
@@ -31,14 +35,14 @@ export default function MazosPublicadosModal({ open, onClose }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setError]);
 
   useEffect(() => {
     if (!open) return;
     setEditId(null);
     setDraft(null);
     setConfirmDeleteId(null);
-    setAviso('');
+    avisar({ tipo: 'abrir' });
     load();
   }, [open, load]);
 
@@ -106,24 +110,17 @@ export default function MazosPublicadosModal({ open, onClose }) {
 
   // Vuelve a subir las imágenes viejas con caché largo (la web las guarda y deja
   // de bajarlas en cada visita). Todo el trabajo va en el main.
+  // El resultado (bien o mal) queda en pantalla hasta que se cierre o se vuelva
+  // a intentar: la recarga de la lista de abajo no lo borra.
   const renovarCache = async () => {
     setRenovando(true);
-    setError('');
-    setAviso('');
+    avisar({ tipo: 'arreglar-empieza' });
     try {
       const res = await window.printlayout.busca2.renovarCache();
-      if (!res?.ok) { setError(res?.error || 'No se pudo arreglar.'); return; }
-      const fallas = [
-        ...(res.errores || []).map((e) => `${e.nombre}: ${e.error}`),
-        ...(res.sinCacheLargo || []).map((e) => `${e.archivo}: la web la devuelve sin caché largo (${e.cacheControl})`),
-      ];
-      if (fallas.length) setError(`No quedó todo arreglado:\n• ${fallas.join('\n• ')}`);
-      if (res.renovadas > 0 && !(res.sinCacheLargo || []).length) {
-        setAviso(`Listo: ${res.renovadas === 1 ? '1 imagen quedó' : `${res.renovadas} imágenes quedaron`} con caché de un año.`);
-      }
-      await load();
+      avisar({ tipo: 'arreglar-termina', res });
+      if (res?.ok) await load();
     } catch (err) {
-      setError(err.message);
+      avisar({ tipo: 'arreglar-termina', res: { ok: false, error: err.message } });
     } finally {
       setRenovando(false);
     }
@@ -155,9 +152,35 @@ export default function MazosPublicadosModal({ open, onClose }) {
           </div>
         )}
 
-        {aviso && (
-          <div className="mx-4 mt-3 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300">
-            {aviso}
+        {arreglo?.error && (
+          <div
+            data-aviso="mazos-arreglo-error"
+            className="mx-4 mt-3 flex items-start justify-between gap-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-300"
+          >
+            <span className="whitespace-pre-line">{arreglo.error}</span>
+            <button
+              type="button"
+              onClick={() => avisar({ tipo: 'cerrar-arreglo' })}
+              className="shrink-0 rounded border border-red-500/40 px-2 py-0.5 text-[11px] text-red-200 hover:bg-red-500/20"
+            >
+              Cerrar aviso
+            </button>
+          </div>
+        )}
+
+        {arreglo?.aviso && (
+          <div
+            data-aviso="mazos-arreglo-ok"
+            className="mx-4 mt-3 flex items-start justify-between gap-3 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300"
+          >
+            <span>{arreglo.aviso}</span>
+            <button
+              type="button"
+              onClick={() => avisar({ tipo: 'cerrar-arreglo' })}
+              className="shrink-0 rounded border border-emerald-500/40 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/20"
+            >
+              Cerrar aviso
+            </button>
           </div>
         )}
 

@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('printlayout', {
     modelsList: () => ipcRenderer.invoke('rotulos:models-list'),
     modelSave: (payload) => ipcRenderer.invoke('rotulos:model-save', payload),
     modelRemove: (id) => ipcRenderer.invoke('rotulos:model-remove', id),
+    // "Cargar carpeta": muchos modelos de una vez.
+    carpetaElegir: () => ipcRenderer.invoke('rotulos:carpeta-elegir'),
+    carpetaLeer: (rel) => ipcRenderer.invoke('rotulos:carpeta-leer', rel),
+    modelsRespaldar: () => ipcRenderer.invoke('rotulos:models-respaldar'),
+    modelsOrdenar: (ids) => ipcRenderer.invoke('rotulos:models-ordenar', ids),
     readImage: (arg) => ipcRenderer.invoke('rotulos:read-image', arg),
     readFont: (id) => ipcRenderer.invoke('rotulos:read-font', id),
     savePdf: (defaultName, bytes) => ipcRenderer.invoke('rotulos:save-pdf', { defaultName, bytes }),
@@ -64,6 +69,7 @@ contextBridge.exposeInMainWorld('printlayout', {
     chooseDir: () => ipcRenderer.invoke('rotulos:choose-dir'),
     migrateToShared: (opts) => ipcRenderer.invoke('rotulos:migrate-to-shared', opts),
     publishWeb: () => ipcRenderer.invoke('rotulos:publish-web'),
+    webQuitarModelo: (id) => ipcRenderer.invoke('rotulos:web-quitar-modelo', id),
   },
   workStates: {
     list: () => ipcRenderer.invoke('work-states:list'),

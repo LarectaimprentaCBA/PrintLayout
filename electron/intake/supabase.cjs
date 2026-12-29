@@ -408,6 +408,34 @@ async function cambiarDireccionRotulo(cfg, tabla, id, campos) {
   if (!res.ok) throw await readErr(res, `${tabla} patch`);
   return true;
 }
+// La fila de UN modelo / UNA tipografía como está AHORA en la web (o null si no
+// está). La publicación la vuelve a leer justo antes de trabajar cada una: la
+// lista del principio pudo quedar vieja si otra PC publicó mientras tanto.
+async function getModeloRotulo(cfg, id) {
+  const filas = await leerFilas(
+    cfg, `modelos_rotulos?id=eq.${encodeURIComponent(id)}&select=id,nombre,sizes`, 'modelos_rotulos get',
+  );
+  return filas[0] || null;
+}
+async function getTipografiaRotulo(cfg, id) {
+  const filas = await leerFilas(
+    cfg, `tipografias_rotulos?id=eq.${encodeURIComponent(id)}&select=id,familia,ext,archivo_url`, 'tipografias_rotulos get',
+  );
+  return filas[0] || null;
+}
+// Saca UN modelo del catálogo de la web (DELETE por id). Idempotente. Sus
+// archivos no se tocan acá (ver publicar-web.cjs: salen con la limpieza).
+async function deleteModeloRotulo(cfg, id) {
+  assertCfg(cfg);
+  const mid = String(id || '');
+  if (!mid) throw new Error('Falta el id del modelo.');
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/modelos_rotulos?id=eq.${encodeURIComponent(mid)}`, {
+    method: 'DELETE',
+    headers: { ...authHeaders(cfg), Prefer: 'return=minimal' },
+  });
+  if (!res.ok) throw await readErr(res, 'modelos_rotulos delete');
+  return true;
+}
 // La ficha de UN mazo (o null si todavía no está publicada).
 async function getMazoBusca2(cfg, id) {
   const filas = await leerFilas(
@@ -532,6 +560,67 @@ async function removePublicObject(cfg, bucket, objectPaths) {
   });
   if (!res.ok) throw await readErr(res, `Storage DELETE (${bucket})`);
   return true;
+}
+
+// ---- Listado de un bucket (solo lee) ----
+// POST /storage/v1/object/list/<bucket> con { prefix, limit, offset, sortBy }.
+// Medido contra el Supabase real el 28/12/2026:
+//   - devuelve UN nivel: los archivos de `prefix` y sus carpetas (estas con
+//     `id: null` y sin fechas);
+//   - de cada archivo trae `updated_at` y `version`, que CAMBIAN cada vez que se
+//     lo vuelve a subir con x-upsert (`created_at` queda como estaba);
+//   - la respuesta trae la cabecera `Date` (la hora del servidor).
+const LISTA_PAGINA = 1000;
+const LISTA_A_LA_VEZ = 6;
+async function listarNivel(cfg, bucket, prefijo) {
+  const items = [];
+  let fecha = null;
+  for (let offset = 0; offset < 200 * LISTA_PAGINA; offset += LISTA_PAGINA) {
+    const res = await fetchConTiempo(`${cfg.supabaseUrl}/storage/v1/object/list/${bucket}`, {
+      method: 'POST',
+      headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: prefijo, limit: LISTA_PAGINA, offset, sortBy: { column: 'name', order: 'asc' } }),
+    });
+    if (!res.ok) throw await readErr(res, `Storage list (${bucket})`);
+    const t = Date.parse(res.headers.get('date') || '');
+    if (Number.isFinite(t)) fecha = t;
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error(`Storage list (${bucket}): respuesta inesperada`);
+    items.push(...data);
+    if (data.length < LISTA_PAGINA) break;
+  }
+  return { items, fecha };
+}
+
+// Todos los archivos de un bucket, mirando hasta `niveles` carpetas hacia
+// adentro (0 = solo los sueltos de la raíz).
+//   → { archivos: [{ ruta, sello }], ahora }
+//   sello = cambia cuando el archivo se vuelve a subir (aunque sea igual).
+//   ahora = la hora del SERVIDOR en milisegundos (la de esta PC si no vino): con
+//           esa se cuenta el día de espera antes de borrar un archivo viejo, así
+//           un reloj mal puesto en la PC no adelanta ningún borrado.
+async function listarBucket(cfg, bucket, { niveles = 0 } = {}) {
+  assertCfg(cfg);
+  const archivos = [];
+  let ahora = null;
+  let carpetas = [''];
+  for (let nivel = 0; nivel <= niveles && carpetas.length > 0; nivel++) {
+    const siguientes = [];
+    for (let i = 0; i < carpetas.length; i += LISTA_A_LA_VEZ) {
+      const tanda = carpetas.slice(i, i + LISTA_A_LA_VEZ);
+      const res = await Promise.all(tanda.map((c) => listarNivel(cfg, bucket, c)));
+      res.forEach((r, n) => {
+        if (r.fecha != null) ahora = r.fecha;
+        for (const it of r.items) {
+          if (!it || !it.name) continue;
+          if (it.id == null) siguientes.push(`${tanda[n]}${it.name}/`);
+          else archivos.push({ ruta: `${tanda[n]}${it.name}`, sello: `${it.updated_at || ''}|${it.version || ''}` });
+        }
+      });
+    }
+    carpetas = siguientes;
+  }
+  return { archivos, ahora: ahora != null ? ahora : Date.now() };
 }
 
 // Upsert de una clave de configuración (tabla key-value `config_fotos`, PK clave).
@@ -762,6 +851,10 @@ module.exports = {
   publicObjectUrl,
   listModelosRotulos,
   listTipografiasRotulos,
+  getModeloRotulo,
+  getTipografiaRotulo,
+  deleteModeloRotulo,
+  listarBucket,
   cambiarDireccionRotulo,
   upsertModelosRotulos,
   upsertTipografiasRotulos,

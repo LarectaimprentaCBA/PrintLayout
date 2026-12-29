@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const { leerJson, escribirJson } = require('./json-safe.cjs');
+const { ordenarPorIds } = require('./rotulos-carpeta.cjs');
 
 // Almacen local de "Rotulos escolares": dos catalogos (tipografias y modelos)
 // bajo userData/rotulos/. Solo maneja el JSON; el copiado/borrado de archivos
@@ -133,6 +134,16 @@ function removeModel(id) {
   return { ok: true };
 }
 
+// Reordena el catálogo: primero los de `ids`, en ese orden ("Cargar carpeta"
+// los deja por número); el resto queda después, como estaba. El orden del
+// catálogo es el orden en que la web muestra los modelos.
+function reorderModels(ids) {
+  const all = readArray(modelsIndexPath());
+  const ordenados = ordenarPorIds(all, ids);
+  writeArray(modelsIndexPath(), ordenados);
+  return { ok: true, total: ordenados.length };
+}
+
 module.exports = {
   ensureDirs,
   rotulosDir,
@@ -147,4 +158,5 @@ module.exports = {
   listModels,
   saveModel,
   removeModel,
+  reorderModels,
 };

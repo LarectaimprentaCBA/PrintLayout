@@ -20,6 +20,7 @@ const { escribirTextoAtomico } = require('./json-safe.cjs');
 const { syncPullTemplates, marcarEdicionLocal } = require('./templates-pull.cjs');
 const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
+const rotulosCarpeta = require('./rotulos-carpeta.cjs');
 const intakeService = require('./intake/service.cjs');
 const supabase = require('./intake/supabase.cjs');
 const publicarWeb = require('./intake/publicar-web.cjs');
@@ -1230,6 +1231,57 @@ ipcMain.handle('rotulos:model-remove', (_evt, id) => {
   }
 });
 
+// --- "Cargar carpeta": muchos modelos de una vez (rotulos-carpeta.cjs) ---
+// La carpeta que eligió el operador y las imágenes que se listaron de ella: la
+// pantalla solo puede pedir leer ESAS (no un archivo cualquiera del disco).
+let carpetaDeModelos = null; // { carpeta, permitidas:Set<rel> }
+
+// Elegir la carpeta y listar sus imágenes agrupadas por modelo (número) y tamaño.
+ipcMain.handle('rotulos:carpeta-elegir', async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow();
+    const r = await ultimasCarpetas.abrir(dialog, win, 'carpeta-modelos-rotulos', {
+      title: 'Carpeta con las imágenes de los modelos (ej: "12 grande.png")',
+      properties: ['openDirectory'],
+    });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { canceled: true };
+    const listado = rotulosCarpeta.listarCarpeta(r.filePaths[0]);
+    carpetaDeModelos = { carpeta: listado.carpeta, permitidas: rotulosCarpeta.rutasListadas(listado) };
+    return { ok: true, ...listado };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Una imagen de la carpeta listada, como dataURL.
+ipcMain.handle('rotulos:carpeta-leer', (_evt, rel) => {
+  try {
+    const r = rotulosCarpeta.leerImagen(carpetaDeModelos?.carpeta, carpetaDeModelos?.permitidas, String(rel || ''));
+    return { ok: true, ...r };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Copia de resguardo de los modelos antes de reemplazar el catálogo.
+ipcMain.handle('rotulos:models-respaldar', () => {
+  try {
+    const r = rotulosCarpeta.respaldarModelos(rotulosStore.rotulosDir());
+    return { ok: true, carpeta: r?.carpeta || null, modelos: r?.modelos || 0 };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Orden del catálogo (y de la web): primero estos ids, en este orden.
+ipcMain.handle('rotulos:models-ordenar', (_evt, ids) => {
+  try {
+    return rotulosStore.reorderModels(Array.isArray(ids) ? ids : []);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 // Lee un arte ya guardado como dataURL (para el preview del listado y la edición).
 // PORTABILIDAD: recibe { modelId, arteFile } y RECONSTRUYE la ruta desde la base
 // actual (rotulosDir), así el modelo es portable entre PC (la ruta absoluta
@@ -1302,6 +1354,11 @@ ipcMain.handle('rotulos:choose-dir', async () => {
   }
 });
 
+// El anotador de archivos viejos de la web (uno por PC, en userData): de cada
+// archivo que las tablas dejaron de nombrar, cuándo se lo vio así por primera
+// vez. La publicación lo borra recién pasado un día (ver publicar-web.cjs).
+const anotadorWeb = () => publicarWeb.crearAnotador(path.join(app.getPath('userData'), 'web-archivos-viejos.json'));
+
 // Publica el catálogo de modelos a la web (Supabase: tabla modelos_rotulos +
 // bucket público rotulos-modelos, y tipografías). Reusa la config Supabase del
 // intake. TODO en main: la service key NUNCA sale al renderer ni se loguea.
@@ -1315,8 +1372,24 @@ ipcMain.handle('rotulos:publish-web', async () => {
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore });
+    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb() });
     return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Saca de la web un modelo que ya NO está en el catálogo de esta PC (el que
+// "sobra" después de reemplazar el catálogo). Borra solo su fila; sus archivos
+// se van con la limpieza de la próxima publicación, pasado un día.
+ipcMain.handle('rotulos:web-quitar-modelo', async (_evt, id) => {
+  try {
+    const cfg = intakeService.getConfig();
+    if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
+      return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
+    }
+    const r = await publicarWeb.quitarModeloDeLaWeb({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), id });
+    return { ok: true, ...r };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1327,7 +1400,8 @@ ipcMain.handle('rotulos:publish-web', async () => {
 // mazo_id→PDF (para que el exportador automático de pedidos lo copie), sube la
 // preview al bucket público `mazos-busca2` (con caché de un año y la huella del
 // contenido en el nombre: <id>-<huella>.png) y hace upsert de la ficha en la
-// tabla `mazos_busca2`; si había una imagen anterior, la borra al final. TODO en
+// tabla `mazos_busca2`; si había una imagen anterior, queda un día más y la
+// borra la limpieza de una publicación posterior. TODO en
 // main: la service key NUNCA sale al renderer ni se loguea. Idempotente.
 ipcMain.handle('busca2:publish-mazo', async (_evt, payload = {}) => {
   try {
@@ -1365,7 +1439,7 @@ ipcMain.handle('busca2:publish-mazo', async (_evt, payload = {}) => {
       orden: ordenNum,
     };
     const { previewUrl } = await publicarWeb.publicarMazo({
-      supabase, cfg, fila, buf: dataUrlToBuffer(previewDataUrl),
+      supabase, cfg, fila, buf: dataUrlToBuffer(previewDataUrl), anotador: anotadorWeb(),
     });
 
     return { ok: true, previewUrl, pdfPath, id: mazoId };
@@ -1397,7 +1471,7 @@ ipcMain.handle('busca2:renovar-cache', async () => {
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    const result = await publicarWeb.renovarMazos({ supabase, cfg });
+    const result = await publicarWeb.renovarMazos({ supabase, cfg, anotador: anotadorWeb() });
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -1429,9 +1503,9 @@ ipcMain.handle('busca2:update-mazo', async (_evt, { id, fields } = {}) => {
   }
 });
 
-// Borra una ficha de /busca2: saca la fila de la tabla, borra la preview del
-// bucket público y limpia el registro mazo_id→PDF (deja el PDF local por las
-// dudas). Idempotente.
+// Borra una ficha de /busca2: saca la fila de la tabla y limpia el registro
+// mazo_id→PDF (deja el PDF local por las dudas). La preview del bucket público
+// no se borra en el momento: sale con la limpieza, pasado un día. Idempotente.
 ipcMain.handle('busca2:delete-mazo', async (_evt, { id } = {}) => {
   try {
     const mazoId = String(id || '').trim();
@@ -1440,8 +1514,9 @@ ipcMain.handle('busca2:delete-mazo', async (_evt, { id } = {}) => {
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
-    // Primero la ficha, después su imagen (best-effort: si falla, no cortamos).
-    await publicarWeb.borrarMazo({ supabase, cfg, id: mazoId });
+    // Se va la ficha. Su imagen queda un día más (la web guarda la lista unos
+    // minutos) y la borra la limpieza de la próxima publicación.
+    await publicarWeb.borrarMazo({ supabase, cfg, id: mazoId, anotador: anotadorWeb() });
     // Sacar del mapa mazo_id→PDF (para que no quede colgado).
     const map = { ...(cfg.dobbleMazoPdfMap || {}) };
     if (map[mazoId]) { delete map[mazoId]; intakeService.setConfig({ dobbleMazoPdfMap: map }); }

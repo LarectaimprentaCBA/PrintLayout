@@ -7,12 +7,20 @@ import {
   RESIZE_HANDLES,
   RESIZE_EDGES,
 } from '../rotulos/boxEditing.js';
+import { CLAVES_TAMANO, arteIncluyeRecuadroDe } from '../rotulos/detectarRecuadro.js';
+import { prepararArte } from '../rotulos/prepararArte.js';
+import { analizarCarpeta, guardarLote, materializarSlot, resumenLote } from '../rotulos/cargaCarpeta.js';
+import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
+import { resumenPublicacion, resumenQuitar } from '../rotulos/resumenPublicacion.js';
 
 // Gestor de "Rótulos escolares" — Fase 1: CARGAR.
 //   · Tipografías: subir/validar/listar/eliminar fuentes .ttf/.otf.
 //   · Modelos: por cada tamaño (GRANDE/INTERMEDIO/CHICO) el usuario sube UNA
 //     imagen del arte y dibuja a mano el rectángulo donde va el nombre. Son 3
 //     imágenes sueltas (no PDF). Se guarda la caja en mm, relativa al rótulo.
+//   · "Cargar carpeta": muchos modelos de una vez. El programa busca solo el
+//     recuadro del nombre en cada imagen y el operador revisa antes de guardar
+//     (RotulosCargaCarpeta.jsx + src/rotulos/cargaCarpeta.js).
 // NO genera nada (sin texto, plancha, corte ni QR): eso va en otra orden.
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -34,22 +42,30 @@ const extFromFile = (file) => {
   return (file?.name || '').toLowerCase().endsWith('.png') ? 'png' : 'jpg';
 };
 
-// Resumen de los ARCHIVOS de una publicación a la web (arte + tipografías):
-// cuántos se subieron, cuántos ya estaban iguales y con qué caché los devuelve
-// la web. Los datos los arma el main (intake/publicar-web.cjs).
-function resumenArchivos(r) {
-  const n = (c, uno, varios) => `${c} ${c === 1 ? uno : varios}`;
-  const partes = [];
-  if (r.archivosSubidos > 0) partes.push(n(r.archivosSubidos, 'subido', 'subidos'));
-  if (r.archivosSinCambios > 0) {
-    partes.push(n(r.archivosSinCambios, 'ya estaba igual (no se volvió a subir)', 'ya estaban iguales (no se volvieron a subir)'));
-  }
-  if (r.archivosBorrados > 0) partes.push(n(r.archivosBorrados, 'viejo borrado', 'viejos borrados'));
-  if (partes.length === 0) return 'Archivos: ninguno.';
-  const cache = (r.cacheControl && !(r.sinCacheLargo || []).length)
-    ? ` La web los devuelve con caché de un año (${r.cacheControl}).`
-    : '';
-  return `Archivos: ${partes.join(', ')}.${cache}`;
+// El tamaño que se edita, a partir de un arte preparado (prepararArte).
+// `original` = la imagen como la eligió el operador: se guarda en `fuente` con
+// el giro aplicado, para poder girarla otra vez sin perder calidad.
+function slotDeArte(p, original, textBoxPrevio) {
+  return {
+    dataUrl: p.dataUrl,
+    ext: p.ext,
+    wPx: p.wPx,
+    hPx: p.hPx,
+    textBox: textBoxPrevio || p.textBox,
+    thumb: p.thumb,
+    tipo: p.tipo,
+    confianza: p.confianza,
+    notas: p.notas,
+    vertical: p.vertical,
+    fuente: { dataUrl: original.dataUrl, ext: original.ext, giro: p.giro },
+  };
+}
+
+// En un modelo NUEVO, la marca "el arte ya incluye el recuadro" se pone sola
+// según lo que se encontró en las imágenes, hasta que el operador la toca.
+function recuadroSolo(prev, slots) {
+  if (prev.id || prev.recuadroTocado) return {};
+  return { arteIncluyeRecuadro: arteIncluyeRecuadroDe(slots) };
 }
 
 // Caja por defecto en la parte baja del rótulo (el usuario la mueve).
@@ -83,7 +99,7 @@ function makeThumb(dataUrl, maxPx = 200) {
 // Editor de UNA imagen de un tamaño, con la caja de texto encima (mover /
 // redimensionar por 8 tiradores / ROTAR con el punto verde). La caja guarda
 // {x,y,w,h,rotation}; el resize opera en el marco LOCAL (rotado) de la caja.
-function SizeSlotEditor({ size, slot, onPick, onChangeBox }) {
+function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado }) {
   const dragRef = useRef(null);
   const inputRef = useRef(null);
   const frameRef = useRef(null);
@@ -166,13 +182,37 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox }) {
         <span className="text-xs font-semibold text-ink-100">
           {size.label} <span className="text-ink-500">· {size.cutW} × {size.cutH} mm</span>
         </span>
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800"
-        >
-          {slot ? 'Cambiar imagen' : 'Subir imagen'}
-        </button>
+        <span className="flex items-center gap-1.5">
+          {slot && onBuscar && (
+            <button
+              type="button"
+              onClick={onBuscar}
+              disabled={ocupado}
+              title="Que el programa busque solo dónde va el nombre en esta imagen"
+              className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40"
+            >
+              Buscar recuadro
+            </button>
+          )}
+          {slot && onGirar && (
+            <button
+              type="button"
+              onClick={onGirar}
+              disabled={ocupado}
+              title="Girar la imagen un cuarto de vuelta (para un arte que vino vertical). El recuadro se vuelve a buscar."
+              className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40"
+            >
+              Girar imagen
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800"
+          >
+            {slot ? 'Cambiar imagen' : 'Subir imagen'}
+          </button>
+        </span>
         <input
           ref={inputRef}
           type="file"
@@ -326,9 +366,18 @@ export default function RotulosManagerModal({ open, onClose }) {
   const [cfg, setCfg] = useState({ rotulosSharedDir: '' });
   const [sharedDraft, setSharedDraft] = useState('');
   const [publishing, setPublishing] = useState(false);
+  // Modelos que están en la web y NO en el catálogo de esta PC (los informa la
+  // última publicación): se pueden quitar de la web con un botón.
+  const [sobranWeb, setSobranWeb] = useState([]); // [{ id, nombre }]
+  const [quitandoWeb, setQuitandoWeb] = useState(null); // id en curso
 
   // Modelo en edición (nuevo o re-editado): { id?, nombre, slots:{grande,intermedio,chico} }
+  // Con `lote` = número del modelo: se está corrigiendo uno de "Cargar carpeta".
   const [draft, setDraft] = useState(null);
+  // "Cargar carpeta": { fase, carpeta, items, sinPar, ignorados, filtro, borrarLosDemas, progreso }
+  const [lote, setLote] = useState(null);
+  const loteVivo = useRef(0); // cambia al cancelar: corta la lectura en curso
+  const [slotOcupado, setSlotOcupado] = useState(null); // tamaño que se está girando / buscando
 
   const refresh = useCallback(async () => {
     if (!api) return;
@@ -374,7 +423,8 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   // Publicar el catálogo de modelos a la web (Supabase). Todo el trabajo con la
   // service key vive en el main; acá sólo disparamos y mostramos el resumen
-  // (resumenArchivos: qué se subió, qué no hizo falta y con qué caché quedó).
+  // (resumenPublicacion: qué se subió, qué no hizo falta, con qué caché quedó,
+  // qué archivos faltan en esta PC y qué queda en la web que acá ya no está).
   const publishWeb = useCallback(async () => {
     if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
     if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
@@ -383,29 +433,32 @@ export default function RotulosManagerModal({ open, onClose }) {
     try {
       const r = await api.publishWeb();
       if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo publicar.' }); return; }
-      const parts = [`${r.publicados} modelo(s)`];
-      if (r.saltados?.length) parts.push(`${r.saltados.length} saltado(s) sin arte`);
-      if (r.errores?.length) parts.push(`${r.errores.length} con error`);
-      parts.push(`${r.fuentesPublicadas || 0} fuente(s)`);
-      if (r.fuentesErrores?.length) parts.push(`${r.fuentesErrores.length} fuente(s) con error`);
-      const detalle = [
-        ...(r.errores || []).map((e) => `• ${e.nombre}: ${e.error}`),
-        ...(r.fuentesErrores || []).map((e) => `• fuente ${e.familia}: ${e.error}`),
-        ...(r.sinCacheLargo || []).map((e) => `• ${e.archivo}: la web lo devuelve sin caché largo (${e.cacheControl})`),
-        ...(r.avisos || []).map((a) => `• ${a}`),
-        ...(r.soloEnLaWeb || []).map((x) => `• Ojo: ${x.tipo === 'modelo' ? 'el modelo' : 'la tipografía'} «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicado como estaba).`),
-      ].join('\n');
-      const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length);
-      setFeedback({
-        kind: hayFalla ? 'err' : 'ok',
-        text: `Publicación a la web: ${parts.join(', ')}.\n${resumenArchivos(r)}${detalle ? `\n${detalle}` : ''}`,
-      });
+      const res = resumenPublicacion(r);
+      setSobranWeb(res.sobran);
+      setFeedback({ kind: res.kind, text: res.text });
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo publicar.' });
     } finally {
       setPublishing(false);
     }
   }, [api, models]);
+
+  // Quitar de la web un modelo que sobra (está en la web y ya no en el catálogo
+  // de esta PC). Se va su fila del catálogo online; sus archivos, pasado un día.
+  const quitarDeLaWeb = useCallback(async (item) => {
+    if (!window.confirm(`Vas a quitar de la web el modelo «${item.nombre}»: los clientes dejan de verlo en el catálogo online. En esta PC no se borra nada. ¿Continuar?`)) return;
+    setQuitandoWeb(item.id);
+    try {
+      const r = await api.webQuitarModelo(item.id);
+      if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo quitar de la web.' }); return; }
+      setSobranWeb((lista) => lista.filter((x) => x.id !== item.id));
+      setFeedback({ kind: r.aviso ? 'err' : 'ok', text: resumenQuitar(r) });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo quitar de la web.' });
+    } finally {
+      setQuitandoWeb(null);
+    }
+  }, [api]);
 
   // Copiar el catálogo LOCAL a la carpeta compartida (one-shot, explícito).
   const migrateToShared = useCallback(async () => {
@@ -431,16 +484,22 @@ export default function RotulosManagerModal({ open, onClose }) {
   }, [api, cfg, refresh]);
 
   const handleClose = useCallback(() => {
+    if (lote && lote.fase !== 'analizando'
+      && !window.confirm('Hay una carpeta de modelos sin guardar. ¿Cerrar igual? Se pierde lo que revisaste.')) return;
+    loteVivo.current += 1;
+    setLote(null);
     setDraft(null);
     onClose?.();
-  }, [onClose]);
+  }, [onClose, lote]);
 
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') { if (draft) setDraft(null); else handleClose(); } };
+    // Con una carpeta en revisión, Escape no cierra la ventana (se perdería lo
+    // revisado): solo vuelve del editor a la lista.
+    const onKey = (e) => { if (e.key === 'Escape') { if (draft) setDraft(null); else if (!lote) handleClose(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, draft, handleClose]);
+  }, [open, draft, lote, handleClose]);
 
   if (!open) return null;
 
@@ -491,34 +550,208 @@ export default function RotulosManagerModal({ open, onClose }) {
     } finally { setBusy(false); }
   };
 
+  // Al subir una imagen pasa por prepararArte: si viene vertical se gira, si
+  // viene sin sangrado se le agrega, y el programa busca solo dónde va el
+  // nombre. Si ese tamaño ya tenía recuadro (se está cambiando la imagen), el
+  // recuadro se conserva.
   const pickImage = (sizeKey, file) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result);
-      const img = new Image();
-      img.onload = () => {
+    reader.onload = async () => {
+      const original = { dataUrl: String(reader.result), ext: extFromFile(file) };
+      try {
+        const p = await prepararArte(original.dataUrl, sizeKey, { giro: 'auto', ext: original.ext });
         setDraft((prev) => {
           if (!prev) return prev;
-          const existing = prev.slots[sizeKey];
-          const def = sizeDef(sizeKey);
-          return {
-            ...prev,
-            slots: {
-              ...prev.slots,
-              [sizeKey]: {
-                dataUrl,
-                ext: extFromFile(file),
-                wPx: img.naturalWidth,
-                hPx: img.naturalHeight,
-                textBox: existing?.textBox || defaultBox(def.cutW, def.cutH),
-              },
-            },
-          };
+          const slots = { ...prev.slots, [sizeKey]: slotDeArte(p, original, prev.slots[sizeKey]?.textBox) };
+          return { ...prev, slots, ...recuadroSolo(prev, slots) };
         });
-      };
-      img.src = dataUrl;
+      } catch (e) {
+        setFeedback({ kind: 'err', text: e.message || 'No se pudo leer la imagen.' });
+      }
     };
     reader.readAsDataURL(file);
+  };
+
+  // Girar / volver a buscar el recuadro de UN tamaño. De a uno por vez.
+  const conTamano = async (sizeKey, fn) => {
+    const s = draft?.slots?.[sizeKey];
+    if (!s || slotOcupado) return;
+    setSlotOcupado(sizeKey);
+    setFeedback(null);
+    try {
+      await fn(s);
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo procesar la imagen.' });
+    } finally {
+      setSlotOcupado(null);
+    }
+  };
+  // Un cuarto de vuelta más (para el arte que vino vertical). Se gira siempre la
+  // imagen ORIGINAL, y el recuadro se vuelve a buscar.
+  const girarSlot = (sizeKey) => conTamano(sizeKey, async (s) => {
+    const f = s.fuente || { dataUrl: s.dataUrl, ext: s.ext, giro: 0 };
+    const p = await prepararArte(f.dataUrl, sizeKey, { giro: ((f.giro || 0) + 90) % 360, ext: f.ext });
+    setDraft((prev) => (prev ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], ...slotDeArte(p, f) } } } : prev));
+  });
+  const buscarRecuadro = (sizeKey) => conTamano(sizeKey, async (s) => {
+    let p;
+    if (s.fuente) {
+      p = await prepararArte(s.fuente.dataUrl, sizeKey, { giro: s.fuente.giro || 0, ext: s.fuente.ext });
+    } else {
+      // Arte ya guardado: se mira tal cual se imprime (sin tocarlo). Si su
+      // recuadro estaba girado, es un arte vertical: se busca parado.
+      const rot = Math.round(s.textBox?.rotation || 0);
+      const vertical = rot === -90 ? 'izq' : (rot === 90 ? 'der' : null);
+      p = await prepararArte(s.dataUrl, sizeKey, { giro: 0, ext: s.ext, vertical, sangrado: false });
+    }
+    changeBox(sizeKey, p.textBox);
+  });
+
+  // ---------- Cargar carpeta: muchos modelos de una vez ----------
+  const cargarCarpeta = async () => {
+    setFeedback(null);
+    const listado = await api.carpetaElegir();
+    if (!listado || listado.canceled) return;
+    if (!listado.ok) { setFeedback({ kind: 'err', text: listado.error || 'No se pudo leer la carpeta.' }); return; }
+    if (listado.modelos.length === 0) {
+      setFeedback({ kind: 'err', text: 'En esa carpeta no encontré imágenes con nombre de rótulo. Tienen que llamarse con el número y el tamaño: "12 grande.png", "12 mediano.png", "12 chico.png".' });
+      return;
+    }
+    const turno = ++loteVivo.current;
+    const base = { carpeta: listado.carpeta, ignorados: listado.ignorados || [], items: [], sinPar: [], filtro: 'todos', borrarLosDemas: true };
+    setLote({ ...base, fase: 'analizando', progreso: { hecho: 0, total: listado.modelos.length, texto: '' } });
+    try {
+      const r = await analizarCarpeta({
+        api,
+        listado,
+        modelosCargados: models,
+        preparar: prepararArte,
+        sigue: () => loteVivo.current === turno,
+        onProgreso: (hecho, total, texto) => {
+          if (loteVivo.current === turno) setLote((l) => (l ? { ...l, progreso: { hecho, total, texto } } : l));
+        },
+      });
+      if (!r || loteVivo.current !== turno) return;
+      setLote({ ...base, fase: 'revision', items: r.items, sinPar: r.sinPar });
+    } catch (e) {
+      if (loteVivo.current === turno) {
+        setLote(null);
+        setFeedback({ kind: 'err', text: e.message || 'No se pudo leer la carpeta.' });
+      }
+    }
+  };
+
+  const descartarCarpeta = () => {
+    if (lote?.fase === 'revision' && !window.confirm('¿Descartar la carpeta? No se guarda ningún modelo.')) return;
+    loteVivo.current += 1;
+    setLote(null);
+    setDraft(null);
+  };
+
+  const cambiarItem = (numero, patch) => {
+    setLote((l) => (l ? { ...l, items: l.items.map((it) => (it.numero === numero ? { ...it, ...patch } : it)) } : l));
+  };
+
+  // Abre un modelo de la carpeta en el editor de siempre, para corregirlo.
+  const abrirItem = async (numero) => {
+    const it = lote?.items.find((x) => x.numero === numero);
+    if (!it || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const slots = { grande: null, intermedio: null, chico: null };
+      for (const key of CLAVES_TAMANO) {
+        const s = it.slots[key];
+        if (!s) continue;
+        if (s.dataUrl) { slots[key] = { ...s }; continue; }
+        const a = await materializarSlot({ api, slot: s, key, preparar: prepararArte });
+        slots[key] = {
+          ...s, dataUrl: a.dataUrl, ext: a.ext, wPx: a.wPx, hPx: a.hPx,
+          fuente: { dataUrl: a.original.dataUrl, ext: a.original.ext, giro: s.giro },
+        };
+      }
+      setDraft({ lote: numero, nombre: it.numero, arteIncluyeRecuadro: !!it.arteIncluyeRecuadro, recuadroTocado: true, slots });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo abrir el modelo.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // "Listo" en el editor de un modelo de la carpeta: vuelve a la lista con lo
+  // corregido y queda como revisado. Todavía no se guarda nada en el catálogo.
+  const aplicarItem = () => {
+    if (!draft?.lote) return;
+    const slots = {};
+    for (const key of CLAVES_TAMANO) slots[key] = draft.slots[key] ? { ...draft.slots[key] } : null;
+    if (!CLAVES_TAMANO.some((k) => slots[k])) { setFeedback({ kind: 'err', text: 'El modelo quedó sin ninguna imagen.' }); return; }
+    cambiarItem(draft.lote, { slots, arteIncluyeRecuadro: !!draft.arteIncluyeRecuadro, revisado: true, incluir: true, fallas: [] });
+    setDraft(null);
+    setFeedback(null);
+  };
+
+  const guardarCarpeta = async () => {
+    if (!lote || lote.fase !== 'revision') return;
+    const r0 = resumenLote(lote.items);
+    const aCargar = r0.total - r0.fuera;
+    if (aCargar === 0) { setFeedback({ kind: 'err', text: 'No hay modelos marcados para cargar.' }); return; }
+    const borra = lote.borrarLosDemas ? lote.sinPar.length : 0;
+    const aviso = [
+      `Vas a guardar ${aCargar} modelo(s) en el catálogo.`,
+      r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está.` : '',
+      r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se actualizan.` : '',
+      borra > 0 ? `Se borran ${borra} modelo(s) de antes que no vienen en la carpeta.` : '',
+      models.length > 0 ? 'Antes se guarda una copia de los modelos de hoy.' : '',
+      '¿Continuar?',
+    ].filter(Boolean).join('\n');
+    if (!window.confirm(aviso)) return;
+    const previo = lote;
+    setFeedback(null);
+    setLote({ ...previo, fase: 'guardando', progreso: { hecho: 0, total: aCargar, texto: '' } });
+    try {
+      const r = await guardarLote({
+        api,
+        items: previo.items,
+        modelosCargados: models,
+        borrarLosDemas: !!previo.borrarLosDemas,
+        preparar: prepararArte,
+        onProgreso: (hecho, total, texto) => setLote((l) => (l ? { ...l, progreso: { hecho, total, texto } } : l)),
+      });
+      await refresh();
+      if (r.error) {
+        setLote({ ...previo, fase: 'revision' });
+        setFeedback({ kind: 'err', text: r.error });
+        return;
+      }
+      if (r.errores.length > 0) {
+        // Los que sí se guardaron ya tienen su lugar en el catálogo: al
+        // reintentar se actualizan, no se duplican.
+        const ids = new Map(r.ids.map((x) => [x.numero, x.id]));
+        setLote({
+          ...previo,
+          fase: 'revision',
+          items: previo.items.map((it) => (ids.has(it.numero) ? { ...it, idExistente: ids.get(it.numero) } : it)),
+        });
+        setFeedback({
+          kind: 'err',
+          text: `Se guardaron ${r.guardados} modelos, pero ${r.errores.length} no:\n${r.errores.map((e) => `• modelo ${e.numero}: ${e.error}`).join('\n')}\nNo se borró ninguno de los de antes. Tocá "Guardar" otra vez para reintentar.`,
+        });
+        return;
+      }
+      setLote(null);
+      setFeedback({
+        kind: 'ok',
+        text: [
+          `Se guardaron ${r.guardados} modelos.`,
+          r.borrados > 0 ? `Se borraron ${r.borrados} de antes.` : '',
+          r.respaldo ? `\nCopia de los modelos de antes: ${r.respaldo}` : '',
+          '\nCuando quieras, “Publicar a la web”.',
+        ].filter(Boolean).join(' '),
+      });
+    } catch (e) {
+      setLote({ ...previo, fase: 'revision' });
+      setFeedback({ kind: 'err', text: e.message || 'No se pudieron guardar los modelos.' });
+    }
   };
 
   const changeBox = (sizeKey, box) => {
@@ -582,7 +815,7 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="flex max-h-[92vh] w-[52rem] max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl">
+      <div className={`flex max-h-[92vh] ${lote ? 'w-[76rem]' : 'w-[52rem]'} max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl`}>
         <div className="flex items-center justify-between border-b border-ink-700 p-4">
           <div>
             <h3 className="text-sm font-semibold text-ink-100">Rótulos escolares</h3>
@@ -593,6 +826,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           <div className="flex overflow-hidden rounded-md border border-ink-700 bg-ink-800">
             <button
               type="button"
+              disabled={!!lote}
               onClick={() => setTab('fuentes')}
               className={`px-3 py-1.5 text-xs ${tab === 'fuentes' ? 'bg-accent-600 text-white' : 'text-ink-200 hover:bg-ink-700'}`}
             >
@@ -610,7 +844,7 @@ export default function RotulosManagerModal({ open, onClose }) {
 
         <div className="flex-1 overflow-y-auto p-4">
           {/* ---------------- CARPETA COMPARTIDA ---------------- */}
-          <div className="mb-4 rounded border border-ink-700 bg-ink-950/40 p-3">
+          <div className={`mb-4 rounded border border-ink-700 bg-ink-950/40 p-3 ${lote ? 'hidden' : ''}`}>
             <span className="mb-1 block text-xs font-medium text-ink-200">Carpeta compartida del catálogo</span>
             <div className="flex gap-2">
               <input
@@ -651,6 +885,24 @@ export default function RotulosManagerModal({ open, onClose }) {
                 Sube los {models.length} modelo(s) al catálogo online para que los vean los clientes. Solo se suben los archivos que cambiaron.
               </span>
             </div>
+            {sobranWeb.length > 0 && (
+              <div data-aviso="rotulos-sobran-web" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                <div>
+                  {sobranWeb.length === 1 ? 'En la web hay 1 modelo que no está' : `En la web hay ${sobranWeb.length} modelos que no están`} en el catálogo de esta PC.
+                  Si {sobranWeb.length === 1 ? 'sobra, lo podés' : 'sobran, los podés'} quitar de la web:
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {sobranWeb.map((x) => (
+                    <button key={x.id} type="button" data-quitar-web={x.id} disabled={!!quitandoWeb}
+                      onClick={() => quitarDeLaWeb(x)}
+                      title="Lo saca del catálogo online. En esta PC no borra nada."
+                      className="rounded border border-amber-500/50 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-50">
+                      {quitandoWeb === x.id ? 'Quitando…' : `Quitar «${x.nombre}» de la web`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* ---------------- TIPOGRAFÍAS ---------------- */}
@@ -696,13 +948,33 @@ export default function RotulosManagerModal({ open, onClose }) {
           )}
 
           {/* ---------------- MODELOS: lista ---------------- */}
-          {tab === 'modelos' && !draft && (
+          {/* ---------------- MODELOS: cargar carpeta (revisión) ---------------- */}
+          {lote && !draft && (
+            <RotulosCargaCarpeta
+              lote={lote}
+              onAbrir={abrirItem}
+              onIncluir={(numero, incluir) => cambiarItem(numero, { incluir })}
+              onListo={(numero, revisado) => cambiarItem(numero, { revisado })}
+              onFiltro={(filtro) => setLote((l) => (l ? { ...l, filtro } : l))}
+              onBorrarLosDemas={(v) => setLote((l) => (l ? { ...l, borrarLosDemas: v } : l))}
+            />
+          )}
+
+          {tab === 'modelos' && !draft && !lote && (
             <div>
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-xs text-ink-400">
-                  Un modelo = 3 imágenes (grande, intermedio, chico) con la zona del nombre marcada a mano.
+                  Un modelo = 3 imágenes (grande, intermedio, chico) con la zona del nombre marcada. Con “Cargar carpeta” entran muchos de una vez.
                 </span>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={cargarCarpeta}
+                    title='Cargar muchos modelos de una vez desde una carpeta. Las imágenes se llaman con el número y el tamaño: "12 grande.png", "12 mediano.png", "12 chico.png"'
+                    className="rounded border border-accent-500 px-3 py-1.5 text-xs font-medium text-accent-200 hover:bg-accent-500/10"
+                  >
+                    Cargar carpeta…
+                  </button>
                   <button
                     type="button"
                     onClick={newModel}
@@ -765,6 +1037,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                   <span className="mb-1 block">Número / nombre del modelo</span>
                   <input
                     value={draft.nombre}
+                    disabled={!!draft.lote}
                     onChange={(e) => setDraft((p) => ({ ...p, nombre: e.target.value }))}
                     placeholder="ej: 125"
                     className="w-64 rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-sm text-ink-100 outline-none focus:border-accent-500"
@@ -784,7 +1057,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                 <input
                   type="checkbox"
                   checked={!!draft.arteIncluyeRecuadro}
-                  onChange={(e) => setDraft((p) => ({ ...p, arteIncluyeRecuadro: e.target.checked }))}
+                  onChange={(e) => setDraft((p) => ({ ...p, arteIncluyeRecuadro: e.target.checked, recuadroTocado: true }))}
                   className="mt-0.5 h-4 w-4 accent-accent-500"
                 />
                 <span>
@@ -804,6 +1077,9 @@ export default function RotulosManagerModal({ open, onClose }) {
                     slot={draft.slots[s.key]}
                     onPick={(file) => pickImage(s.key, file)}
                     onChangeBox={(box) => changeBox(s.key, box)}
+                    onGirar={() => girarSlot(s.key)}
+                    onBuscar={() => buscarRecuadro(s.key)}
+                    ocupado={!!slotOcupado}
                   />
                 ))}
               </div>
@@ -816,7 +1092,54 @@ export default function RotulosManagerModal({ open, onClose }) {
             al lado del botón — antes estaba al final del área que scrollea y en el
             editor quedaba fuera de vista. */}
         <div className="flex items-center gap-2 border-t border-ink-700 p-4">
-          {draft ? (
+          {draft && draft.lote ? (
+            <>
+              <span className="min-w-0 flex-1 text-[11px] leading-tight">
+                {feedback
+                  ? <span className={fbColor}>{feedback.text}</span>
+                  : <span className="text-ink-500">Modelo {draft.lote} de la carpeta · todavía no se guarda nada en el catálogo</span>}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setDraft(null); setFeedback(null); }}
+                className="shrink-0 rounded border border-ink-700 px-3 py-1 text-xs text-ink-200 hover:bg-ink-800"
+              >
+                Volver sin cambios
+              </button>
+              <button
+                type="button"
+                onClick={aplicarItem}
+                disabled={!!slotOcupado || slotsFilled === 0}
+                className="shrink-0 rounded bg-accent-600 px-3 py-1 text-xs font-medium text-white hover:bg-accent-500 disabled:opacity-40"
+              >
+                Listo, volver a la lista
+              </button>
+            </>
+          ) : lote ? (
+            <>
+              <span data-aviso="rotulos-carpeta" className={`min-w-0 flex-1 whitespace-pre-line text-[11px] leading-tight ${feedback ? fbColor : 'text-ink-500'}`}>
+                {feedback ? feedback.text : (lote.fase === 'revision' ? 'Todavía no se guardó nada: revisá y tocá “Guardar”.' : '')}
+              </span>
+              <button
+                type="button"
+                onClick={descartarCarpeta}
+                disabled={lote.fase === 'guardando'}
+                className="shrink-0 rounded border border-ink-700 px-3 py-1 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-40"
+              >
+                {lote.fase === 'analizando' ? 'Cancelar' : 'Descartar carpeta'}
+              </button>
+              {lote.fase !== 'analizando' && (
+                <button
+                  type="button"
+                  onClick={guardarCarpeta}
+                  disabled={lote.fase !== 'revision' || busy}
+                  className="shrink-0 rounded bg-accent-600 px-3 py-1 text-xs font-medium text-white hover:bg-accent-500 disabled:opacity-40"
+                >
+                  {lote.fase === 'guardando' ? 'Guardando…' : `Guardar ${lote.items.filter((i) => i.incluir).length} modelos`}
+                </button>
+              )}
+            </>
+          ) : draft ? (
             <>
               <span className="min-w-0 flex-1 text-[11px] leading-tight">
                 {feedback
@@ -842,7 +1165,7 @@ export default function RotulosManagerModal({ open, onClose }) {
             </>
           ) : (
             <>
-              {feedback && <span data-aviso="rotulos-resultado" className={`min-w-0 flex-1 whitespace-pre-line text-[11px] leading-tight ${fbColor}`}>{feedback.text}</span>}
+              {feedback && <span data-aviso="rotulos-resultado" className={`max-h-44 min-w-0 flex-1 overflow-y-auto whitespace-pre-line text-[11px] leading-tight ${fbColor}`}>{feedback.text}</span>}
               <button
                 type="button"
                 onClick={handleClose}
