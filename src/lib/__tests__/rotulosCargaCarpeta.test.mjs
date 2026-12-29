@@ -4,10 +4,12 @@
 // qué orden.
 // Correr: node src/lib/__tests__/rotulosCargaCarpeta.test.mjs
 
+import fs from 'node:fs';
 import {
   analizarCarpeta, guardarLote, materializarSlot, motivosDe, estadoDe, ordenParaRevisar, resumenLote,
   marcasDe, usaDetectado, faltaElegir, cambiaDeNombre, lineasDeLoQueCambia, sinParDe,
   elegirRecuadro, pedirElegir, separarDelCargado, deteccionDe,
+  contestarSiEsElMismo, numerosRepetidos, preguntaSiEsElMismo,
 } from '../../rotulos/cargaCarpeta.js';
 
 let pass = 0; let fail = 0;
@@ -199,6 +201,48 @@ console.log('D. Guardar: reemplaza el catálogo');
   ok(JSON.stringify(m92.sizes.grande.cutMm) === '{"w":60,"h":40,"radius":3.15}' && JSON.stringify(m92.sizes.chico.cutMm) === '{"w":40,"h":7,"radius":1.47}', 'con las medidas de corte de siempre');
   ok(JSON.stringify(m92.sizes.intermedio.textBox) === JSON.stringify(cajas.intermedio), 'y el recuadro del nombre que se encontró');
   ok(m92.thumb === 'mini(80)' && m92.arteIncluyeRecuadro === true && mundo.guardado.find((m) => m.nombre === '7').arteIncluyeRecuadro === false, 'miniatura y "el arte ya incluye el recuadro"');
+}
+
+console.log('D2. Una carpeta sin el grande, o con otro dibujo, no duplica el modelo');
+{
+  const tams = (o = {}) => Object.fromEntries(CLAVES.map((k) => [k, { arteFile: `${k}.png`, ext: 'png', textBox: { ...cajas[k] }, ...(o[k] || {}) }]));
+  const cargado = (id, nombre, arte, o) => ({ id, nombre, arte, thumb: `mini-vieja-${nombre}`, arteIncluyeRecuadro: false, sizes: tams(o) });
+  const catalogo = () => [
+    cargado('rot_30', '30', img(40), { grande: { textBox: { x: 1, y: 2, w: 30, h: 9, rotation: 0 }, arteIncluyeRecuadro: true } }),
+    cargado('rot_20', '20', img(90)), cargado('rot_24', '24', img(200)), cargado('rot_86', '86', img(150)),
+  ];
+  const mundo = crearMundo({
+    carpeta: { 30: { intermedio: img(41) }, 20: { grande: img(130), intermedio: img(130), chico: img(130) }, 24: { grande: img(10), intermedio: img(10), chico: img(10) }, 92: { grande: img(150), intermedio: img(150), chico: img(150) }, 86: { grande: img(60), intermedio: img(60), chico: img(60) } },
+    catalogo: catalogo(),
+  });
+  const { preparar } = crearPreparar();
+  const { items, sinPar } = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: catalogo(), preparar });
+  const it = (n) => items.find((x) => x.numero === String(n));
+  ok(it(30).idExistente === 'rot_30' && it(20).idExistente === 'rot_20' && it(24).idExistente === 'rot_24' && sinPar.length === 0, 'sin el grande, repintado o con otro dibujo: por defecto es el modelo que ya tiene ese número');
+  ok(it(92).idExistente === 'rot_86' && !it(92).porNumero && !it(86).idExistente && !preguntaSiEsElMismo(it(86)), 'el dibujo manda: el 86 que pasó a ser el 92 no se le asigna al 86 nuevo');
+  ok([30, 20, 24].every((n) => preguntaSiEsElMismo(it(n)) && estadoDe(it(n)) === 'revisar' && /¿es el mismo\?/.test(motivosDe(it(n))[0])) && !preguntaSiEsElMismo(it(92)), 'y la pantalla pregunta en esos (no en el que se reconoció por el dibujo)');
+  ok(it(30).quedan.join() === 'grande,chico' && it(30).marcasQueQuedan.grande === true, 'del 30 se conservan el grande y el chico');
+  ok(resumenLote(items).porNumero.join() === '20,24,30' || resumenLote(items).porNumero.slice().sort().join() === '20,24,30', 'el resumen los cuenta');
+  ok(lineasDeLoQueCambia(resumenLote(items)).some((l) => /se toman como el modelo que ya está cargado con ese número/.test(l)), 'y lo dice arriba de la lista');
+  ok(numerosRepetidos(items, mundo.guardado).length === 0, 'así no queda ningún número repetido');
+  const r = await guardarLote({ api: mundo.api, items, modelosCargados: catalogo(), preparar });
+  ok(r.errores.length === 0 && mundo.guardado.length === 5 && new Set(mundo.guardado.map((m) => m.nombre)).size === 5, `el catálogo pasa de 4 a 5 (solo el 86 nuevo), sin repetidos (${mundo.guardado.map((m) => m.nombre).join(' ')})`);
+  const g30 = mundo.guardado.find((m) => m.id === 'rot_30');
+  ok(g30.sizes.grande.conservado === true && g30.sizes.chico.conservado === true && g30.sizes.intermedio.dataUrl === `arte(${img(41)})` && g30.thumb === 'mini-vieja-30', 'del 30 cambia solo el mediano, y la miniatura sigue siendo la del grande');
+  // "No, es otro" y vuelta atrás.
+  const no = contestarSiEsElMismo(it(24), false);
+  ok(no.idExistente === null && preguntaSiEsElMismo(no) && estadoDe(no) === 'listo' && CLAVES.every((k) => !no.slots[k].anterior), '«No, es otro»: entra como modelo nuevo y ya no queda para revisar');
+  const con24 = items.map((x) => (x.numero === '24' ? no : x));
+  ok(numerosRepetidos(con24, catalogo()).join() === '24' && sinParDe(con24, catalogo()).map((m) => m.id).join() === 'rot_24', 'y el 24 queda repetido: se nombra antes de guardar');
+  ok(numerosRepetidos(con24, catalogo(), true).length === 0, 'salvo que se borren los que no vienen');
+  ok(numerosRepetidos(con24.map((x) => (x.numero === '24' ? { ...x, incluir: false } : x)), catalogo()).length === 0, 'o que ese no se cargue');
+  const si = contestarSiEsElMismo(no, true);
+  ok(si.idExistente === 'rot_24' && si.respondido && preguntaSiEsElMismo(si) && JSON.stringify(si.slots.grande.anterior) === JSON.stringify(it(24).slots.grande.anterior), '«Sí» después del «No»: vuelve a ser el que ya estaba, con su recuadro');
+  ok(contestarSiEsElMismo(it(30), true).idExistente === 'rot_30' && !motivosDe(contestarSiEsElMismo(it(30), true)).some((m) => /mismo/.test(m)), '«Sí» de una: queda contestado');
+  // Renombrar por el dibujo encima de un número que ya usa otro.
+  ok(numerosRepetidos([{ numero: '24', incluir: true, idExistente: 'rot_86', slots: { grande: {} } }], catalogo()).join() === '24', 'también se nombra si el que se renombra pisa el número de otro');
+  const src = fs.readFileSync(new URL('../../components/RotulosManagerModal.jsx', import.meta.url), 'utf8');
+  ok(/const repetidos = numerosRepetidos\(lote\.items, models, !!lote\.borrarLosDemas\);/.test(src) && /quedan REPETIDOS/.test(src), 'la confirmación final nombra los números repetidos');
 }
 
 console.log('E. Lo que corrigió el operador');

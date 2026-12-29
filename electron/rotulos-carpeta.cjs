@@ -158,6 +158,11 @@ function respaldarIndice(rotulosDir, ahora = new Date()) {
 // ---- Los respaldos, para volver a ponerlos ----
 const FORMA_RESPALDO = /^modelos-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?$/;
 
+// Las copias SOLO de la lista (respaldarIndice): se guardan antes de que el
+// programa anote algo que cambia cómo se imprime.
+const FORMA_COPIA_LISTA = /^indice-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.json$/;
+const esCopiaDeLista = (nombre) => FORMA_COPIA_LISTA.test(String(nombre || ''));
+
 // La carpeta de un respaldo, comprobando que el nombre sea de un respaldo y que
 // esté adentro de <catálogo>/respaldos (la pantalla no puede pedir otra carpeta).
 function carpetaDeRespaldo(rotulosDir, nombre) {
@@ -177,14 +182,34 @@ function leerIndiceDeRespaldo(dir) {
   return lista;
 }
 
+// Los modelos de una copia de la lista.
+function leerCopiaDeLista(ruta) {
+  let lista;
+  try { lista = JSON.parse(fs.readFileSync(ruta, 'utf8')); } catch (_) { lista = null; }
+  if (!Array.isArray(lista)) throw new Error('Esa copia está dañada: no se puede leer su lista de modelos.');
+  return lista;
+}
+
 // Los respaldos que hay, del más nuevo al más viejo.
-// → [{ nombre, fecha: 'AAAA-MM-DDTHH:MM:SS' (hora de esta PC), modelos }]
+// → [{ nombre, fecha: 'AAAA-MM-DDTHH:MM:SS' (hora de esta PC), modelos, soloLista? }]
+// soloLista = copia de la lista, sin los dibujos.
 // (modelos = null si su lista no se puede leer: se muestra, pero no se puede restaurar)
 function listarRespaldos(rotulosDir) {
   const base = path.join(rotulosDir, 'respaldos');
   let nombres = [];
-  try { nombres = fs.readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch (_) { return []; }
+  let copias = [];
+  try {
+    const hay = fs.readdirSync(base, { withFileTypes: true });
+    nombres = hay.filter((e) => e.isDirectory()).map((e) => e.name);
+    copias = hay.filter((e) => e.isFile() && esCopiaDeLista(e.name)).map((e) => e.name);
+  } catch (_) { return []; }
   const out = [];
+  for (const nombre of copias) {
+    const m = FORMA_COPIA_LISTA.exec(nombre);
+    let modelos = null;
+    try { modelos = leerCopiaDeLista(path.join(base, nombre)).length; } catch (_) { modelos = null; }
+    out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos, soloLista: true });
+  }
   for (const nombre of nombres) {
     const m = FORMA_RESPALDO.exec(nombre);
     if (!m) continue;
@@ -192,12 +217,50 @@ function listarRespaldos(rotulosDir) {
     try { modelos = leerIndiceDeRespaldo(path.join(base, nombre)).length; } catch (_) { modelos = null; }
     out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos });
   }
-  return out.sort((a, b) => (a.nombre < b.nombre ? 1 : -1));
+  return out.sort((a, b) => (a.fecha === b.fecha ? (a.nombre < b.nombre ? 1 : -1) : (a.fecha < b.fecha ? 1 : -1)));
 }
 
 // Los modelos de un respaldo (su índice), para comparar con el catálogo de hoy.
 function leerRespaldo(rotulosDir, nombre) {
+  if (esCopiaDeLista(nombre)) return leerCopiaDeLista(path.join(rotulosDir, 'respaldos', String(nombre)));
   return leerIndiceDeRespaldo(carpetaDeRespaldo(rotulosDir, nombre));
+}
+
+// Volver a poner una copia de la lista. No tiene los dibujos: vuelven el recuadro
+// del nombre, la marca "el arte ya trae el recuadro" y lo anotado en "Para
+// revisar" de los modelos que siguen estando. No agrega ni quita modelos, ni
+// toca dibujos ni nombres. La marca queda escrita en cada tamaño: así la próxima
+// medición no la vuelve a cambiar sola.
+// → { modelos (los que cambiaron), quitados: 0, copiaDeHoy, soloLista: true }
+function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new Date() } = {}) {
+  if (!esCopiaDeLista(nombre)) throw new Error('Esa no es una copia de la lista de modelos.');
+  const deAntes = new Map(leerRespaldo(rotulosDir, nombre).filter((m) => m && m.id).map((m) => [m.id, m]));
+  if (deAntes.size === 0) throw new Error('Esa copia no tiene ningún modelo: no hay nada para volver a poner.');
+  const hoy = leerCopiaDeLista(path.join(rotulosDir, 'models-index.json'));
+  let modelos = 0;
+  const nueva = hoy.map((m) => {
+    const viejo = deAntes.get(m?.id);
+    if (!viejo) return m;
+    const sizes = { ...(m.sizes || {}) };
+    for (const [key, s] of Object.entries(sizes)) {
+      const v = viejo.sizes?.[key];
+      if (!s?.arteFile || !v?.textBox) continue;
+      const { deteccion: _hoy, ...resto } = s;
+      sizes[key] = {
+        ...resto,
+        textBox: v.textBox,
+        arteIncluyeRecuadro: typeof v.arteIncluyeRecuadro === 'boolean' ? v.arteIncluyeRecuadro : !!viejo.arteIncluyeRecuadro,
+        ...(v.deteccion ? { deteccion: v.deteccion } : {}),
+      };
+    }
+    const queda = { ...m, sizes, arteIncluyeRecuadro: !!viejo.arteIncluyeRecuadro };
+    if (JSON.stringify(queda) === JSON.stringify(m)) return m;
+    modelos += 1;
+    return { ...queda, updatedAt: ahora.toISOString() };
+  });
+  const copiaDeHoy = respaldarIndice(rotulosDir, ahora); // tira error si no se pudo → no se sigue
+  if (modelos > 0) escribirIndice(nueva);
+  return { modelos, quitados: 0, copiaDeHoy, soloLista: true };
 }
 
 // Vuelve a poner un respaldo: el catálogo de modelos queda como estaba ese día.
@@ -211,6 +274,7 @@ function leerRespaldo(rotulosDir, nombre) {
 function restaurarRespaldo(rotulosDir, nombre, { escribirIndice, ahora = new Date() } = {}) {
   const origen = carpetaDeRespaldo(rotulosDir, nombre);
   const lista = leerIndiceDeRespaldo(origen);
+  if (lista.length === 0) throw new Error('Ese respaldo no tiene ningún modelo: el catálogo quedaría vacío. No se cambió nada.');
   const modelsDir = path.join(rotulosDir, 'models');
   const idSano = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id);
   for (const m of lista) {
@@ -283,5 +347,7 @@ module.exports = {
   listarRespaldos,
   leerRespaldo,
   restaurarRespaldo,
+  esCopiaDeLista,
+  restaurarCopiaDeLista,
   ordenarPorIds,
 };

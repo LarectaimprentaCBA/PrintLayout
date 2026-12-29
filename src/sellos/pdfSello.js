@@ -17,6 +17,7 @@ import { PDFDocument, PDFName } from 'pdf-lib';
 import { leerMetricas } from './armadoSello.js';
 
 export const MM_A_PT = 72 / 25.4;
+const PROPORCION_IGUAL = 0.0003;
 
 function fallo(codigo, mensaje) {
   const e = new Error(mensaje);
@@ -40,10 +41,15 @@ export async function abrirTipografia(bytes) {
   return { font, metricas };
 }
 
-// Los contornos de un texto, con la primera letra arrancando en (x, base) mm.
-function contornosDeTexto(tipografia, texto, x, base, esc, pasos) {
+// Los contornos de un texto, con la primera letra arrancando en (x, base) mm: una lista
+// de pasos por letra. Cada letra va como trazo propio porque hay vecinas que se pisan
+// ("TI" en Chewy): juntas en un trazo, el programa que lo relea con la regla par-impar
+// dejaría un agujerito blanco donde se pisan.
+function contornosDeTexto(tipografia, texto, x, base, esc) {
+  const letras = [];
   let pluma = x;
   for (const letra of texto) {
+    const pasos = [];
     const cp = letra.codePointAt(0);
     const medida = tipografia.metricas.glifo(cp);
     if (!medida) throw fallo('LETRA_QUE_FALTA', `la tipografía no tiene «${letra}»`);
@@ -67,12 +73,15 @@ function contornosDeTexto(tipografia, texto, x, base, esc, pasos) {
         px = ex; py = ey;
       } else if (command === 'closePath') pasos.push(['Z']);
     }
+    if (pasos.length) letras.push(pasos);
     pluma += medida[0] * esc;
   }
+  return letras;
 }
 
 /**
- * Todo lo que se imprime de un sello, en trazos: `[{ pasos, pinta, regla?, grosor_mm?... }]`
+ * Todo lo que se imprime de un sello, en trazos: `[{ pasos, pinta, regla?, grosor_mm?... }]`,
+ * uno por letra (con `renglon`: el número de renglón) y los del dibujo,
  * en mm del diseño (origen arriba a la izquierda, Y hacia abajo). Es lo que va al PDF;
  * también sirve para mostrarlo en pantalla tal cual sale.
  *
@@ -88,6 +97,8 @@ export function trazosDelSello({ armado, tipografia, dibujo }) {
     if (!dibujo) throw fallo('DIBUJO_FALTA', 'el sello lleva dibujo y no llegó el dibujo');
     const ex = armado.dibujo.ancho / dibujo.ancho_mm;
     const ey = armado.dibujo.alto / dibujo.alto_mm;
+    // Las medidas del armado vienen redondeadas: más que eso es otro dibujo, no se estira.
+    if (!(Math.abs(ex / ey - 1) <= PROPORCION_IGUAL)) throw fallo('DIBUJO_DISTINTO', 'el dibujo no tiene la proporción del que se usó para armar el sello: no es el mismo');
     for (const t of dibujo.trazos) {
       const pasos = t.pasos.map((p) => {
         const q = [p[0]];
@@ -100,12 +111,11 @@ export function trazosDelSello({ armado, tipografia, dibujo }) {
     }
   }
   const upm = tipografia.metricas.unidadesPorEm;
-  for (const r of armado.renglones) {
+  for (const [i, r] of armado.renglones.entries()) {
     const esc = (r.cuerpo_pt / MM_A_PT) / upm;
-    const pasos = [];
-    contornosDeTexto(tipografia, r.texto, r.x, r.base_y, esc, pasos);
-    if (r.puntos > 0) contornosDeTexto(tipografia, '.'.repeat(r.puntos), r.puntos_x, r.base_y, esc, pasos);
-    if (pasos.length) trazos.push({ pasos, pinta: 'relleno', regla: 'nonzero', renglon: r.texto });
+    const letras = contornosDeTexto(tipografia, r.texto, r.x, r.base_y, esc);
+    if (r.puntos > 0) letras.push(...contornosDeTexto(tipografia, '.'.repeat(r.puntos), r.puntos_x, r.base_y, esc));
+    for (const pasos of letras) trazos.push({ pasos, pinta: 'relleno', regla: 'nonzero', renglon: i });
   }
   return trazos;
 }

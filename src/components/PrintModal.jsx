@@ -5,11 +5,12 @@
 // driver via rundll32 printui.dll — esos cambios SI quedan como default del
 // sistema para esa impresora (es lo que el usuario quiere — configurar una
 // sola vez por impresora).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   pagesToPrintFor, rememberedPageChoice, pageChoiceToSave, loadPageChoice, savePageChoice,
 } from '../lib/printPages.js';
+import { medida, papelMasChico, textoDelCorte } from '../lib/papelDriver.js';
 
 const LS_LAST_PRINTER = 'printlayout.lastPrinter';
 // Orden de las copias que se usó la última vez en esta PC ('juegos' | 'hoja').
@@ -43,6 +44,8 @@ export default function PrintModal({
   // Identifica el trabajo (la pestaña): un "Rango" solo se recuerda para el
   // mismo trabajo. "Todas" / "Actual" se recuerdan para cualquiera.
   jobKey = null,
+  // Hoja del trabajo en mm ({ w, h }): avisa si el papel del driver es más chico.
+  sheetMm = null,
   onConfirm,
   onCancel,
 }) {
@@ -69,6 +72,7 @@ export default function PrintModal({
   // y la de Windows (la que agarran Corel y los demás).
   const [cfgInfo, setCfgInfo] = useState(null); // {app, windows, difiere, tieneApp} | null
   const [cfgTick, setCfgTick] = useState(0);
+  const conHoja = !!sheetMm;
 
   // Al abrir, bajar cambios de calibración en segundo plano (no bloquea: usa lo que ya
   // hay y actualiza el cartel para la próxima). Si la red falla, no pasa nada.
@@ -185,6 +189,31 @@ export default function PrintModal({
   }, [open, deviceName, cfgTick, warnDriverColor]);
 
 
+  // Papel elegido en "Configurar impresora". Solo cuenta si hay preferencias
+  // guardadas: sin ellas PrintLayout pide el papel que necesita la hoja. Se vuelve a
+  // leer al cambiar de impresora y al configurarla. Si no se puede leer, no se avisa.
+  const [papelDriver, setPapelDriver] = useState(null); // { w, h } | null
+  const [esperandoPapel, setEsperandoPapel] = useState(false);
+  const lecturaPapelRef = useRef(null);
+  useEffect(() => {
+    setPapelDriver(null);
+    lecturaPapelRef.current = null;
+    if (!open || !deviceName || !conHoja) return undefined;
+    let cancelled = false;
+    const lectura = (async () => {
+      try {
+        const prefs = await window.printlayout.pdf.hasPrinterConfig(deviceName);
+        if (!prefs?.exists) return null;
+        const r = await window.printlayout.quickprint.pageInfo(deviceName);
+        return r?.ok && r.paperWmm > 0 && r.paperHmm > 0 ? { w: r.paperWmm, h: r.paperHmm } : null;
+      } catch { return null; }
+    })();
+    lecturaPapelRef.current = lectura;
+    lectura.then((p) => { if (!cancelled) setPapelDriver(p); });
+    return () => { cancelled = true; };
+  }, [open, deviceName, cfgTick, conHoja]);
+  const faltaPapel = papelMasChico(sheetMm, papelDriver);
+
   // Indices 0-based de las paginas que se van a imprimir, segun el modo.
   // null = error de parseo del rango.
   const pagesToPrint = useMemo(
@@ -208,8 +237,18 @@ export default function PrintModal({
     [loading, error, deviceName, copies, pagesToPrint],
   );
 
-  const handleConfirm = () => {
-    if (!canPrint) return;
+  const handleConfirm = async () => {
+    if (!canPrint || esperandoPapel) return;
+    // Si se aprieta Imprimir antes de saber qué papel tiene el driver, se espera esa
+    // respuesta (4 s como mucho): si es más chico, primero se ve el cartel.
+    if (!papelDriver && lecturaPapelRef.current) {
+      const lectura = lecturaPapelRef.current;
+      setEsperandoPapel(true);
+      const p = await Promise.race([lectura, new Promise((r) => { setTimeout(() => r(null), 4000); })]);
+      setEsperandoPapel(false);
+      if (lecturaPapelRef.current !== lectura) return; // cambió la impresora o se cerró
+      if (papelMasChico(sheetMm, p)) { setPapelDriver(p); return; }
+    }
     try {
       if (rememberPrinter) localStorage.setItem(LS_LAST_PRINTER, deviceName);
     } catch {}
@@ -330,6 +369,16 @@ export default function PrintModal({
                 >
                   Resetear
                 </button>
+              </div>
+            )}
+
+            {faltaPapel && (
+              <div data-aviso="papel-chico" className="mt-1.5 rounded border border-red-600 bg-red-950/50 px-2 py-1.5 text-[11px] leading-relaxed text-red-200">
+                <b className="block text-xs">{faltaPapel.girada ? 'El papel de la impresora está girado' : 'El papel de la impresora es más chico que la hoja'}</b>
+                La hoja del trabajo mide <b>{medida(sheetMm.w, sheetMm.h)}</b> y la impresora está
+                configurada en <b>{medida(papelDriver.w, papelDriver.h)}</b>. Se van a
+                cortar {textoDelCorte(faltaPapel)}. Entrá a “Configurar impresora” y
+                {faltaPapel.girada ? ' cambiá la orientación.' : ' elegí el papel correcto.'}
               </div>
             )}
 
@@ -563,10 +612,10 @@ export default function PrintModal({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={!canPrint}
-            className="rounded bg-accent-600 px-3 py-1 text-xs font-medium text-white hover:bg-accent-500 disabled:opacity-40"
+            disabled={!canPrint || esperandoPapel || openingConfig}
+            className={`rounded px-3 py-1 text-xs font-medium text-white disabled:opacity-40 ${faltaPapel ? 'bg-red-700 hover:bg-red-600' : 'bg-accent-600 hover:bg-accent-500'}`}
           >
-            Imprimir
+            {faltaPapel ? 'Imprimir igual (sale cortado)' : 'Imprimir'}
           </button>
         </div>
       </div>

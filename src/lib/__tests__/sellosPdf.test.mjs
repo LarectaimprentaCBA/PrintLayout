@@ -36,7 +36,7 @@ console.log('A. El lector de dibujos');
   ok(esCaja(caja(svg('<path d="m10,10 180 0v80h-180z"/>')), 1, 1, 19, 9), 'órdenes relativas, pegadas y líneas implícitas');
   ok(esCaja(caja(svg('<path d="M100 10A40 40 0 1 1 99.99 10Z"/>')), 6, 1, 14, 9), 'arcos');
   ok(esCaja(caja(svg('<path d="M60 50a40 40 0 0180 0 40 40 0 01-80 0"/>')), 6, 1, 14, 9), 'arcos con las banderas pegadas');
-  ok(esCaja(caja(svg('<path d="M10-5.5.5.5-1e1 2"/>')), -1, -0.55, 1, 0.2), 'números pegados y con exponente');
+  ok(esCaja(D.cajaDelDibujo({ trazos: [{ pasos: D.leerTrazo('M10-5.5.5.5-1e1 2'), pinta: 'relleno' }] }), -10, -5.5, 10, 2), 'números pegados y con exponente');
   ok(esCaja(caja(svg('<circle cx="100" cy="50" r="40"/>')), 6, 1, 14, 9), 'círculo');
   ok(esCaja(caja(svg('<rect x="10" y="10" width="180" height="80" rx="10"/><ellipse cx="100" cy="50" rx="20" ry="10"/><polygon points="20,20 30,20 30,30"/>')), 1, 1, 19, 9), 'rectángulo, elipse y polígono');
   ok(esCaja(caja(svg('<g transform="translate(100 50) rotate(90) scale(0.5)"><rect x="-80" y="-20" width="160" height="40"/></g>')), 9, 1, 11, 9), 'transformaciones encadenadas');
@@ -51,6 +51,26 @@ console.log('A. El lector de dibujos');
   ok(D.leerDibujoSvg(svg('<defs><linearGradient id="g"/><clipPath id="c"><rect/></clipPath></defs><rect width="9" height="9"/>')).trazos.length === 1, 'definiciones que nadie usa no molestan');
   const no = { imagen: '<image href="data:,"/>', texto: '<text>Hola</text>', degradado: '<rect width="9" height="9" fill="url(#g)"/>', recorte: '<g clip-path="url(#c)"><rect width="9" height="9"/></g>', blanco: '<rect width="9" height="9"/><rect width="5" height="5" fill="white"/>', vacio: '<g/>', copia: '<use href="#a"/>' };
   for (const [k, v] of Object.entries(no)) { const e = lanza(() => D.leerDibujoSvg(svg(k === 'vacio' ? v : v + '<rect width="9" height="9"/>'))); ok(e?.codigo === 'DIBUJO_NO_SIRVE' && e.message.length > 15, `se rechaza con motivo: ${k}`); }
+  // Estilos: etiqueta, #id, clase, juntas, y quién manda.
+  const trazo = (css, a = '') => D.leerDibujoSvg(svg(`<style>${css}</style><path id="p" ${a} d="M10 10H190V90H10Z"/><rect width="1" height="1"/>`)).trazos.filter((t) => t.pasos[0][1] === 1);
+  const linea = (t) => t.length === 1 && t[0].pinta === 'linea';
+  ok(linea(trazo('path{fill:none;stroke:#000}')) && linea(trazo('#p{fill:none;stroke:#000}')) && linea(trazo('path.a, g{fill:none;stroke:#000}', 'class="a"')), 'estilos por etiqueta, por #id y juntas');
+  ok(linea(trazo('.a{fill:none;stroke:#000}', 'class="a" fill="#000" stroke="none"')), 'la clase le gana al atributo');
+  ok(linea(trazo('#p{fill:none;stroke:#000}.a{fill:#000}path{stroke:none}', 'class="a"')), 'el #id le gana a la clase y la clase a la etiqueta, en cualquier orden');
+  ok(linea(trazo('.a{fill:#000}', 'class="a" style="fill:none;stroke:#000"')) && trazo('.a{fill:#000!important}', 'class="a" style="fill:none"')[0].pinta === 'relleno', 'style="" le gana a todo, menos a !important');
+  ok(D.leerDibujoSvg(svg('<path class="z" d="M0 0H9V9Z"/><rect width="9" height="9"/><style>/* x */.z{display:none}</style>')).trazos.length === 1, 'un estilo escrito al final también vale');
+  ok(D.leerDibujoSvg(svg('<style>@font-face{font-family:x}g text > a{font-size:3px}</style><rect width="9" height="9"/>')).trazos.length === 1, 'lo que no toca el dibujo no molesta');
+  // Lo invisible no se imprime.
+  const quedan = (c) => D.leerDibujoSvg(svg(`${c}<rect width="9" height="9"/>`)).trazos.length - 1;
+  const R9 = 'width="5" height="5"';
+  for (const [k, c] of Object.entries({ opacity: `<rect ${R9} opacity="0"/>`, grupo: `<g opacity="0"><g opacity="1"><rect ${R9}/></g></g>`, estilo: `<rect ${R9} style="fill-opacity:0%"/>`, 'color sin alfa': `<rect ${R9} fill="rgba(0,0,0,0)"/>`, '#00000000': `<rect ${R9} fill="#00000000"/>`, oculto: `<g display="none"><rect display="inline" ${R9}/></g>`, 'blanco invisible': `<rect ${R9} fill="#fff" opacity="0"/>`, afuera: `<rect x="300" ${R9}/>`, 'línea de grosor 0': `<path fill="none" stroke="#000" stroke-width="0" d="M0 0H9"/>` })) ok(quedan(c) === 0, `no se imprime: ${k}`);
+  ok(quedan(`<g visibility="hidden"><rect visibility="visible" ${R9}/></g>`) === 1 && quedan(`<rect ${R9} fill="none" stroke="#000" stroke-opacity="1"/>`) === 1, 'y lo que se ve, sí');
+  const gris = D.leerDibujoSvg(svg(`<rect ${R9} opacity=".5"/>`)); ok(gris.trazos.length === 1 && gris.avisos.length === 1, 'medio transparente: pasa a negro con aviso, como un color');
+  for (const c of ['rgba(255,255,255,1)', 'rgb(100% 100% 100% / 1)', '#ffffffff', '#FFFF', 'ivory', 'WhiteSmoke', 'hsl(0, 0%, 100%)', 'hsla(40,100%,97%,1)']) { const e = lanza(() => quedan(`<rect ${R9} fill="${c}"/>`)); ok(e?.codigo === 'DIBUJO_NO_SIRVE' && /blanco/.test(e.message), `es blanco: ${c}`); }
+  for (const c of ['rgba(0,0,0,1)', '#000f', '#000000ff', 'black', 'currentColor', 'hsl(120 50% 0%)', '#000000 icc-color(x, 0, 0)']) { const r = D.leerDibujoSvg(svg(`<rect ${R9} fill="${c}"/>`)); ok(r.trazos.length === 1 && !r.avisos.length, `es negro: ${c}`); }
+  for (const c of ['red', 'hsl(0 100% 50%)', 'rgba(10%,0%,90%,.9)', 'rebeccapurple']) ok(D.leerDibujoSvg(svg(`<rect ${R9} fill="${c}"/>`)).avisos.length === 1, `es un color: ${c}`);
+  const noMas = { 'recorte por clase': `<style>.c{clip-path:url(#c)}</style><g class="c"><rect ${R9}/></g>`, 'máscara por #id': `<style>#m{mask:url(#c)}</style><rect id="m" ${R9}/>`, 'filtro en style': `<rect style="filter:url(#f)" ${R9}/>`, 'blanco por etiqueta': '<style>circle{fill:#fff}</style><circle cx="5" cy="5" r="4"/>', 'trazo que asoma': '<rect x="190" width="50" height="50"/>', 'trazo que asoma a la izquierda': '<rect x="-20" width="50" height="50"/>', 'trazo que asoma abajo': '<rect y="80" width="50" height="50"/>', 'línea que asoma por el grosor': '<path fill="none" stroke="#000" stroke-width="20" d="M0 0H100"/>', 'casi transparente': `<rect ${R9} opacity=".05"/>`, 'color raro': `<rect ${R9} fill="var(--x)"/>`, 'selector raro': `<style>g > rect{fill:none}</style><rect ${R9}/>`, 'regla @media': `<style>@media print{rect{fill:none}}</style><rect ${R9}/>`, guiones: '<path stroke="#000" stroke-dasharray="4 2" fill="none" d="M9 9H90"/>', 'forma por estilo': `<style>rect{transform:scale(2)}</style><rect ${R9}/>` };
+  for (const [k, c] of Object.entries(noMas)) { const e = lanza(() => quedan(c)); ok(e?.codigo === 'DIBUJO_NO_SIRVE' && e.message.length > 25, `se rechaza con motivo: ${k} (${e?.message})`); }
   const mal = { nada: 'hola', cortado: svg('<path d="M0 0H5V5Z"/>').slice(0, -10), trazo: svg('<path d="M0 0 W5"/>'), sinM: svg('<path d="L5 5"/>'), cero: svg('<rect width="1" height="1"/>', 'width="0" height="0"') };
   for (const [k, v] of Object.entries(mal)) ok(lanza(() => D.leerDibujoSvg(v))?.codigo === 'DIBUJO_ILEGIBLE', `ilegible: ${k}`);
 }
@@ -130,17 +150,20 @@ for (const c of CASOS) {
 console.log('C. Cada cosa en su lugar');
 for (const { c, armado, r, q } of hechos) {
   const nd = c.d ? c.d.trazos.length : 0;
-  ok(r.trazos.length === nd + armado.renglones.length, `${q}: dibujo y renglones, nada más`);
+  // Un trazo por letra (los espacios no llevan) y por punto; se juntan por renglón.
+  const porRenglon = armado.renglones.map((l) => [...l.texto].filter((ch) => ch !== ' ').length + (l.puntos || 0));
+  ok(r.trazos.length === nd + porRenglon.reduce((s, v) => s + v, 0), `${q}: el dibujo y una letra por trazo, nada más`);
+  let va = nd; const juntos = porRenglon.map((n) => { const cs = r.trazos.slice(va, va += n).map((t) => t.caja); return cs.length ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...cs.map((b) => b[k]))) : null; });
   if (nd) {
     const d = armado.dibujo; const k = r.trazos[0].caja;
     ok(cerca(k[0], d.x) && cerca(k[1], d.y) && cerca(k[2], d.x + d.ancho) && cerca(k[3], d.y + d.alto) && r.trazos[0].w === 'f*', `${q}: el dibujo ocupa su caja`);
   }
   const M = R.MARGEN_MM;
   ok(r.trazos.every((t) => t.caja[0] > M - 0.02 && t.caja[1] > M - 0.02 && t.caja[2] < armado.ancho_mm - M + 0.02 && t.caja[3] < armado.alto_mm - M + 0.02), `${q}: toda la tinta dentro del margen`);
-  const textos = r.trazos.slice(nd).map((t) => t.caja);
+  const filas = armado.renglones.map((l, i) => [l, juntos[i]]).filter(([, b]) => b); const textos = filas.map(([, b]) => b);
   ok(textos.every((t, i) => !i || t[1] > textos[i - 1][3]), `${q}: renglones en orden, sin tocarse`);
-  ok(armado.renglones.every((l, i) => textos[i][3] > l.base_y - 0.05 && textos[i][1] < l.base_y && textos[i][0] < l.x + 1), `${q}: cada renglón sobre su línea de base`);
-  const conPuntos = armado.renglones.map((l, i) => [l, textos[i]]).filter(([l]) => l.puntos);
+  ok(filas.every(([l], i) => textos[i][3] > l.base_y - 0.05 && textos[i][1] < l.base_y && textos[i][0] < l.x + 1), `${q}: cada renglón sobre su línea de base`);
+  const conPuntos = filas.filter(([l]) => l.puntos);
   ok(conPuntos.every(([, t]) => t[2] > armado.ancho_mm - M - 1.2) && conPuntos.length === (c.datos || []).filter((d) => d.relleno === 'puntos').length, `${q}: los puntos están dibujados hasta el final`);
 }
 {
@@ -154,6 +177,9 @@ for (const { c, armado, r, q } of hechos) {
   const err = async (p) => { try { await P.pdfDelSello(p); return null; } catch (x) { return x.codigo; } };
   ok(await err({ armado: R.armarSello({ aparato: '910', orientacion: 'vertical', nombre: 'MAXIMILIANA', tipografia: tip.arimo.metricas }), tipografia: tip.arimo }) === 'NO_ENTRA', 'un sello que no entra no genera PDF');
   ok(await err({ armado: a.armado, tipografia: tip['tinos-cursiva'] }) === 'DIBUJO_FALTA', 'si falta el dibujo, no genera PDF');
+  const otro = (w, h) => D.leerDibujoSvg(svg('<rect width="100" height="50"/>', `width="${w}mm" height="${h}mm" viewBox="0 0 ${w * 10} ${h * 10}"`));
+  ok(await err({ armado: a.armado, tipografia: tip['tinos-cursiva'], dibujo: otro(12, 10) }) === 'DIBUJO_DISTINTO' && await err({ armado: a.armado, tipografia: tip['tinos-cursiva'], dibujo: otro(10, 10.01) }) === 'DIBUJO_DISTINTO', 'un dibujo de otra proporción no se estira: error y no sale el PDF');
+  ok(await err({ armado: a.armado, tipografia: tip['tinos-cursiva'], dibujo: otro(20, 20) }) === null, 'el mismo dibujo en otra medida sirve');
 }
 
 console.log('D. Leído por otros programas');
@@ -181,6 +207,25 @@ console.log('D. Leído por otros programas');
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[y * W + x] < 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1); }
       const t = r.trazos.map((z) => z.caja); const de = (i, g) => g(...t.map((z) => z[i]));
       ok(cerca(x0 * mm, de(0, Math.min), 0.1) && cerca(y0 * mm, de(1, Math.min), 0.1) && cerca(x1 * mm, de(2, Math.max), 0.1) && cerca(y1 * mm, de(3, Math.max), 0.1), `${q}: impreso, la tinta cae donde se calculó`);
+      // Cada letra es un trazo: releído con la regla par-impar da exactamente lo mismo.
+      const ver = async (armadoX, t, conRegla, junto = false) => {
+        const doc = await PDFDocument.load(await P.pdfDelSello({ armado: armadoX, tipografia: t })); let c = abrirPdf(doc);
+        if (junto) c = c.replace(/\nf\n(?=[-\d])/g, '\n');
+        c = c.replace(/\nf\n/g, `\n${conRegla}\n`);
+        doc.getPage(0).node.set(PDFName.of('Contents'), doc.context.register(doc.context.flateStream(c)));
+        fs.writeFileSync(path.join(dir, 'x.pdf'), await doc.save({ useObjectStreams: false }));
+        execFileSync(gs, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=pgmraw', '-r600', '-o', path.join(dir, 'x.pgm'), path.join(dir, 'x.pdf')]);
+        return fs.readFileSync(path.join(dir, 'x.pgm'));
+      };
+      const TODO = ['VALENTINA MARTINA', 'MATÍAS THIAGO', 'Carlotta Ottavia', 'ABCDEFGHIJKLMNÑOPQR', 'STUVWXYZÁÉÍÓÚÜ', 'abcdefghijklmnñopqr', 'stuvwxyzáéíóúü', '0123456789°.,-ªº'];
+      let huecos = 0;
+      for (const [id, t] of Object.entries(tip)) {
+        const lamina = { entra: true, ancho_mm: 110, alto_mm: 80, dibujo: null, renglones: TODO.map((texto, i) => ({ texto, cuerpo_pt: 20, x: 2, base_y: 9 * (i + 1), puntos: 0 })) };
+        const [uno, dos] = [await ver(lamina, t, 'f'), await ver(lamina, t, 'f*')];
+        ok(uno.equals(dos) && uno.some((v, i) => i > 50 && v < 128), `${id}: las dos reglas de relleno dan lo mismo, letra por letra`);
+        if (!uno.equals(await ver(lamina, t, 'f*', true))) huecos += 1;
+      }
+      ok(huecos > 0, `(y con el renglón en un solo trazo no daba lo mismo en ${huecos} tipografías)`);
       const en = (x, y) => px[Math.round(y / mm) * W + Math.round(x / mm)] < 128; const d = armado.dibujo; const u = d.ancho / 100;
       ok(en(d.x + 10 * u, d.y + 10 * u) && !en(d.x + 25 * u, d.y + 50 * u) && en(d.x + 50 * u, d.y + 50 * u) && en(d.x + 32 * u, d.y + 32 * u), `${q}: los huecos del dibujo quedan huecos y la línea se ve`);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -192,16 +237,23 @@ console.log('E. Los dibujos del fabricante');
   const dir = path.join(os.homedir(), 'Desktop', 'Sellos-SVG', 'Sellos SVG');
   if (fs.existsSync(dir)) {
     const T = JSON.parse(fs.readFileSync(ruta('../../../docs/sellos-armado/casos.json'), 'utf8')).dibujos;
-    let mal = 0; let n = 0; let fuera = 0; let med = 0;
+    let mal = 0; let n = 0; let fuera = 0; let med = 0; let otroResuelto = 0;
     for (const f of fs.readdirSync(dir).filter((x) => /\.svg$/i.test(x))) {
       n += 1;
       try {
         const d = D.leerDibujoSvg(fs.readFileSync(path.join(dir, f), 'utf8'));
         const b = D.cajaDelDibujo(d); if (d.avisos.length) mal += 1;
         if (b.x0 < -0.05 || b.y0 < -0.05 || b.x1 > d.ancho_mm + 0.05 || b.y1 > d.alto_mm + 0.05 || b.x0 > 0.15 || b.y0 > 0.15 || b.x1 < d.ancho_mm - 0.15 || b.y1 < d.alto_mm - 0.15) fuera += 1;
+        // Publicado con 3 decimales, el armado es el mismo que con la medida del archivo.
+        const pub = { ancho: Math.round(d.ancho_mm * 1000) / 1000, alto: Math.round(d.alto_mm * 1000) / 1000 };
+        for (const [aparato, orientacion] of [['910', 'horizontal'], ['901', 'vertical']]) for (const nombre of ['Mariano', 'Juan Cruz']) {
+          const con = (dib) => JSON.stringify(R.resueltoDe(R.armarSello({ aparato, orientacion, nombre, dibujo: dib, tipografia: tip.arimo.metricas })));
+          if (con(pub) !== con({ ancho: d.ancho_mm, alto: d.alto_mm })) otroResuelto += 1;
+        }
         const c = T[f.slice(0, 3)]; if (c && !(cerca(c.ancho, d.ancho_mm, 0.0006) && cerca(c.alto, d.alto_mm, 0.0006))) med += 1;
       } catch { mal += 1; }
     }
+    ok(otroResuelto === 0, `con las medidas de 3 decimales sale el mismo sello (${otroResuelto} distintos)`);
     ok(n >= 80 && mal === 0, `${n} dibujos leídos, ${mal} con problemas`);
     ok(fuera === 0 && med === 0, `la tinta cae en su caja y las medidas de la tabla de casos son las del archivo (${fuera}, ${med})`);
   } else console.log('  (la carpeta de dibujos no está en esta PC: se saltea)');

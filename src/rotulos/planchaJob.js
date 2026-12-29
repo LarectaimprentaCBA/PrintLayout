@@ -17,7 +17,8 @@ import { cellsToRoundedRectCuts } from '../lib/grid.js';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorDe, motorPara } from './textLayout.js';
 import { makeCanvasMeasure, drawRotuloOverlay } from './drawOverlay.js';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
-import { buildRotulosPlanchaPdf, centerCoverRect } from './exportRotulos.js';
+import { buildRotulosPlanchaPdf } from './exportRotulos.js';
+import { arteDentroDelCorte } from './arteEnElCorte.js';
 import { loadRotulosInputs, planchaUsedSizes, fallo } from './rotulosInputs.js';
 
 // Siguen exportándose desde acá (los usaban otros archivos).
@@ -76,7 +77,8 @@ function layoutFor(spec, size, textBox, drawBox, measurePt) {
   return { layout, pad };
 }
 
-// PNG compuesto de UN tamaño: arte (cover-crop al corte) + nombre quemado. Se
+// PNG compuesto de UN tamaño: arte (lo que queda dentro del corte una vez puesta
+// la demasía, igual que en el PDF) + nombre quemado. Se
 // dibuja con el MISMO motor de canvas que el preview y el PDF (drawRotuloOverlay).
 async function composeSizePng(si, spec, family, drawBox, measurePt, dpi = 300) {
   const { cutMm, arteDataUrl, wPx, hPx, textBox } = si;
@@ -88,7 +90,7 @@ async function composeSizePng(si, spec, family, drawBox, measurePt, dpi = 300) {
   const ctx = canvas.getContext('2d');
 
   if (arteDataUrl && wPx && hPx) {
-    const rect = centerCoverRect(wPx, hPx, cutMm.w, cutMm.h);
+    const rect = arteDentroDelCorte(wPx, hPx, cutMm.w, cutMm.h);
     const cropped = await cropImageDataUrl(arteDataUrl, rect, wPx, hPx);
     try { const img = await loadImage(cropped); ctx.drawImage(img, 0, 0, W, H); } catch { /* noop */ }
   }

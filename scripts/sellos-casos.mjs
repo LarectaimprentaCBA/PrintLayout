@@ -103,6 +103,14 @@ function casos(ids) {
   mas({ ...b, aparato: '910', orientacion: 'vertical', nombre: 'MARIANO', tipografia: 'comic-neue-negrita' });
   mas({ ...b, aparato: '910', orientacion: 'vertical', nombre: "D'ANGELO", tipografia: 'comic-neue-negrita' });
   mas({ ...b, aparato: '910', nombre: 'Guadalupe Etchegaray', dibujo: 'Q01', datos: HOJA, tipografia: 'comic-neue-negrita' });
+  // 6. Lugar para escribir, cortes del nombre y salidas combinadas.
+  for (const [aparato, orientacion] of FORMATOS) for (const tipografia of ['chewy', 'tinos-cursiva']) for (const dibujo of [null, 'Q05', 'Q64', 'Q17']) {
+    mas({ aparato, orientacion, tipografia, nombre: 'Rosa', datos: aparato === '901' ? TRES : HOJA, dibujo });
+    mas({ aparato, orientacion, tipografia, nombre: 'Juan Ignacio Paz', datos: [], dibujo });
+    mas({ aparato, orientacion, tipografia, nombre: 'MARÍA DE LOS\nÁNGELES PAZ', datos: GRADO_BLANCO, dibujo });
+  }
+  mas({ ...b, aparato: '910', nombre: 'Ana', datos: [{ texto: 'Hoja número', relleno: 'puntos' }], dibujo: 'Q01' });
+  mas({ ...b, aparato: '910', orientacion: 'vertical', nombre: 'WILHELMINA\nETCHEGARAY', datos: HOJA, dibujo: 'Q01' });
   return lista;
 }
 
@@ -168,7 +176,8 @@ function generar() {
     cuenta[k] = (cuenta[k] || 0) + 1;
   }
   const conSalidas = lista.filter((c) => !c.resultado.entra && c.resultado.salidas.length).length;
-  console.log(`casos: ${lista.length}`, cuenta, `| no entran con alguna salida: ${conSalidas}`);
+  const conCombinacion = lista.filter((c) => c.resultado.combinacion).length;
+  console.log(`casos: ${lista.length}`, cuenta, `| no entran con alguna salida: ${conSalidas}, con combinación: ${conCombinacion}`);
   console.log(`casos.json ${(fs.statSync(path.join(DOCS, 'casos.json')).size / 1024).toFixed(0)} KB · tipografias.json ${(fs.statSync(path.join(DOCS, 'tipografias.json')).size / 1024).toFixed(0)} KB`);
 }
 

@@ -1403,7 +1403,7 @@ async function main() {
     // Es la misma demasía con la que PrintLayout imprime: si un día cambia allá, tiene que cambiar acá.
     const fuenteDe = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', '..', rel), 'utf8');
     const numero = (rel, re) => Number((re.exec(fuenteDe(rel)) || [])[1]);
-    igual([numero('src/rotulos/exportRotulos.js', /^const BLEED_MM = ([\d.]+);/m), numero('src/rotulos/detectarRecuadro.js', /^export const SANGRADO_MM = ([\d.]+);/m)], [pw.DEMASIA_MM, pw.DEMASIA_MM], 'y es la demasía con la que se imprime el arte (exportRotulos) y con la que se guarda (detectarRecuadro)');
+    igual([numero('src/rotulos/arteEnElCorte.js', /^export const BLEED_MM = ([\d.]+);/m), numero('src/rotulos/detectarRecuadro.js', /^export const SANGRADO_MM = ([\d.]+);/m)], [pw.DEMASIA_MM, pw.DEMASIA_MM], 'y es la demasía con la que se imprime el arte (exportRotulos) y con la que se guarda (detectarRecuadro)');
     ok(/centerCoverRect\(s\.wPx, s\.hPx, cutW \+ 2 \* BLEED_MM, cutH \+ 2 \* BLEED_MM\)/.test(fuenteDe('src/rotulos/exportRotulos.js')), 'el PDF pone TODO arte cubriendo el corte + esa demasía por lado (por eso vale para todos)');
     // Volver a publicar sin cambios no reescribe las filas.
     falso.limpiarRegistro();

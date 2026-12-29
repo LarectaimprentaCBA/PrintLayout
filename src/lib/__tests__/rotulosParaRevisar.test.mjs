@@ -3,13 +3,16 @@
 // Orden del 29/12/2026, puntos 4, 5 y 6. Todo con datos armados acá.
 // Correr: node src/lib/__tests__/rotulosParaRevisar.test.mjs
 
+import fs from 'node:fs';
+import rotulosModelo from '../../../electron/rotulos-modelo.cjs';
 import { incluyeRecuadroDe, dibujaRecuadro, marcaDelModelo, repartoDeMarca, marcasSegunBuscador, marcasAlSubir } from '../../rotulos/marcaRecuadro.js';
 import {
   estaPendiente, motivosDe, pendientes, sinMedir, mismaCaja, anotarMedida, marcarVisto,
-  diferenciasConRespaldo, cambiosDesdeRespaldo,
+  diferenciasConRespaldo, cambiosDesdeRespaldo, faltaMedir, avisoDeMarcas, deshacerMarca,
 } from '../../rotulos/paraRevisar.js';
 import { medirCatalogo, cambiosVigentes } from '../../rotulos/medirCatalogo.js';
 
+const { anotarEnLista } = rotulosModelo;
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
 const igual = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), `${m}${JSON.stringify(a) === JSON.stringify(b) ? '' : `  → ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`}`);
@@ -143,12 +146,15 @@ console.log('C. PUNTO 5: la primera vez, medir los modelos ya cargados SIN mover
   // "Es el del buscador" con medio milímetro de tolerancia (un paso de la grilla por lado).
   const corrida = { ...medidas34, grande: { ...medidas34.grande, textBox: { ...caja.grande, x: caja.grande.x + 0.2, w: caja.grande.w - 0.4 } } };
   igual(anotarMedida(m34, corrida).sizes.grande.deteccion.tipo, 'recuadro', 'el recuadro guardado corrido un paso de la grilla (0,2 mm por lado) sigue siendo el del buscador');
-  igual(anotarMedida(m34, { ...medidas34, grande: { ...medidas34.grande, textBox: { ...caja.grande, w: caja.grande.w - 0.8 } } }).sizes.grande.deteccion.tipo, 'mano', 'con casi un milímetro de diferencia ya es uno puesto a mano');
+  igual(anotarMedida(m34, { ...medidas34, grande: { ...medidas34.grande, textBox: { ...caja.grande, w: caja.grande.w - 0.8 } } }).sizes.grande.deteccion.tipo, 'distinto', 'con casi un milímetro de diferencia ya no es el del buscador');
 
   // Un recuadro puesto a mano (distinto al que encontraría el buscador): ya está visto.
   const mCaja = modelo('rot_c', '48', false);
   const movida = { ...sinPlaca, grande: { textBox: { x: 15, y: 4, w: 18, h: 31, rotation: 0 }, tipo: 'nada', confianza: 'baja' } };
-  igual(anotarMedida(mCaja, movida).sizes.grande, { deteccion: { tipo: 'mano', confianza: 'alta', visto: true } }, 'recuadro distinto al del buscador = lo puso el operador: queda como visto, no va a la lista');
+  igual(anotarMedida(mCaja, movida).sizes.grande, { deteccion: { tipo: 'distinto', confianza: 'baja', visto: false } }, 'recuadro distinto al del buscador: no se sabe quién lo puso, queda para mirarlo una vez (y no se toca)');
+  igual([estaPendiente({ tipo: 'distinto', confianza: 'alta', visto: false }), estaPendiente({ tipo: 'distinto', confianza: 'alta', visto: true }), estaPendiente({ tipo: 'mano', confianza: 'alta', visto: true })], [true, false, false], 'entra aunque la confianza sea alta (el 41 chico), «Está bien así» lo saca para siempre, y lo acomodado a mano de ahora en más no entra');
+  ok(/no coincide con lo que encuentra el buscador/.test(motivosDe({ tipo: 'distinto', confianza: 'alta' }, false).join()) && motivosDe({ tipo: 'distinto', confianza: 'baja' }, false).length === 1, 'dice por qué: no coincide con el buscador');
+  igual(marcarVisto({ id: 'a', sizes: { chico: { deteccion: { tipo: 'distinto', confianza: 'alta', visto: false } } } }, 'chico').sizes.chico.deteccion, { tipo: 'distinto', confianza: 'alta', visto: true }, 'y queda visto');
 
   // Un tamaño que ya tiene su marca propia, o que ya estaba medido, no se vuelve a tocar.
   const mMedido = modelo('rot_x', '70', true, { grande: { deteccion: { tipo: 'mano', confianza: 'alta', visto: true } }, intermedio: { arteIncluyeRecuadro: true } });
@@ -189,10 +195,10 @@ console.log('C2. PUNTO 5: la medición del catálogo entero (la primera vez que 
   const c34 = r.cambios.find((c) => c.id === 'rot_34');
   igual([c34.sizes.intermedio.arteIncluyeRecuadro, c34.sizes.intermedio.deteccion.marcaCambiada, c34.updatedAt], [false, true, 'T1'], 'PUNTO 4: el 34 mediano (sin placa) deja de heredar el "sí"');
   igual(r.marcasCambiadas, [{ nombre: '34', key: 'intermedio', incluye: false }], 'y dice cuáles marcas cambió, para el informe');
-  igual(r.cambios.find((c) => c.id === 'rot_48').sizes.grande.deteccion, { tipo: 'mano', confianza: 'alta', visto: true }, 'el recuadro puesto a mano (48 grande) queda como visto');
+  igual(r.cambios.find((c) => c.id === 'rot_48').sizes.grande.deteccion, { tipo: 'distinto', confianza: 'media', visto: false }, 'el recuadro que no es el del buscador (48 grande) queda para mirar');
   ok(r.cambios.every((c) => Object.values(c.sizes).every((s) => !('textBox' in s))), 'en ningún cambio viaja un recuadro: no se mueve ninguno');
   // Lo que se anotaría, puesto en la lista: cuántos quedan para revisar.
-  igual(pendientes(catalogo.map((m) => { const c = r.cambios.find((x) => x.id === m.id); return c ? { ...m, sizes: Object.fromEntries(Object.entries(m.sizes).map(([k, s]) => [k, { ...s, ...(c.sizes[k] || {}) }])) } : m; })).map((p) => `${p.nombre} ${p.tamano}`), ['34 mediano', '81 grande'], 'la lista se arma sola: el 34 mediano (sin lugar) y el 81 grande (lugar chico)');
+  igual(pendientes(catalogo.map((m) => { const c = r.cambios.find((x) => x.id === m.id); return c ? { ...m, sizes: Object.fromEntries(Object.entries(m.sizes).map(([k, s]) => [k, { ...s, ...(c.sizes[k] || {}) }])) } : m; })).map((p) => `${p.nombre} ${p.tamano}`), ['34 mediano', '48 grande', '81 grande'], 'la lista se arma sola: el 34 mediano (sin lugar), el 48 grande (no coincide) y el 81 grande (lugar chico)');
   // Segunda pasada: lo que no se pudo leer no se reintenta sin fin.
   const r2 = await medirCatalogo({ api, models: [roto], preparar, saltear: new Set(r.sinLeer) });
   igual([r2.cambios, r2.medidos, r2.sinLeer], [[], 0, []], 'lo que no se pudo leer no se vuelve a intentar en la misma sesión (ni siquiera lo abre)');
@@ -201,6 +207,31 @@ console.log('C2. PUNTO 5: la medición del catálogo entero (la primera vez que 
   const ahora = catalogo.map((m) => (m.id === 'rot_34' ? { ...m, updatedAt: 'T2' } : (m.id === 'rot_48' ? { ...m, sizes: { ...m.sizes, grande: { ...m.sizes.grande, deteccion: { tipo: 'mano', confianza: 'alta', visto: true } } } } : m))).filter((m) => m.id !== 'rot_v');
   const vig = cambiosVigentes(r.cambios, ahora);
   igual([vig.map((c) => c.id), Object.keys(vig[0].sizes).sort(), 'updatedAt' in vig[0]], [['rot_48'], ['chico', 'intermedio'], false], 'antes de anotar: se descarta el modelo que cambió o ya no está, y el tamaño que ya anotó otro');
+}
+
+console.log('C3. Mientras se mide no se carga carpeta; las marcas cambiadas se avisan y se deshacen');
+{
+  const m = modelo('rot_34', '34', true);
+  const medido = (d) => ({ ...m, sizes: Object.fromEntries(Object.entries(m.sizes).map(([k, s]) => [k, { ...s, deteccion: d }])) });
+  igual([faltaMedir([m]), faltaMedir([medido({ tipo: 'libre', confianza: 'alta', visto: false })]), faltaMedir([]), faltaMedir([m], new Set(['rot_34/grande'])), faltaMedir([m], new Set(['rot_34/grande', 'rot_34/intermedio', 'rot_34/chico']))], [true, false, false, true, false], 'falta medir hasta que cada tamaño esté anotado o se haya intentado');
+  const con = (id, nombre, keys) => modelo(id, nombre, true, Object.fromEntries(keys.map((k) => [k, { arteIncluyeRecuadro: false, deteccion: { tipo: 'libre', confianza: 'alta', visto: false, marcaCambiada: true } }])));
+  const lista = [con('b', '23', ['grande']), con('a', '15', ['grande', 'intermedio']), modelo('c', '9', false)];
+  const av = avisoDeMarcas(lista);
+  igual([av.renglones, av.claves.length], [['Grande: 15, 23', 'Mediano: 15'], 3], 'el aviso nombra cada modelo, por tamaño');
+  ok(/Cambié 3 marcas/.test(av.titulo) && /Cambié 1 marca /.test(avisoDeMarcas([lista[0]]).titulo), 'y dice cuántas');
+  igual([avisoDeMarcas(lista, av.claves), avisoDeMarcas(lista, ['b/grande']).renglones, avisoDeMarcas([])], [null, ['Grande: 15', 'Mediano: 15'], null], 'se avisa una sola vez cada una');
+  ok(pendientes(lista).every((p) => p.marcaCambiada === true), 'la lista «Para revisar» sabe cuáles se pueden deshacer');
+  const des = deshacerMarca(lista[1], 'grande');
+  igual(des, { id: 'a', sizes: { grande: { arteIncluyeRecuadro: true, deteccion: { tipo: 'libre', confianza: 'alta', visto: false } } } }, 'deshacer: vuelve la marca de antes, solo en ese tamaño');
+  igual(deshacerMarca(lista[2], 'grande'), null, 'sin marca cambiada no hay nada que deshacer');
+  const { lista: tras } = anotarEnLista(lista, [des]);
+  igual([incluyeRecuadroDe(tras[1], 'grande'), pendientes(tras).map((p) => `${p.nombre} ${p.key}`), avisoDeMarcas(tras).renglones], [true, ['15 intermedio', '23 grande'], ['Grande: 23', 'Mediano: 15']], 'ya anotado, sale de la lista y los demás quedan');
+  ok(anotarMedida({ ...tras[1], sizes: Object.fromEntries(Object.entries(tras[1].sizes).map(([k, { deteccion: _d, ...s }]) => [k, s])) }, Object.fromEntries(['grande', 'intermedio', 'chico'].map((k) => [k, { textBox: caja[k], tipo: k === 'chico' ? 'nada' : 'recuadro', confianza: 'alta' }]))).sizes.chico.deteccion.marcaCambiada === undefined, 'y si se volviera a medir, no la cambia de nuevo');
+  // Enchufado en la pantalla.
+  const src = fs.readFileSync(new URL('../../components/RotulosManagerModal.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  ok(/const midiendo = !!medicion \|\| \(!!api\?\.modelsAnotar && faltaMedir\(models, medicionRef\.current\.intentados\)\);/.test(src) && /if \(midiendo\) return;/.test(src) && /disabled=\{midiendo\}\n\s+title=\{midiendo \? 'Todavía estoy mirando/.test(src) && /se habilita cuando termine\.\n/.test(src), '«Cargar carpeta» está apagado mientras mide, y dice por qué');
+  ok(/catch \(e\) \{\n\s+for \(const x of faltan\) estado\.intentados\.add/.test(src), 'si la medición falla, el botón no queda trabado');
+  ok(/onClick=\{\(\) => \{ cerrarAvisoMarcas\(\); setFeedback\(null\); setTab\('modelos'\); setVista\('revisar'\); \}\}/.test(src) && /modelsAnotar\(\[cambio\], \{ copia: true \}\)/.test(src), 'el aviso lleva a «Para revisar», y deshacer guarda antes una copia de la lista');
 }
 
 console.log('D. Traer de un respaldo solo los recuadros');

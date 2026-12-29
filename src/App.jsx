@@ -5109,6 +5109,14 @@ export default function App() {
     }
   };
 
+  // La hoja que se manda a la impresora (con "Tamaño de hoja" si tiene): la ventana
+  // de imprimir avisa si el papel del driver es más chico. Hoja en blanco y rótulos
+  // se imprimen siempre a la medida de la plantilla (ver runPrint).
+  const conHojaElegida = customPaper && !selected?.freeSheet && !selected?.rotulos;
+  const hojaAImprimir = selected
+    ? { w: (conHojaElegida && customPaper.widthMm) || selected.pageWidthMm, h: (conHojaElegida && customPaper.heightMm) || selected.pageHeightMm }
+    : null;
+
   // Abre el PrintModal donde el usuario elige impresora + copias. La
   // impresion real ocurre en runPrint cuando el modal confirma.
   const handlePrint = (face = 'front') => {
@@ -6411,6 +6419,7 @@ export default function App() {
           totalPages={selected?.freeSheet ? 1 : layout.pageCount}
           currentPage={selected?.freeSheet ? 0 : currentPage}
           jobKey={activeTabId}
+          sheetMm={hojaAImprimir}
           showCutMarksOption={selectedHasGeneratedMarks}
           colorRefreshTick={colorRefreshTick}
           showRegistrationCross={!!selected?.doubleSided}

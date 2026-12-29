@@ -1,7 +1,7 @@
 import { CLAVES_TAMANO } from '../rotulos/detectarRecuadro.js';
 import {
   estadoDe, motivosDe, ordenParaRevisar, resumenLote, lineasDeLoQueCambia, marcasDe, cambiaDeNombre,
-  usaDetectado, NOMBRE_TAMANO,
+  usaDetectado, preguntaSiEsElMismo, numerosRepetidos, NOMBRE_TAMANO,
 } from '../rotulos/cargaCarpeta.js';
 import RotulosVistaRecuadros from './RotulosVistaRecuadros.jsx';
 
@@ -102,7 +102,7 @@ function textoDeMarcas(item) {
   return `El arte trae el recuadro en el ${lista(si)}; en el ${lista(no)} lo dibuja el programa`;
 }
 
-function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolverADetectar, onSeparar }) {
+function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolverADetectar, onSeparar, onEsElMismo }) {
   const estado = estadoDe(item);
   const motivos = motivosDe(item);
   const slots = CLAVES_TAMANO.map((k) => item.slots[k]).filter(Boolean);
@@ -122,13 +122,32 @@ function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolv
         {estado === 'listo' && <Etiqueta color="verde">{item.revisado ? 'Revisado' : 'Listo'}</Etiqueta>}
         {estado === 'revisar' && <Etiqueta color="ambar">Para revisar</Etiqueta>}
         {estado === 'fuera' && <Etiqueta color="gris">No se carga</Etiqueta>}
-        {item.idExistente && <Etiqueta color="gris" title="Es el mismo dibujo de un modelo que ya estaba cargado: se le cambia solo el dibujo y conserva su recuadro, su marca y sus pedidos.">ya cargado</Etiqueta>}
+        {item.idExistente && <Etiqueta color="gris" title="Es un modelo que ya estaba cargado: se le cambia solo el dibujo y conserva su recuadro, su marca y sus pedidos.">ya cargado</Etiqueta>}
         {girado && <Etiqueta color="gris" title="La imagen venía vertical: se giró para que entre en el rótulo.">girado</Etiqueta>}
         {sangrado && <Etiqueta color="gris" title="La imagen venía sin sangrado: se le agregó espejando el borde.">+ sangrado</Etiqueta>}
       </div>
       {cambiaDeNombre(item) && (
         <div data-cambia-nombre={item.numero} className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
           Hoy está cargado como «{item.nombreAnterior}» (mismo dibujo): pasa a llamarse «{item.numero}».
+        </div>
+      )}
+      {preguntaSiEsElMismo(item) && (
+        <div data-es-el-mismo={item.numero} className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-100">
+          <div>Ya hay un modelo «{item.numero}» cargado. <b>¿Es el mismo modelo?</b></div>
+          <div className="mt-1 flex gap-1.5">
+            {[[true, 'Sí, es el mismo'], [false, 'No, es otro']].map(([si, texto]) => {
+              const puesto = si === !!item.idExistente;
+              return (
+                <button key={texto} type="button" data-mismo={si ? 'si' : 'no'} data-puesto={puesto ? 'si' : 'no'} onClick={() => onEsElMismo(item.numero, si)}
+                  className={`rounded border px-2 py-0.5 text-[11px] ${puesto ? 'border-accent-500 bg-accent-600 text-white' : 'border-ink-600 text-ink-200 hover:bg-ink-800'}`}>
+                  {texto}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-1 text-[10px] text-amber-200/80">
+            {item.idExistente ? 'Se cambian los tamaños que vinieron y se conservan los demás.' : 'Se carga como un modelo nuevo y el que ya estaba queda como está.'}
+          </div>
         </div>
       )}
       {repetido && (
@@ -163,7 +182,7 @@ function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolv
           {item.incluir ? 'No cargar' : 'Cargar'}
         </button>
       </div>
-      {item.idExistente && estado !== 'fuera' && (
+      {item.idExistente && estado !== 'fuera' && (conAnterior || !preguntaSiEsElMismo(item)) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-ink-800 pt-1.5 text-[10px]">
           {conAnterior && (
             <button type="button" data-accion="volver-a-detectar" onClick={() => onVolverADetectar(item.numero)}
@@ -172,18 +191,20 @@ function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolv
               Volver a detectar
             </button>
           )}
-          <button type="button" data-accion="no-es-el-mismo" onClick={() => onSeparar(item.numero)}
-            title="Cargarlo como un modelo nuevo. El que ya estaba queda como está, con su nombre."
-            className="text-ink-300 underline-offset-2 hover:underline">
-            No es el mismo modelo
-          </button>
+          {!preguntaSiEsElMismo(item) && (
+            <button type="button" data-accion="no-es-el-mismo" onClick={() => onSeparar(item.numero)}
+              title="Cargarlo como un modelo nuevo. El que ya estaba queda como está, con su nombre."
+              className="text-ink-300 underline-offset-2 hover:underline">
+              No es el mismo modelo
+            </button>
+          )}
         </div>
       )}
     </li>
   );
 }
 
-export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo, onFiltro, onBorrarLosDemas, onElegir, onVolverADetectar, onSeparar }) {
+export default function RotulosCargaCarpeta({ lote, modelosCargados = [], onAbrir, onIncluir, onListo, onFiltro, onBorrarLosDemas, onElegir, onVolverADetectar, onSeparar, onEsElMismo }) {
   if (!lote) return null;
 
   if (lote.fase === 'analizando' || lote.fase === 'guardando') {
@@ -205,8 +226,8 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
   const r = resumenLote(lote.items);
   const visibles = ordenParaRevisar(lote.items).filter((it) => lote.filtro !== 'revisar' || estadoDe(it) === 'revisar');
   const sinPar = lote.sinPar || [];
-  // Modelo nuevo con el número de uno ya cargado que queda (otro dibujo).
-  const nombresQueQuedan = new Set(sinPar.map((m) => String(m.nombre).trim()));
+  // Números que quedarían dos veces en el catálogo.
+  const repetidos = new Set(numerosRepetidos(lote.items, modelosCargados, !!lote.borrarLosDemas));
   return (
     <div data-carga-carpeta="revision">
       <div className="mb-3 rounded-lg border border-ink-700 bg-ink-950/40 p-3">
@@ -268,13 +289,14 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
             <Tarjeta
               key={it.numero}
               item={it}
-              repetido={it.incluir && !it.idExistente && nombresQueQuedan.has(String(it.numero).trim()) && !lote.borrarLosDemas}
+              repetido={it.incluir && repetidos.has(String(it.numero).trim())}
               onAbrir={onAbrir}
               onIncluir={onIncluir}
               onListo={onListo}
               onElegir={onElegir}
               onVolverADetectar={onVolverADetectar}
               onSeparar={onSeparar}
+              onEsElMismo={onEsElMismo}
             />
           ))}
         </ul>

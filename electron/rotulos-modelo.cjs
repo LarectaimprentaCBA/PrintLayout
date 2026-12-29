@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const TAMANOS = ['grande', 'intermedio', 'chico'];
-const TIPOS = new Set(['recuadro', 'libre', 'suave', 'nada', 'mano', 'cambio']);
+const TIPOS = new Set(['recuadro', 'libre', 'suave', 'nada', 'mano', 'cambio', 'distinto']);
 const CONFIANZAS = new Set(['alta', 'media', 'baja']);
 
 // Lo que se guarda de la detección, y nada más (lo que llega de la pantalla no

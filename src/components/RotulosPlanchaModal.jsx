@@ -4,6 +4,7 @@ import { makeCanvasMeasure, drawRotuloOverlay } from '../rotulos/drawOverlay.js'
 import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
 import { dibujaRecuadro, incluyeRecuadroDe } from '../rotulos/marcaRecuadro.js';
+import { BLEED_MM } from '../rotulos/arteEnElCorte.js';
 
 // Armador de plancha de rótulos. Preview en vivo (canvas) de los 3 rótulos:
 // fondo + recuadro dinámico (o sin fondo) + nombre (líneas por tamaño, contorno
@@ -25,12 +26,14 @@ const MAX_PT = 120;
 // Renglones del nombre por tamaño. "3" y "4" cortan en los Enter que se
 // escribieron (si faltan, entre palabras).
 const LINE_MODES = [
-  { v: 'auto', t: 'Auto', ayuda: 'Elige sola la cantidad de renglones que deja la letra más grande' },
+  { v: 'auto', t: 'Auto', ayuda: 'Respeta los Enter mientras la letra se pueda leer; sin Enter, elige 1 o 2 renglones' },
   { v: '1', t: '1', ayuda: 'Todo en 1 renglón' },
   { v: '2', t: '2', ayuda: 'En 2 renglones' },
   { v: '3', t: '3', ayuda: 'En 3 renglones (corta en los Enter)' },
   { v: '4', t: '4', ayuda: 'En 4 renglones (corta en los Enter)' },
 ];
+
+const MODOS_AUTO = { grande: 'auto', intermedio: 'auto', chico: 'auto' };
 
 const PALETTE_KEY = 'rotulos.palette';
 const DEFAULT_PALETTE = ['#000000', '#ffffff', '#e11d2a', '#1d4ed8', '#059669', '#f59e0b'];
@@ -161,10 +164,16 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
     if (!textBox || !layout) return null;
     return resolveScaledOverlay({
       zone: textBox, layout, scale: textScale, padMm: pad,
-      cutW, cutH, measurePt: measure, lineHeightFactor: LINE_HEIGHT, maxPt: MAX_PT,
+      cutW, cutH, measurePt: measure, lineHeightFactor: LINE_HEIGHT, maxPt: MAX_PT, outlineMm,
     });
-  }, [textBox, layout, textScale, pad, cutW, cutH, measure]);
+  }, [textBox, layout, textScale, pad, cutW, cutH, measure, outlineMm]);
   const hasText = String(text ?? '').trim().length > 0;
+  // Cortado manda sobre "no entra": es lo que arruina la etiqueta.
+  const mm1 = (n) => String(Math.max(0.1, Math.round(n * 10) / 10)).replace('.', ',');
+  const avisoTexto = !hasText || !layout ? null
+    : scaled?.pasaCorte ? { que: 'corte', t: `El nombre se corta: se pasa ${mm1(scaled.pasaCorteMm)} mm del borde de la etiqueta. Probá con otra cantidad de renglones o un texto más corto.` }
+      : !layout.entra ? { que: 'zona', t: `El nombre no entra en su lugar ni con la letra más chica (${MIN_PT} pt): se sale ${mm1(layout.seSaleMm)} mm. Probá con otra cantidad de renglones o un texto más corto.` }
+        : null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -234,9 +243,12 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
         </div>
       </div>
       <div ref={frameRef} className="relative mx-auto" style={{ width: `${DISP_W}px`, height: `${dispH}px` }}>
-        {/* Arte + línea de CORTE roja (mismo color que la hoja principal y el editor). */}
+        {/* Arte + línea de CORTE roja (mismo color que la hoja principal y el editor).
+            El arte va con su demasía (1 mm por lado, afuera del corte), como en el
+            PDF; el -1 es el borde de este marco. */}
         <div className="absolute inset-0 overflow-hidden border border-red-500 bg-white" style={{ borderRadius: `${radiusPx}px` }} title="Contorno del corte (redondeado)">
-          {arteDataUrl ? <img src={arteDataUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          {arteDataUrl ? <img src={arteDataUrl} alt="" className="absolute max-w-none object-cover" data-arte={sizeKey}
+            style={{ left: `${-BLEED_MM * scale - 1}px`, top: `${-BLEED_MM * scale - 1}px`, width: `${(cutW + 2 * BLEED_MM) * scale}px`, height: `${(cutH + 2 * BLEED_MM) * scale}px` }} />
             : <div className="absolute inset-0 flex items-center justify-center text-[11px] text-ink-400">(sin arte)</div>}
         </div>
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0" style={{ width: `${DISP_W}px`, height: `${dispH}px` }} />
@@ -266,6 +278,9 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
           </div>
         )}
       </div>
+      {avisoTexto && (
+        <p data-aviso={avisoTexto.que} className={`mt-2 rounded border px-2 py-1 text-[11px] ${avisoTexto.que === 'corte' ? 'border-red-600 bg-red-950/60 text-red-200' : 'border-amber-500/60 bg-amber-500/10 text-amber-200'}`}>{avisoTexto.t}</p>
+      )}
       {editing && textBox && (
         <div className="mt-2 space-y-1.5">
           <div className="flex flex-wrap items-end justify-center gap-2 text-[10px] text-ink-400">
@@ -304,7 +319,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   const [palette, setPalette] = useState(DEFAULT_PALETTE);
   const [text, setText] = useState('');
   const [debouncedText, setDebouncedText] = useState('');
-  const [lineModes, setLineModes] = useState({ grande: 'auto', intermedio: 'auto', chico: 'auto' });
+  const [lineModes, setLineModes] = useState(MODOS_AUTO);
   // Reglas del reparto en renglones: un trabajo nuevo usa las nuevas (hasta 4);
   // uno ya armado sigue con las que tenía, para que no cambie al reabrirlo.
   const [motorTexto, setMotorTexto] = useState(MOTOR_TEXTO);
@@ -370,12 +385,13 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       setBoxPadMm(init.boxPadMm != null ? normalizePads(init.boxPadMm) : DEFAULT_PADS);
       if (init.outline) setOutline(init.outline);
       setText(init.text || '');
-      if (init.lineModes) setLineModes(init.lineModes);
+      setLineModes({ ...MODOS_AUTO, ...(init.lineModes || {}) });
       setTextScales(init.textScales || {});
       setMotorTexto(motorDe(init));
     } else {
-      // Trabajo nuevo: no arrastrar el nombre del armado anterior.
+      // Trabajo nuevo: no arrastrar el nombre ni los renglones del armado anterior.
       setText('');
+      setLineModes(MODOS_AUTO);
       setTextScales({});
       setMotorTexto(MOTOR_TEXTO);
     }
@@ -573,14 +589,14 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
 
             <label className="text-xs text-ink-300">
               <span data-ayuda="titulo-texto" className="mb-1 block">
-                {motorTexto === MOTOR_TEXTO ? 'Texto (cada Enter = un renglón, hasta 4)' : 'Texto (Enter = corte preferido)'}
+                {motorTexto === MOTOR_TEXTO ? 'Texto (se respetan los Enter mientras la letra se pueda leer)' : 'Texto (Enter = corte preferido)'}
               </span>
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
                 placeholder={'Luz Martínez\n4° A T.M.'}
                 className="w-full resize-none rounded border border-ink-700 bg-ink-800 px-2 py-1.5 text-sm text-ink-100 outline-none focus:border-accent-500" />
               <span data-ayuda="renglones" className="mt-1 block text-[10px] text-ink-500">
                 {motorTexto === MOTOR_TEXTO
-                  ? 'En Auto, cada tamaño usa los renglones que dejan la letra más grande. Podés fijarlos en cada vista de la derecha.'
+                  ? 'Hasta 4 renglones. Si con todos la letra queda muy chica, en Auto se juntan. Podés fijarlos en cada vista de la derecha.'
                   : 'Trabajo armado con las reglas de antes: en Auto, 1 o 2 renglones por tamaño. Podés fijar 3 o 4 en cada vista de la derecha.'}
               </span>
             </label>

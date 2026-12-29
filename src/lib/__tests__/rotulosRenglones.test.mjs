@@ -17,6 +17,8 @@ import * as COPIA from '../../../docs/rotulos-renglones/textLayout.js';
 let oks = 0; let fallas = 0;
 const ok = (c, m) => { if (c) oks += 1; else { fallas += 1; console.log('  FALLA ' + m); } };
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// El reparto pelado (lo que devolvía la v0.1.251): renglones y cuerpo.
+const pelado = (r) => ({ count: r.count, lines: r.lines, fontSizePt: r.fontSizePt });
 const leer = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 // Azar con semilla: siempre los mismos casos.
@@ -51,7 +53,7 @@ console.log('A. Sin `motor`: exactamente lo de la v0.1.251');
     if (azar() < 0.3) Object.assign(p, { minPt: entre(2, 6), maxPt: entre(20, 200), lineHeightFactor: uno([1, 1.15, 1.3]) });
     const antes = V251.resolveSizeLayout(p);
     for (const extra of [{}, { motor: 1 }, { motor: undefined }, { motor: 0 }, { motor: '2' }, { motor: 3 }]) {
-      if (!igual(T.resolveSizeLayout({ ...p, ...extra }), antes)) { distintos += 1; primer ||= JSON.stringify({ p: { ...p, measurePt: undefined }, extra }); }
+      if (!igual(pelado(T.resolveSizeLayout({ ...p, ...extra })), antes)) { distintos += 1; primer ||= JSON.stringify({ p: { ...p, measurePt: undefined }, extra }); }
     }
     for (const count of [0, 1, 2, 3, 4, 5]) {
       const m = uno([measurePt, null, undefined]);
@@ -61,9 +63,9 @@ console.log('A. Sin `motor`: exactamente lo de la v0.1.251');
   }
   ok(distintos === 0, `4.000 textos al azar, todos los modos y medidas: ni un resultado distinto al de la v0.1.251 (distintos: ${distintos} ${primer})`);
   ok(igual(T.resolveSizeLayout({ text: 'Juan\nPérez\n3ro B\nColegio', mode: 'auto', boxWmm: 30, boxHmm: 30, measurePt: medidaDePrueba }).lines.length <= 2, true), 'sin motor nunca salen más de 2 renglones, aunque el cliente haya escrito 4');
-  ok(igual(T.resolveSizeLayout({ text: 'Juan\nPérez\n3ro B\nColegio', mode: '4', boxWmm: 30, boxHmm: 30, measurePt: medidaDePrueba }), V251.resolveSizeLayout({ text: 'Juan\nPérez\n3ro B\nColegio', mode: '4', boxWmm: 30, boxHmm: 30, measurePt: medidaDePrueba })), 'ni pidiendo "4": sin motor ese modo no existe y vale lo de antes');
+  ok(igual(pelado(T.resolveSizeLayout({ text: 'Juan\nPérez\n3ro B\nColegio', mode: '4', boxWmm: 30, boxHmm: 30, measurePt: medidaDePrueba })), V251.resolveSizeLayout({ text: 'Juan\nPérez\n3ro B\nColegio', mode: '4', boxWmm: 30, boxHmm: 30, measurePt: medidaDePrueba })), 'ni pidiendo "4": sin motor ese modo no existe y vale lo de antes');
   const fuente = leer('../../rotulos/textLayout.js');
-  ok(/measurePt, motor = 1,\n\}\) \{/.test(fuente) && /export function computeLines\(text, count, measurePt, motor = 1\) \{/.test(fuente), 'el motor de siempre es el que vale si no se dice nada');
+  ok(/measurePt, motor = 1,\n  zone = null, cutW, cutH, outlineMm = 0,\n\}\) \{/.test(fuente) && /export function computeLines\(text, count, measurePt, motor = 1\) \{/.test(fuente), 'el motor de siempre es el que vale si no se dice nada');
 }
 
 console.log('B. Motor 2: el reparto');
@@ -150,29 +152,91 @@ console.log('C. Motor 2 en automático');
   ok(fijos(unEnter, 34, 20)[2].fontSizePt > fijos(unEnter, 34, 20)[1].fontSizePt && R(unEnter, 'auto', 34, 20).lines.length === 2, 'con un solo Enter tampoco');
   const dosEnter = 'Juan\nPérez\nColegio';
   const g = fijos(dosEnter, 20, 30);
-  ok(g[2].fontSizePt > g[1].fontSizePt && igual(R(dosEnter, 'auto', 20, 30).lines, ['Juan', 'Pérez', 'Colegio']), 'con dos Enter compite el de 3, y gana si deja la letra más grande');
+  ok(g[2].fontSizePt > g[1].fontSizePt && igual(R(dosEnter, 'auto', 20, 30).lines, ['Juan', 'Pérez', 'Colegio']), 'con dos Enter van los 3 renglones');
   const cuatro = 'Emma López\n2do A\nTurno mañana\nColegio del Sol';
   ok(igual(R(cuatro, 'auto', 34, 20).lines, ['Emma López', '2do A', 'Turno mañana', 'Colegio del Sol']), 'con tres Enter compite el de 4');
   const tres = 'Juan Pérez\n3ro B\nColegio San José';
   const t3 = fijos(tres, 34, 20);
   ok(t3[3].fontSizePt > t3[2].fontSizePt && R(tres, 'auto', 34, 20).lines.length < 4, 'con dos Enter el de 4 NO compite aunque dejara la letra más grande');
-  // Gana la letra más grande; a igual letra, menos renglones.
-  ok(t3[1].fontSizePt === t3[2].fontSizePt && R(tres, 'auto', 34, 20).count === 2, `a igual letra (${t3[1].fontSizePt} en 2 y en 3), menos renglones`);
-  ok(R(cuatro, 'auto', 46, 6).count === 2 && R(tres, 'auto', 46, 6).count === 1, 'en un recuadro bajo ganan menos renglones aunque el cliente haya escrito más');
+  // Los Enter del cliente se respetan mientras la letra quede en 6 pt o más.
+  ok(T.LETRA_LEGIBLE_PT === 6, 'el mínimo para respetar los Enter es 6 pt');
+  const caso = 'Mariano\nSajoza\n4b';
+  ok(fijos(caso, 46, 11)[0].fontSizePt > 15 && igual(R(caso, 'auto', 46, 11).lines, ['Mariano', 'Sajoza', '4b']), 'aunque en 1 renglón la letra sea mucho más grande');
+  ok(fijos(caso, 46, 6)[2].fontSizePt < 6 && igual(R(caso, 'auto', 46, 6).lines, ['Mariano', 'Sajoza 4b']), 'si en 3 queda en menos de 6 pt, van 2 (juntando en un Enter)');
+  ok(fijos(caso, 30, 3.4)[1].fontSizePt < 6 && R(caso, 'auto', 30, 3.4).lines.length === 1, 'si en 2 tampoco llega, gana la letra más grande: 1 renglón');
+  // El borde justo de los 6 pt: 3 renglones a 6 pt ocupan 7,30 mm.
+  const alto6 = (3 * 6 * 1.15) / (72 / 25.4);
+  ok(R(caso, 'auto', 46, alto6 + 0.002).lines.length === 3 && R(caso, 'auto', 46, alto6 + 0.002).fontSizePt === 6 && R(caso, 'auto', 46, alto6 - 0.02).lines.length === 2, 'con 6 pt justos se respetan; con 5,98 no');
+  ok(igual(R('Mateo\nFernández\n4to C\nTurno tarde\nEscuela Belgrano', 'auto', 46, 30).lines, ['Mateo', 'Fernández 4to C', 'Turno tarde', 'Escuela Belgrano']), 'con más de 4 escritos se prueba con 4');
+  ok(R('Sofía\nMartínez', 'auto', 46, 6).lines.length === 2 && R('Sofía Martínez', 'auto', 46, 6).lines.length === 1, 'con un Enter van 2; sin Enter gana la letra más grande');
+  // A igual letra: el que entra, el que menos se pasa, menos renglones.
+  const largoTres = 'María de los Ángeles Fernández\n4to B Turno tarde\nColegio Nuestra Señora del Rosario';
+  const chico = fijos(largoTres, 38, 2.4);
+  ok(chico[0].fontSizePt === 3 && !chico[0].entra && chico[1].fontSizePt === 3 && R(largoTres, 'auto', 38, 2.4).lines.length === 2, 'si a 3 pt no entra ninguno, no gana el de 1 renglón que se pasa más');
+  const ancha = (s, pt) => s.length * pt; // 1 renglón: no entra de ancho; 2: entra justo
+  const [u1, u2] = [1, 2].map((n) => R('aaaa bbbb', String(n), 5, 2.435, ancha));
+  ok(u1.fontSizePt === 3 && u2.fontSizePt === 3 && !u1.entra && u2.entra && R('aaaa bbbb', 'auto', 5, 2.435, ancha).lines.length === 2, 'a igual letra gana el que entra, aunque tenga más renglones');
+  ok(t3[1].fontSizePt === t3[2].fontSizePt, '(a igual letra y entrando los dos, menos renglones: lo compara la cuenta de abajo)');
   let mal = 0; let primer = '';
   for (let i = 0; i < 1500; i++) {
     const t = textoAlAzar(8); const medida = uno(MEDIDAS); const w = entre(80, 600) / 10; const h = entre(20, 400) / 10;
     const escritos = T.renglonesEscritos(t).length;
     const cand = [1, 2, ...(escritos >= 3 ? [3] : []), ...(escritos >= 4 ? [4] : [])].map((n) => R(t, String(n), w, h, medida));
-    const mejor = cand.reduce((a, b) => (b.fontSizePt > a.fontSizePt ? b : a));
+    const respetados = escritos >= 2 ? cand.slice(1).reverse().find((c) => c.fontSizePt >= 6) : null;
+    const micras = (c) => Math.round(c.seSaleMm * 1000);
+    const mejor = respetados || cand.reduce((a, b) => {
+      if (b.fontSizePt !== a.fontSizePt) return b.fontSizePt > a.fontSizePt ? b : a;
+      if (a.entra !== b.entra) return b.entra ? b : a;
+      return micras(b) < micras(a) ? b : a;
+    });
     const r = R(t, 'auto', w, h, medida);
     if (!igual(r, mejor)) { mal += 1; primer ||= JSON.stringify({ t, w, h, r, mejor }); }
     for (const modo of [undefined, 'x']) if (!igual(R(t, modo, w, h, medida), r)) mal += 1;
   }
-  ok(mal === 0, `1.500 textos al azar: el automático es el de letra más grande entre los que compiten y, a igual letra, el de menos renglones (mal: ${mal} ${primer})`);
+  ok(mal === 0, `1.500 textos al azar: el automático respeta los Enter desde 6 pt y, si no, da la letra más grande con sus desempates (mal: ${mal} ${primer})`);
   // Cantidad fija.
   ok(igual(fijos(cuatro, 34, 20).map((x) => x.lines.length), [1, 2, 3, 4]) && igual(fijos(cuatro, 34, 20).map((x) => x.count), [1, 2, 3, 4]), 'con cantidad fija salen 1, 2, 3 y 4');
   ok(igual(T.MODOS_DE_RENGLONES, ['auto', '1', '2', '3', '4']), 'los modos que se pueden elegir');
+}
+
+console.log('C2. El resultado dice si no entra y si se corta');
+{
+  const m = medidaDePrueba;
+  const zona = { x: 13.1, y: 1.5, w: 24.6, h: 4, rotation: 0 };
+  const con = (text, mode, extra = {}) => T.resolveSizeLayout({ text, mode, boxWmm: 23.2, boxHmm: 2.6, measurePt: m, motor: 2, zone: zona, cutW: 40, cutH: 7, ...extra });
+  const largo = 'María de los Ángeles Fernández\n4to B Turno tarde\nColegio Nuestra Señora del Rosario';
+  let r = con('Ana', 'auto');
+  ok(r.entra === true && r.seSaleMm === 0 && r.pasaCorte === false && r.pasaCorteMm === 0, 'un nombre corto entra y no se corta');
+  r = con(largo, '1');
+  const ancho = m(r.lines[0], 3) / (72 / 25.4);
+  ok(!r.entra && Math.abs(r.seSaleMm - (ancho - 23.2)) < 1e-9, 'en 1 renglón no entra, y dice cuánto se sale de ancho');
+  ok(r.pasaCorte && Math.abs(r.pasaCorteMm - (25.4 + ancho / 2 - 40)) < 1e-9, 'se corta por la derecha: la zona no está en el centro de la etiqueta');
+  for (const modo of ['3', '4']) { r = con(largo, modo); ok(!r.entra && r.seSaleMm > 0.9 && r.pasaCorte === false, `el modo fijo «${modo}» en el chico avisa que se sale del recuadro`); }
+  ok(con(largo, '4', { zone: { ...zona, y: 0, h: 4 }, }).pasaCorte === true, 'y si la zona está contra el borde, que se corta');
+  ok(con(largo, '1', { motor: 1 }).pasaCorte === true && con(largo, '1', { motor: 1 }).entra === false, 'con las reglas de antes también avisa');
+  ok(!('pasaCorte' in T.resolveSizeLayout({ text: 'Ana', boxWmm: 20, boxHmm: 5, measurePt: m, motor: 2 })), 'sin zona ni etiqueta no inventa si se corta');
+  // Girada: lo que cuenta es la caja envolvente.
+  const g = { text: 'Juan Pérez López', mode: '1', boxWmm: 30, boxHmm: 4, measurePt: m, motor: 2, zone: { x: 5, y: 1.5, w: 30, h: 4 }, cutW: 40, cutH: 7 };
+  ok(!T.resolveSizeLayout(g).pasaCorte && T.resolveSizeLayout({ ...g, zone: { ...g.zone, rotation: 20 } }).pasaCorte, 'con la zona girada puede pasar el corte aunque derecha no');
+  const justo = { text: 'Ana', mode: '1', boxWmm: 30, boxHmm: 7, measurePt: m, motor: 2, zone: { x: 5, y: 0, w: 30, h: 7 }, cutW: 40, cutH: 7 };
+  ok(!T.resolveSizeLayout(justo).pasaCorte && T.resolveSizeLayout({ ...justo, outlineMm: 0.3 }).pasaCorte, 'el contorno de la letra también cuenta');
+  ok(!T.resolveSizeLayout({ ...justo, text: '  \n ', outlineMm: 3 }).pasaCorte, 'sin texto no hay nada que se corte');
+  // entra ⇔ a 3 pt cabe, hecho por separado.
+  let mal = 0;
+  for (let i = 0; i < 1500; i++) {
+    const medida = uno(MEDIDAS); const w = entre(50, 400) / 10; const h = entre(10, 120) / 10;
+    const q = T.resolveSizeLayout({ text: textoAlAzar(9), mode: uno(['auto', '1', '2', '3', '4']), boxWmm: w, boxHmm: h, measurePt: medida, motor: uno([1, 2]) });
+    const a = Math.max(...q.lines.map((l) => medida(l, 3))) / (72 / 25.4); const b = (q.lines.length * 3 * 1.15) / (72 / 25.4);
+    if (q.entra !== (a <= w + 1e-6 && b <= h + 1e-6) || (q.fontSizePt > 3 && !q.entra) || (q.entra ? q.seSaleMm !== 0 : !(q.seSaleMm > 0))) mal += 1;
+  }
+  ok(mal === 0, `1.500 al azar: «entra» y «se sale» coinciden con la cuenta aparte (mal: ${mal})`);
+  // La letra agrandada: resolveScaledOverlay lo recalcula.
+  const zonaBorde = { x: 0.5, y: 0.5, w: 20, h: 6, rotation: 0 };
+  const chicoL = T.resolveSizeLayout({ text: largo, mode: '1', boxWmm: 19, boxHmm: 5, measurePt: m, motor: 2 });
+  const o = T.resolveScaledOverlay({ zone: zonaBorde, layout: chicoL, padMm: 0.5, cutW: 40, cutH: 7, measurePt: m });
+  ok(o.pasaCorte && o.pasaCorteMm > 5, 'el recuadro armado también dice si el texto se corta');
+  const ana = T.resolveSizeLayout({ text: 'Ana', mode: '1', boxWmm: 19, boxHmm: 5, measurePt: m, motor: 2 });
+  ok([0.4, 1, 1.5, 3].every((s) => !T.resolveScaledOverlay({ zone: zonaBorde, layout: ana, scale: s, padMm: 0.5, cutW: 40, cutH: 7, measurePt: m }).pasaCorte), 'agrandar la letra de un nombre corto no la saca de la etiqueta');
 }
 
 console.log('D. Qué motor pide una receta');
@@ -197,7 +261,7 @@ console.log('E. El texto de las fotos con marco no cambia');
   for (let i = 0; i < 1500; i++) {
     const p = { ...AJUSTE_TEXTO_FOTO, text: textoAlAzar(7), boxWmm: entre(100, 900) / 10, boxHmm: entre(20, 200) / 10, measurePt: uno(MEDIDAS) };
     const antes = V251.resolveSizeLayout(p);
-    if (!igual(T.resolveSizeLayout(p), antes) || antes.lines.length !== 1) distintos += 1;
+    if (!igual(pelado(T.resolveSizeLayout(p)), antes) || antes.lines.length !== 1) distintos += 1;
   }
   ok(distintos === 0, `1.500 textos con ese ajuste: el mismo renglón y el mismo cuerpo que en la v0.1.251 (distintos: ${distintos})`);
 }
@@ -218,11 +282,33 @@ console.log('F. docs/rotulos-renglones: lo que copia la web');
   for (const c of datos.casosRegla) {
     for (const M of [T, COPIA]) {
       const r = M.resolveSizeLayout({ ...datos.ajuste, text: c.texto, mode: c.modo, boxWmm: c.anchoMm, boxHmm: c.altoMm, measurePt: medidaDePrueba, motor: 2 });
-      if (!igual(r.lines, c.renglones) || r.fontSizePt !== c.cuerpoPt) { mal += 1; primer ||= JSON.stringify({ c, r }); }
+      if (!igual(r.lines, c.renglones) || r.fontSizePt !== c.cuerpoPt || r.entra !== c.entra || Math.abs(r.seSaleMm - c.seSaleMm) > 1e-4) { mal += 1; primer ||= JSON.stringify({ c, r }); }
     }
   }
   ok(datos.casosRegla.length >= 200 && mal === 0, `tabla 1: los ${datos.casosRegla.length} casos de regla dan los mismos renglones y el mismo cuerpo (mal: ${mal} ${primer})`);
   ok(new Set(datos.casosRegla.map((c) => c.modo)).size === 5 && [1, 2, 3, 4].every((n) => datos.casosRegla.some((c) => c.modo === 'auto' && c.renglones.length === n)), 'la tabla 1 tiene los cinco modos y automáticos que terminan en 1, 2, 3 y 4 renglones');
+  ok(['Juan   Pérez  López', 'Juan  Pérez\n3ro   B', 'Juan Pérez\r\n3ro B\r\nColegio San José', 'Juan\rPérez', 'Ana Ema Ivo Noa', 'Mariano\nSajoza\n4b'].every((t) => datos.casosRegla.some((c) => c.texto === t)), 'la tabla 1 tiene espacios dobles, retornos, el desempate «corta antes» y los Enter respetados');
+  ok(datos.casosRegla.some((c) => c.texto === 'Juan  Pérez\n3ro   B' && c.modo === '2' && igual(c.renglones, ['Juan  Pérez', '3ro   B'])), 'y muestra que en 2 renglones con Enter los espacios repetidos quedan');
+  ok(datos.casosRegla.some((c) => c.texto === 'Ana Ema Ivo Noa' && c.modo === '3' && igual(c.renglones, ['Ana', 'Ema', 'Ivo Noa'])), 'y el que empata y corta antes');
+  // Tabla 3: el recuadro que se dibuja.
+  mal = 0; primer = '';
+  const cerca = (a, b) => Math.abs(a - b) <= 1e-3;
+  for (const c of datos.casosRecuadro) {
+    for (const M of [T, COPIA]) {
+      const aire = M.effectivePad(c.aireMm, c.contornoMm, c.zona);
+      const l = M.resolveSizeLayout({ ...datos.ajuste, text: c.texto, mode: c.modo, boxWmm: Math.max(1, c.zona.w - 2 * aire), boxHmm: Math.max(1, c.zona.h - 2 * aire), measurePt: medidaDePrueba, motor: 2 });
+      const r = M.resolveScaledOverlay({ zone: c.zona, layout: l, scale: c.escala, padMm: aire, cutW: c.corte.w, cutH: c.corte.h, measurePt: medidaDePrueba, outlineMm: c.contornoMm });
+      // El recuadro, hecho aparte: lo que ocupa el texto más el aire, con su tope.
+      const pt = r.drawLayout.fontSizePt / (72 / 25.4);
+      const tope = c.escala > 1 ? c.corte : c.zona;
+      const w = Math.min(tope.w, Math.max(...c.renglones.map((s) => medidaDePrueba(s, 1))) * pt + 2 * aire);
+      const h = Math.min(tope.h, c.renglones.length * 1.15 * pt + 2 * aire);
+      if (!igual(r.drawLayout.lines, c.renglones) || !cerca(r.drawLayout.fontSizePt, c.cuerpoPt) || !cerca(r.box.w, c.recuadro.w) || !cerca(r.box.h, c.recuadro.h) || !cerca(w, c.recuadro.w) || !cerca(h, c.recuadro.h)
+        || !cerca(r.box.radius, c.recuadro.radius) || !cerca(r.drawZone.x + r.drawZone.w / 2, c.centro.x) || !cerca(r.drawZone.y + r.drawZone.h / 2, c.centro.y) || l.entra !== c.entra || r.pasaCorte !== c.pasaCorte) { mal += 1; primer ||= JSON.stringify({ c, w, h, box: r.box }); }
+    }
+  }
+  ok(datos.casosRecuadro.length >= 80 && mal === 0, `tabla 3: los ${datos.casosRecuadro.length} recuadros dan el mismo ancho y alto (mal: ${mal} ${primer})`);
+  ok(datos.casosRecuadro.some((c) => c.recuadro.w < c.zona.w / 4) && datos.casosRecuadro.some((c) => c.pasaCorte) && datos.casosRecuadro.some((c) => c.centro.x !== c.zona.x + c.zona.w / 2), 'la tabla 3 tiene recuadros mucho más chicos que la zona, uno que se corta y uno corrido');
   // Tabla 2: con los anchos que midió Chromium, el reparto en renglones es el mismo.
   ok(datos.tipografias.length >= 4 && datos.casosTipografias.length >= 200, `tabla 2: ${datos.casosTipografias.length} casos con ${datos.tipografias.length} tipografías`);
   ok(datos.casosTipografias.every((c) => { const t = datos.tipografias.find((x) => x.familia === c.tipografia); return t && ![...c.texto].some((ch) => (t.noTiene || '').includes(ch)); }), 'tabla 2: ningún caso usa una letra que su tipografía no tiene (ahí el navegador dibuja con otra letra y la medida no vale)');
@@ -234,11 +320,16 @@ console.log('F. docs/rotulos-renglones: lo que copia la web');
     try { r = T.computeLines(c.texto, c.renglones.length, medir, 2); } catch (e) { r = [String(e.message)]; }
     const escritos = T.renglonesEscritos(c.texto).length;
     const tope = c.modo === 'auto' ? Math.max(2, Math.min(4, escritos)) : Number(c.modo);
+    if (c.modo === 'auto' && escritos >= 2 && c.renglones.length < Math.min(4, escritos)) {
+      const lleno = datos.casosTipografias.find((x) => x.texto === c.texto && x.recuadro === c.recuadro && x.tipografia === c.tipografia && x.modo === String(Math.min(4, escritos)));
+      if (lleno && lleno.cuerpoPt >= 6) { mal += 1; primer ||= 'no respeta los Enter ' + JSON.stringify(c); }
+    }
     if (!igual(r, c.renglones) || c.renglones.length > tope || !(c.cuerpoPt >= 3 && c.cuerpoPt <= 120)) { mal += 1; primer ||= JSON.stringify({ c, r }); }
   }
   ok(mal === 0, `tabla 2: con los anchos anotados sale el mismo reparto, y ningún automático usa más renglones que los que el cliente escribió (mal: ${mal} ${primer})`);
   const leeme = leer('../../../docs/rotulos-renglones/LEEME.md');
-  ok(datos.casosRegla.concat(datos.casosTipografias).every((c) => leeme.includes(`${c.renglones.length}: ${c.renglones.map((s) => s.replace(/\|/g, '\\|')).join(' / ')} | ${String(c.cuerpoPt).replace('.', ',')} |`)), 'el LEEME muestra todos los casos');
+  ok(datos.casosRegla.concat(datos.casosTipografias, datos.casosRecuadro).every((c) => leeme.includes(`${c.renglones.length}: ${c.renglones.map((s) => s.replace(/ {2,}/g, (e) => '·'.repeat(e.length))).join(' / ')} | ${String(c.cuerpoPt).replace('.', ',')} |`)), 'el LEEME muestra todos los casos');
+  ok(/hugBoxToText/.test(leeme) && /resolveScaledOverlay/.test(leeme) && /menos en 2 renglones cuando el cliente escribió Enter/.test(leeme), 'el LEEME explica el recuadro y dice cuándo quedan los espacios de más');
   ok(!/eyJ|supabase|@hotmail|C:\\\\Users/i.test(leeme + JSON.stringify(datos)), 'ni el LEEME ni los casos llevan rutas de esta PC ni datos privados');
 }
 
@@ -257,13 +348,29 @@ console.log('G. Enchufado: ventana de planchas, armado, PDF y pedidos de la web'
   igual([...modal.matchAll(/\{ v: '(\w+)', t: '/g)].map((m) => m[1]), T.MODOS_DE_RENGLONES) ? ok(true, 'el selector de renglones por tamaño ofrece Auto, 1, 2, 3 y 4') : ok(false, 'el selector de renglones por tamaño ofrece Auto, 1, 2, 3 y 4');
   ok(/mode=\{lineModes\[key\]\} motor=\{motorTexto\}/.test(modal), 'cada tamaño recibe su modo y el motor del trabajo');
   // Qué motor usa un trabajo.
-  ok(/const \[motorTexto, setMotorTexto\] = useState\(MOTOR_TEXTO\);/.test(modal) && /setTextScales\(\{\}\);\n      setMotorTexto\(MOTOR_TEXTO\);/.test(modal), 'un trabajo nuevo hecho a mano usa las reglas nuevas');
+  ok(/const \[motorTexto, setMotorTexto\] = useState\(MOTOR_TEXTO\);/.test(modal) && /setLineModes\(MODOS_AUTO\);\n      setTextScales\(\{\}\);\n      setMotorTexto\(MOTOR_TEXTO\);/.test(modal), 'un trabajo nuevo hecho a mano usa las reglas nuevas y no hereda los renglones del anterior');
+  ok(/setLineModes\(\{ \.\.\.MODOS_AUTO, \.\.\.\(init\.lineModes \|\| \{\}\) \}\);/.test(modal), 'al reabrir uno armado, los renglones son los suyos (sin arrastrar los del anterior)');
   ok(/setTextScales\(init\.textScales \|\| \{\}\);\n      setMotorTexto\(motorDe\(init\)\);/.test(modal), 'uno ya armado se reabre con las que tenía (sin el dato, las de siempre)');
   ok(/      lineModes,\n      motorTexto,\n      textScales,/.test(modal), 'y la receta que guarda la pestaña lleva el motor');
-  ok(/motorTexto === MOTOR_TEXTO \? 'Texto \(cada Enter = un renglón, hasta 4\)' : 'Texto \(Enter = corte preferido\)'/.test(modal)
-    && /motorTexto === MOTOR_TEXTO\s+\? 'En Auto, cada tamaño usa los renglones que dejan la letra más grande\./.test(modal)
+  ok(/motorTexto === MOTOR_TEXTO \? 'Texto \(se respetan los Enter mientras la letra se pueda leer\)' : 'Texto \(Enter = corte preferido\)'/.test(modal)
+    && /motorTexto === MOTOR_TEXTO\s+\? 'Hasta 4 renglones\. Si con todos la letra queda muy chica, en Auto se juntan\./.test(modal)
     && /: 'Trabajo armado con las reglas de antes: en Auto, 1 o 2 renglones por tamaño\./.test(modal)
     && !/decide solo 1 o 2 líneas/.test(modal), 'el cartel del nombre dice lo que hace ese trabajo (hasta 4, o 1 o 2 si es de los de antes)');
+
+  // Avisos y arte con demasía.
+  ok(/maxPt: MAX_PT, outlineMm,\n    \}\);\n  \}, \[textBox, layout, textScale, pad, cutW, cutH, measure, outlineMm\]\);/.test(modal) && /scaled\?\.pasaCorte \? \{ que: 'corte'/.test(modal) && /: !layout\.entra \? \{ que: 'zona'/.test(modal) && /data-aviso=\{avisoTexto\.que\}/.test(modal), 'la ventana avisa si el nombre se corta o no entra');
+  ok(/width: `\$\{\(cutW \+ 2 \* BLEED_MM\) \* scale\}px`, height: `\$\{\(cutH \+ 2 \* BLEED_MM\) \* scale\}px`/.test(modal), 'la vista de la ventana pone el arte con su demasía');
+  ok(/const rect = arteDentroDelCorte\(wPx, hPx, cutMm\.w, cutMm\.h\);/.test(job), 'y la pestaña, la parte del arte que queda dentro del corte');
+  const { arteDentroDelCorte, centerCoverRect, BLEED_MM } = await import('../../rotulos/arteEnElCorte.js');
+  let malArte = 0;
+  for (const [iw, ih, w, h] of [[732, 496, 60, 40], [498, 106, 40, 7], [500, 400, 40, 20], [900, 100, 40, 7], [420, 90, 40, 7]]) {
+    const r = arteDentroDelCorte(iw, ih, w, h); const f = centerCoverRect(iw, ih, w + 2, h + 2);
+    // El PDF dibuja f en (w+2)×(h+2) corrido -1 mm: el punto (0,0) y el (w,h) del corte.
+    const enPdf = (xmm, ymm) => [f.x + ((xmm + 1) * f.w) / (w + 2), f.y + ((ymm + 1) * f.h) / (h + 2)];
+    const [x0, y0] = enPdf(0, 0); const [x1, y1] = enPdf(w, h);
+    if ([r.x - x0, r.y - y0, r.x + r.w - x1, r.y + r.h - y1].some((d) => Math.abs(d) > 1e-9)) malArte += 1;
+  }
+  ok(BLEED_MM === 1 && malArte === 0, 'el arte de la pestaña es exactamente lo que el PDF deja dentro del corte');
 
   // Los pedidos de la web.
   const { createRotuloIntakeHandler, modosDeLaReceta } = await import('../../rotulos/intakeOrder.js');
@@ -302,7 +409,7 @@ console.log('G. Enchufado: ventana de planchas, armado, PDF y pedidos de la web'
     const p = { text: textoAlAzar(), boxWmm: entre(80, 600) / 10, boxHmm: entre(20, 400) / 10, measurePt: uno(MEDIDAS), minPt: 3, maxPt: 120, lineHeightFactor: 1.15 };
     const ahora = T.resolveSizeLayout({ ...p, mode, motor: T.motorPara(mode, T.motorDe(receta)) });
     const antes = V251.resolveSizeLayout({ ...p, mode: crudo || 'auto' });
-    if (!igual(ahora, antes)) { distintos += 1; primer ||= JSON.stringify({ ov, texto: p.text, ahora, antes }); }
+    if (!igual(pelado(ahora), antes)) { distintos += 1; primer ||= JSON.stringify({ ov, texto: p.text, ahora, antes }); }
   }
   ok(distintos === 0, `3.000 recetas sin motorTexto (con cualquier modo): el mismo resultado que en la v0.1.251 (distintos: ${distintos} ${primer})`);
   // Y con el dato, el pedido de 4 renglones sale en 4 donde entra.

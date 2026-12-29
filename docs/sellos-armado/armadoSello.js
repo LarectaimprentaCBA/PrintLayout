@@ -36,14 +36,23 @@ export const CONFIG_INICIAL = Object.freeze({ letra_min_pt: 8, dibujo_min_mm: 7 
 // --- Constantes del motor ---------------------------------------------------------
 export const MARGEN_MM = 0.5;          // margen interior, parejo en los cuatro lados
 export const SEPARACION_MM = 0.8;      // aire entre el dibujo y el texto
+// En vertical, si sobra alto, el aire entre el dibujo y el texto crece hasta esto: lo
+// que sobra se reparte en tres (arriba, en el medio y abajo).
+export const SEPARACION_VERTICAL_MAX_MM = 2;
 // Un renglón, de arriba a abajo, mide 1,134 veces su cuerpo (3,2 mm a 8 pt): 0,82 por
 // encima de la línea de base y 0,314 por debajo. Es la distancia entre renglones.
 export const SOBRE_LA_BASE = 0.82;
 export const BAJO_LA_BASE = 0.314;
 export const AIRE_ENTRE_RENGLONES = 0.05; // mínimo entre la tinta de dos renglones, en cuerpos del de abajo
 export const DATOS_SOBRE_NOMBRE = 0.75;   // cuerpo de los datos respecto del nombre (nunca menos que el mínimo)
-export const PUNTOS_MINIMOS = 3;          // con relleno `puntos` o `blanco` tiene que quedar lugar para tantos puntos
-export const RENGLONES_NOMBRE = 2;
+// Con relleno `puntos` o `blanco`, lo que tiene que quedar libre para escribir a mano
+// después del texto. Si no queda en el mismo renglón, va en uno propio debajo.
+export const ESPACIO_PARA_ESCRIBIR_MM = 6;
+// El dibujo le cede lugar al nombre (decisión de Mariano, 29/12/2026): si a pleno el
+// nombre queda por debajo de LETRA_COMODA_PT, el dibujo se achica hasta que llegue, sin
+// bajar de DIBUJO_CEDE veces su tamaño más grande posible ni de `dibujo_min_mm`.
+export const LETRA_COMODA_PT = 12;
+export const DIBUJO_CEDE = 0.7;
 
 const EPS = 1e-7;
 const CUERPO_TOPE_10 = 6000; // 600 pt: más grande que cualquier diseño; sólo acota la búsqueda
@@ -56,11 +65,15 @@ export function enMayusculas(texto) {
 }
 
 /**
- * "MARIANO LÓPEZ" → "Mariano López": la primera letra de cada palabra en mayúscula y
- * el resto en minúscula. Es la salida "pasar a minúsculas".
+ * "MARÍA DE LOS ÁNGELES" → "María de los Ángeles": la primera letra de cada palabra en
+ * mayúscula y el resto en minúscula; de, del, la, las, los, y van enteras en minúscula
+ * si no son la primera palabra. Es la salida "pasar a minúsculas".
  */
 export function enMinusculas(texto) {
-  return String(texto ?? '').toLowerCase().replace(/(^|[\s\-'’])(\p{L})/gu, (_, antes, letra) => antes + letra.toUpperCase());
+  return String(texto ?? '').toLowerCase()
+    .replace(/(^|[\s\-'’])(\p{L})/gu, (_, antes, letra) => antes + letra.toUpperCase())
+    .replace(/(\s)(De|Del|La|Las|Los|Y)(?=\s|$)/g, (todo, antes, palabra, donde, entero) => (
+      entero.slice(0, donde).trim() ? antes + palabra.toLowerCase() : todo));
 }
 
 // --- Texto -------------------------------------------------------------------------
@@ -275,15 +288,38 @@ function medirRenglon(de, texto, faltan) {
 // --- El bloque de texto -----------------------------------------------------------
 
 const mmDeCuerpo = (c10) => (c10 * PT_A_MM) / 10;
-const cuerpoDeDatos = (n10, min10) => Math.max(min10, Math.floor(n10 * DATOS_SOBRE_NOMBRE));
+// ¿El dato lleva su relleno en el mismo renglón?
+const alLado = (dato) => dato.relleno !== 'ninguno' && !dato.abajo;
+// Lo que ocupa un dato a lo ancho con su relleno al lado: el texto y el lugar para escribir.
+const anchoConRelleno = (ctx, dato, c10) => ((dato.m.der - dato.m.izq) * mmDeCuerpo(c10)) / ctx.upm + ESPACIO_PARA_ESCRIBIR_MM;
+
+// El cuerpo de los datos: DATOS_SOBRE_NOMBRE del nombre, o menos si hace falta para que
+// en `anchoCaja` quede el lugar para escribir. Nunca menos que el mínimo.
+function cuerpoDeDatos(ctx, n10, anchoCaja) {
+  let d10 = Math.floor(n10 * DATOS_SOBRE_NOMBRE);
+  for (const dato of ctx.datos) {
+    if (!alLado(dato)) continue;
+    const porDecima = ((dato.m.der - dato.m.izq) * mmDeCuerpo(1)) / ctx.upm;
+    d10 = Math.min(d10, Math.floor((anchoCaja - ESPACIO_PARA_ESCRIBIR_MM) / porDecima + EPS));
+  }
+  return Math.max(ctx.min10, d10);
+}
+
+// El renglón propio de un relleno: sin texto; los puntos pueden bajar un pelo de la base.
+const renglonDeRelleno = (ctx, dato) => ({
+  texto: '', avance: 0, izq: 0, der: 0, sube: 0, baja: dato.relleno === 'puntos' ? Math.max(0, -ctx.punto[2]) : 0,
+});
 
 // Ancho y alto (de tinta) del bloque con el nombre a `n10` décimas de punto, y dónde
 // cae la línea de base de cada renglón contando desde arriba del bloque.
-function bloque(ctx, nombre, n10) {
-  const d10 = cuerpoDeDatos(n10, ctx.min10);
+function bloque(ctx, nombre, n10, anchoCaja) {
+  const d10 = cuerpoDeDatos(ctx, n10, anchoCaja);
   const renglones = [];
   for (const m of nombre) renglones.push({ m, c10: n10, tipo: 'nombre' });
-  for (const dato of ctx.datos) renglones.push({ m: dato.m, c10: d10, tipo: 'dato', dato });
+  for (const dato of ctx.datos) {
+    renglones.push({ m: dato.m, c10: d10, tipo: 'dato', dato });
+    if (dato.abajo) renglones.push({ m: renglonDeRelleno(ctx, dato), c10: d10, tipo: 'relleno', dato });
+  }
 
   let ancho = 0;
   let base = 0;
@@ -293,8 +329,7 @@ function bloque(ctx, nombre, n10) {
     const cuerpo = mmDeCuerpo(r.c10);
     const esc = cuerpo / ctx.upm;
     r.esc = esc;
-    const der = r.tipo === 'dato' ? Math.max(r.m.der, r.dato.derConReserva) : r.m.der;
-    ancho = Math.max(ancho, (der - r.m.izq) * esc);
+    ancho = Math.max(ancho, r.tipo === 'dato' && alLado(r.dato) ? anchoConRelleno(ctx, r.dato, r.c10) : (r.m.der - r.m.izq) * esc);
     if (!anterior) {
       base = r.m.sube * esc;
     } else {
@@ -310,7 +345,7 @@ function bloque(ctx, nombre, n10) {
 }
 
 function entraElBloque(ctx, nombre, n10, anchoCaja, altoCaja) {
-  const b = bloque(ctx, nombre, n10);
+  const b = bloque(ctx, nombre, n10, anchoCaja);
   return b.ancho <= anchoCaja + EPS && b.alto <= altoCaja + EPS;
 }
 
@@ -350,12 +385,26 @@ function mayorDibujo(proporcion, anchoMax, altoMax) {
   return Math.max(0, l100);
 }
 
+// Dónde van el dibujo (de lado mayor `l100`) y el texto.
+function lugares(ctx, l100) {
+  const anchoArea = ctx.ancho - 2 * MARGEN_MM;
+  const altoArea = ctx.alto - 2 * MARGEN_MM;
+  const [w, h] = medidasDelDibujo(ctx.proporcion, l100);
+  return ctx.horizontal ? {
+    dibujo: { x: MARGEN_MM, y: (ctx.alto - h) / 2, ancho: w, alto: h },
+    caja: { x: MARGEN_MM + w + SEPARACION_MM, y: MARGEN_MM, ancho: anchoArea - w - SEPARACION_MM, alto: altoArea },
+  } : {
+    dibujo: { x: (ctx.ancho - w) / 2, y: MARGEN_MM, ancho: w, alto: h },
+    caja: { x: MARGEN_MM, y: MARGEN_MM + h + SEPARACION_MM, ancho: anchoArea, alto: altoArea - h - SEPARACION_MM },
+  };
+}
+
 // --- Un candidato: el nombre en ciertos renglones ---------------------------------
 
 function probar(ctx, nombre) {
   const anchoArea = ctx.ancho - 2 * MARGEN_MM;
   const altoArea = ctx.alto - 2 * MARGEN_MM;
-  const minimo = bloque(ctx, nombre, ctx.min10);
+  const minimo = bloque(ctx, nombre, ctx.min10, anchoArea);
   if (minimo.ancho > anchoArea + EPS) return { entra: false, falla: 'ancho' };
   if (minimo.alto > altoArea + EPS) return { entra: false, falla: 'alto' };
 
@@ -369,38 +418,52 @@ function probar(ctx, nombre) {
       ? mayorDibujo(ctx.proporcion, anchoArea - SEPARACION_MM - minimo.ancho, altoArea)
       : mayorDibujo(ctx.proporcion, anchoArea, altoArea - SEPARACION_MM - minimo.alto);
     if (l100 < ctx.dibujoMin100) return { entra: false, falla: 'dibujo' };
-    const [w, h] = medidasDelDibujo(ctx.proporcion, l100);
-    if (ctx.horizontal) {
-      dibujo = { x: MARGEN_MM, y: (ctx.alto - h) / 2, ancho: w, alto: h };
-      caja = { x: MARGEN_MM + w + SEPARACION_MM, y: MARGEN_MM, ancho: anchoArea - w - SEPARACION_MM, alto: altoArea };
-    } else {
-      dibujo = { x: (ctx.ancho - w) / 2, y: MARGEN_MM, ancho: w, alto: h };
-      caja = { x: MARGEN_MM, y: MARGEN_MM + h + SEPARACION_MM, ancho: anchoArea, alto: altoArea - h - SEPARACION_MM };
+    const letraCon = (l) => { const c = lugares(ctx, l).caja; return mayorCuerpo(ctx, nombre, c.ancho, c.alto); };
+    const piso = Math.min(l100, Math.max(ctx.dibujoMin100, Math.ceil(l100 * DIBUJO_CEDE - EPS)));
+    const meta = Math.min(ctx.comoda10, letraCon(piso));
+    if (meta > letraCon(l100)) {
+      // El dibujo más grande con el que el nombre llega a `meta` (achicarlo nunca
+      // achica la letra: vale buscar por mitades).
+      let si = piso;
+      let no = l100;
+      while (no - si > 1) {
+        const medio = (si + no) >> 1;
+        if (letraCon(medio) >= meta) si = medio; else no = medio;
+      }
+      l100 = si;
     }
+    ({ dibujo, caja } = lugares(ctx, l100));
   }
   const n10 = mayorCuerpo(ctx, nombre, caja.ancho, caja.alto);
   if (!n10) return { entra: false, falla: 'dibujo' }; // no debería pasar: el dibujo ya dejó lugar
   return { entra: true, nombre, dibujo, caja, l100, n10 };
 }
 
-// Dónde cortar las `palabras` en dos renglones para que el más ancho sea lo más corto
-// posible (a igual ancho, el primer corte). Devuelve los dos renglones medidos.
-function mejorCorte(ctx, palabras, faltan) {
-  let mejor = null;
-  for (let i = 1; i < palabras.length; i++) {
-    const a = medirRenglon(ctx.de, palabras.slice(0, i).join(' '), faltan);
-    const b = medirRenglon(ctx.de, palabras.slice(i).join(' '), faltan);
-    const ancho = Math.max(a.der - a.izq, b.der - b.izq);
-    if (!mejor || ancho < mejor.ancho) mejor = { ancho, renglones: [a, b] };
+// Todas las formas de repartir `partes` en dos renglones (medidos). Primero las más
+// parejas: es la que queda si dos cortes dan el mismo sello.
+function cortes(ctx, partes, faltan) {
+  const lista = [];
+  for (let i = 1; i < partes.length; i++) {
+    const a = medirRenglon(ctx.de, partes.slice(0, i).join(' '), faltan);
+    const b = medirRenglon(ctx.de, partes.slice(i).join(' '), faltan);
+    lista.push({ i, ancho: Math.max(a.der - a.izq, b.der - b.izq), renglones: [a, b] });
   }
-  return mejor.renglones;
+  return lista.sort((a, b) => a.ancho - b.ancho || a.i - b.i).map((c) => c.renglones);
 }
 
 const redondear = (v) => Math.round(v * 10000) / 10000;
 
 function armado(ctx, c) {
-  const b = bloque(ctx, c.nombre, c.n10);
-  const arriba = c.caja.y + (c.caja.alto - b.alto) / 2;
+  const b = bloque(ctx, c.nombre, c.n10, c.caja.ancho);
+  let arriba = c.caja.y + (c.caja.alto - b.alto) / 2;
+  let dibujoY = c.dibujo ? c.dibujo.y : 0;
+  if (c.dibujo && !ctx.horizontal) {
+    // Vertical: dibujo y texto son un solo bloque, centrado en el alto.
+    const sobra = ctx.alto - 2 * MARGEN_MM - c.dibujo.alto - b.alto;
+    const aire = Math.max(SEPARACION_MM, Math.min(SEPARACION_VERTICAL_MAX_MM, sobra / 3));
+    dibujoY = MARGEN_MM + (sobra - aire) / 2;
+    arriba = dibujoY + c.dibujo.alto + aire;
+  }
   const derecha = c.caja.x + c.caja.ancho;
   const renglones = b.renglones.map((r) => {
     const cuerpo = r.c10 / 10;
@@ -413,12 +476,13 @@ function armado(ctx, c) {
     }
     salida.base_y = redondear(arriba + r.base);
     salida.ancho = redondear(r.m.avance * r.esc);
-    if (r.tipo === 'dato') {
-      salida.relleno = r.dato.relleno;
+    if (r.tipo !== 'nombre') {
+      // El relleno del dato, si va en este renglón ('ninguno' si va en el de abajo).
+      salida.relleno = r.tipo === 'dato' && r.dato.abajo ? 'ninguno' : r.dato.relleno;
       salida.puntos = 0;
-      if (r.dato.relleno === 'puntos') {
-        // Puntos hasta el final del renglón: tantos como entren después de un espacio.
-        const desde = c.caja.x - r.m.izq * r.esc + (r.m.avance + ctx.espacio[0]) * r.esc;
+      if (salida.relleno === 'puntos') {
+        // Puntos hasta el final: después del texto y un espacio, o de lado a lado.
+        const desde = r.tipo === 'relleno' ? c.caja.x : c.caja.x + (r.m.avance + ctx.espacio[0] - r.m.izq) * r.esc;
         const paso = ctx.punto[0] * r.esc;
         const ultimo = Math.max(ctx.punto[0], ctx.punto[3]) * r.esc;
         let n = Math.floor((derecha - desde - ultimo) / paso + EPS) + 1;
@@ -437,13 +501,61 @@ function armado(ctx, c) {
     ancho_mm: ctx.ancho,
     alto_mm: ctx.alto,
     dibujo: c.dibujo ? {
-      x: redondear(c.dibujo.x), y: redondear(c.dibujo.y), ancho: redondear(c.dibujo.ancho), alto: redondear(c.dibujo.alto),
+      x: redondear(c.dibujo.x), y: redondear(dibujoY), ancho: redondear(c.dibujo.ancho), alto: redondear(c.dibujo.alto),
     } : null,
     renglones,
   };
 }
 
-const noEntra = (motivo, extra = {}) => ({ entra: false, motor: MOTOR_SELLOS, motivo, salidas: [], ...extra });
+const noEntra = (motivo, extra = {}) => ({ entra: false, motor: MOTOR_SELLOS, motivo, salidas: [], combinacion: null, ...extra });
+
+// --- Las salidas cuando no entra ---------------------------------------------------
+
+/** Lo que se le puede ofrecer al cliente cuando el sello no entra, en este orden. */
+export const SALIDAS = Object.freeze(['aparato_901', 'horizontal', 'minusculas', 'sin_enter', 'sin_dibujo']);
+
+/** El mismo pedido (lo que recibe armarSello) con esas salidas aplicadas. */
+export function aplicarSalidas(pedido, salidas) {
+  const p = { ...pedido };
+  for (const s of salidas) {
+    if (s === 'aparato_901') p.aparato = '901';
+    else if (s === 'horizontal') p.orientacion = 'horizontal';
+    else if (s === 'minusculas') p.nombre = enMinusculas(p.nombre);
+    else if (s === 'sin_enter') p.nombre = renglonesEscritos(p.nombre).join(' ');
+    else if (s === 'sin_dibujo') p.dibujo = null;
+    else throw fallo('LLAMADA_MAL', `aplicarSalidas: la salida "${s}" no existe`);
+  }
+  return p;
+}
+
+// Las salidas que por sí solas lo hacen entrar. Si no hay ninguna, la combinación más
+// corta que sí (a igual cantidad, la primera según el orden de SALIDAS). Todo probado.
+function buscarSalidas(p) {
+  const sirve = {
+    aparato_901: String(p.aparato) === '910',
+    horizontal: p.orientacion === 'vertical',
+    minusculas: enMinusculas(p.nombre) !== String(p.nombre ?? ''),
+    sin_enter: renglonesEscritos(p.nombre).length > 1,
+    sin_dibujo: !!p.dibujo,
+  };
+  const posibles = SALIDAS.filter((s) => sirve[s]);
+  const entraCon = (lista) => armar(aplicarSalidas(p, lista), false).entra;
+  const salidas = posibles.filter((s) => entraCon([s]));
+  if (salidas.length) return { salidas, combinacion: null };
+  const buscar = (desde, faltan, elegidas) => {
+    if (!faltan) return entraCon(elegidas) ? elegidas : null;
+    for (let i = desde; i <= posibles.length - faltan; i++) {
+      const r = buscar(i + 1, faltan - 1, [...elegidas, posibles[i]]);
+      if (r) return r;
+    }
+    return null;
+  };
+  for (let n = 2; n <= posibles.length; n++) {
+    const combinacion = buscar(0, n, []);
+    if (combinacion) return { salidas, combinacion };
+  }
+  return { salidas, combinacion: null };
+}
 
 /**
  * Arma un sello.
@@ -459,12 +571,15 @@ const noEntra = (motivo, extra = {}) => ({ entra: false, motor: MOTOR_SELLOS, mo
  *
  * @returns Si entra: `{ entra:true, motor, aparato, orientacion, ancho_mm, alto_mm, dibujo, renglones }`,
  *   con `dibujo` = `{x, y, ancho, alto}` o null y cada renglón
- *   `{ tipo:'nombre'|'dato', texto, cuerpo_pt, x, base_y, ancho, relleno?, puntos?, puntos_x? }`
- *   (`x`, `base_y`: dónde arranca la primera letra, sobre la línea de base).
- *   Si no entra: `{ entra:false, motor, motivo, salidas, ... }` con `motivo` =
+ *   `{ tipo:'nombre'|'dato'|'relleno', texto, cuerpo_pt, x, base_y, ancho, relleno?, puntos?, puntos_x? }`
+ *   (`x`, `base_y`: dónde arranca la primera letra, sobre la línea de base). El tipo
+ *   'relleno' (con `texto` vacío) es el renglón propio de los puntos o el espacio en
+ *   blanco del dato de arriba, cuando no quedan ESPACIO_PARA_ESCRIBIR_MM a su lado.
+ *   Si no entra: `{ entra:false, motor, motivo, salidas, combinacion, ... }` con `motivo` =
  *   'sin_nombre' | 'letra_que_falta' (+ `faltan`) | 'datos_de_mas' | 'no_entra' (+ `falla`:
- *   'ancho' | 'alto' | 'dibujo') y `salidas` = las de ['aparato_901', 'minusculas',
- *   'sin_dibujo'] que por sí solas lo hacen entrar.
+ *   'ancho' | 'alto' | 'dibujo'), `salidas` = las de SALIDAS que por sí solas lo hacen
+ *   entrar y, si ninguna alcanza, `combinacion` = la lista más corta de salidas que
+ *   juntas sí (o null). Se aplican con aplicarSalidas(p, lista).
  *   Lanza un Error sólo si la llamada está mal hecha (aparato u orientación que no existen...).
  */
 export function armarSello(p) {
@@ -503,6 +618,7 @@ function armar(p, conSalidas) {
     upm: p.tipografia.unidadesPorEm,
     de,
     min10: Math.max(1, Math.ceil(letraMin * 10 - EPS)),
+    comoda10: Math.max(Math.ceil(letraMin * 10 - EPS), LETRA_COMODA_PT * 10),
     dibujoMin100: Math.ceil(dibujoMin * 100 - EPS),
     proporcion,
     datos: [],
@@ -510,16 +626,7 @@ function armar(p, conSalidas) {
     punto: de(46),
   };
 
-  // Las salidas se prueban de a una, sobre el mismo pedido.
-  const salidas = () => {
-    if (!conSalidas) return [];
-    const lista = [];
-    if (aparato === '910' && armar({ ...p, aparato: '901' }, false).entra) lista.push('aparato_901');
-    const minusculas = enMinusculas(String(p.nombre ?? ''));
-    if (minusculas !== String(p.nombre ?? '') && armar({ ...p, nombre: minusculas }, false).entra) lista.push('minusculas');
-    if (p.dibujo && armar({ ...p, dibujo: null }, false).entra) lista.push('sin_dibujo');
-    return lista;
-  };
+  const salidas = () => (conSalidas ? buscarSalidas(p) : {});
 
   const escritos = renglonesEscritos(p.nombre);
   if (!escritos.length) return noEntra('sin_nombre');
@@ -533,31 +640,30 @@ function armar(p, conSalidas) {
   }
   for (const d of datos) {
     d.m = medirRenglon(de, d.texto, faltan);
-    // Con puntos o en blanco tiene que quedar lugar para PUNTOS_MINIMOS puntos.
-    d.derConReserva = d.relleno !== 'ninguno' && ctx.espacio && ctx.punto
-      ? d.m.avance + ctx.espacio[0] + (PUNTOS_MINIMOS - 1) * ctx.punto[0] + Math.max(ctx.punto[0], ctx.punto[3])
-      : d.m.der;
+  }
+
+  // El nombre: 1 o 2 renglones. Con Enter, se corta en el Enter (si hay más de uno, se
+  // agrupan en dos). Sin Enter, se prueba entero y todos los cortes entre palabras.
+  const candidatos = escritos.length > 1
+    ? cortes(ctx, escritos, faltan)
+    : [[medirRenglon(de, escritos[0], faltan)], ...cortes(ctx, escritos[0].split(' '), faltan)];
+  if (faltan.length) return noEntra('letra_que_falta', { faltan });
+
+  // El relleno va al lado del texto si, a la letra mínima y con el dibujo más chico, queda
+  // el lugar para escribir. Si no, en un renglón propio.
+  const anchoMayor = ctx.ancho - 2 * MARGEN_MM
+    - (horizontal && proporcion ? medidasDelDibujo(proporcion, ctx.dibujoMin100)[0] + SEPARACION_MM : 0);
+  for (const d of datos) {
+    d.abajo = d.relleno !== 'ninguno' && anchoConRelleno(ctx, d, ctx.min10) > anchoMayor + EPS;
   }
   ctx.datos = datos;
 
-  // El nombre: 1 o 2 renglones. Con Enter, se corta en el Enter (si hay más de uno,
-  // se agrupan en dos). Sin Enter, se prueba entero y cortado entre palabras.
-  const candidatos = [];
-  if (escritos.length >= RENGLONES_NOMBRE) {
-    candidatos.push(escritos.length === 2
-      ? escritos.map((t) => medirRenglon(de, t, faltan))
-      : mejorCorte(ctx, escritos, faltan));
-  } else {
-    candidatos.push([medirRenglon(de, escritos[0], faltan)]);
-    const palabras = escritos[0].split(' ');
-    if (palabras.length >= 2) candidatos.push(mejorCorte(ctx, palabras, faltan));
-  }
-  if (faltan.length) return noEntra('letra_que_falta', { faltan });
+  if (datos.length > medida.datos) return noEntra('datos_de_mas', { admite: medida.datos, ...salidas() });
 
-  if (datos.length > medida.datos) return noEntra('datos_de_mas', { admite: medida.datos, salidas: salidas() });
-
-  // Gana el dibujo más grande; a igual dibujo, la letra más grande; a igual letra,
-  // menos renglones.
+  // Gana la letra más grande hasta LETRA_COMODA_PT; a igual letra, el dibujo más
+  // grande; después la letra más grande a secas, y después menos renglones.
+  const comoda = (c) => Math.min(c.n10, ctx.comoda10);
+  const leGana = (a, b) => (comoda(a) !== comoda(b) ? comoda(a) > comoda(b) : a.l100 !== b.l100 ? a.l100 > b.l100 : a.n10 > b.n10);
   let mejor = null;
   let falla = null;
   for (const nombre of candidatos) {
@@ -568,9 +674,9 @@ function armar(p, conSalidas) {
       if (!falla || peso[c.falla] > peso[falla]) falla = c.falla;
       continue;
     }
-    if (!mejor || c.l100 > mejor.l100 || (c.l100 === mejor.l100 && c.n10 > mejor.n10)) mejor = c;
+    if (!mejor || leGana(c, mejor)) mejor = c;
   }
-  if (!mejor) return noEntra('no_entra', { falla, salidas: salidas() });
+  if (!mejor) return noEntra('no_entra', { falla, ...salidas() });
   return armado(ctx, mejor);
 }
 
@@ -605,6 +711,7 @@ export function diferenciasDeResuelto(armadoAhora, resuelto) {
   } else {
     a.renglones.forEach((r, i) => {
       const v = resuelto.renglones[i] || {};
+      if (v.tipo !== r.tipo) dif.push(`renglón ${i + 1}: el cliente vio otra cosa ahí (${v.tipo}) y ahora va ${r.tipo}`);
       if (String(v.texto) !== r.texto) dif.push(`renglón ${i + 1}: el cliente vio «${v.texto}» y ahora sale «${r.texto}»`);
       if (Math.round(Number(v.cuerpo_pt) * 10) !== Math.round(r.cuerpo_pt * 10)) dif.push(`renglón ${i + 1}: el cliente lo vio a ${v.cuerpo_pt} pt y ahora sale a ${r.cuerpo_pt} pt`);
       if (Number(v.puntos || 0) !== r.puntos) dif.push(`renglón ${i + 1}: el cliente vio ${v.puntos || 0} puntos y ahora salen ${r.puntos}`);

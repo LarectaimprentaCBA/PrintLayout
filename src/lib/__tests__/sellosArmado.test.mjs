@@ -42,7 +42,7 @@ let semilla = 17;
 const azar = () => { semilla = (Math.imul(semilla, 1664525) + 1013904223) >>> 0; return semilla / 4294967296; };
 const uno = (l) => l[Math.floor(azar() * l.length)];
 const PALABRAS = ['Ana', 'Juan', 'MARÍA', 'José', 'Ñandú', 'VALENTINA', 'de', 'los', 'Ángeles', 'Pérez', 'Wilhelmina', 'Etchegaray', 'Jorgelina', 'Lu', 'ÁGATA'];
-const DATOS = [HOJA, { texto: 'Grado', relleno: 'blanco' }, { texto: '2do B', relleno: 'ninguno' }, { texto: 'Mat.', relleno: 'puntos' }];
+const DATOS = [HOJA, { texto: 'Grado', relleno: 'blanco' }, { texto: '2do B', relleno: 'ninguno' }, { texto: 'Mat.', relleno: 'puntos' }, { texto: 'Grado y división', relleno: 'puntos' }];
 function pedidoAlAzar() {
   const [aparato, orientacion] = uno(FORMATOS);
   const n = 1 + Math.floor(azar() * 4);
@@ -125,12 +125,12 @@ console.log('C. El dibujo');
   let r = armar({ nombre: 'Ana', dibujo: Q.Q25 });
   ok(r.entra && r.dibujo.alto === 14 && r.dibujo.ancho === 14 && r.dibujo.x === M && r.dibujo.y === M, 'horizontal: a la izquierda y a todo el alto');
   r = armar({ nombre: 'Ana', dibujo: Q.Q25, orientacion: 'vertical' });
-  ok(r.entra && r.ancho_mm === 15 && r.alto_mm === 36 && r.dibujo.ancho === 14 && r.dibujo.y === M, 'vertical: arriba y a todo el ancho');
+  ok(r.entra && r.ancho_mm === 15 && r.alto_mm === 36 && r.dibujo.ancho === 14 && r.dibujo.x === M, 'vertical: a todo el ancho');
   ok(r.renglones[0].base_y > r.dibujo.y + r.dibujo.alto, 'vertical: el texto va abajo del dibujo');
   ok(armar({ nombre: 'Ana' }).dibujo === null, 'sin dibujo, toda el área es para el texto');
 
   // Propiedades sobre 3.000 pedidos al azar.
-  const mal = { proporcion: 0, minimo: 0, fuera: 0, pisa: 0, noPleno: 0, achicadoDeMas: 0 }; let conDibujo = 0; let achicados = 0;
+  const mal = { proporcion: 0, minimo: 0, fuera: 0, pisa: 0, noPleno: 0, achicadoDeMas: 0, noCentrado: 0, aireDesparejo: 0 }; let conDibujo = 0; let conAire = 0; let achicados = 0; let frenados = 0;
   for (let i = 0; i < 3000; i++) {
     const p = pedidoAlAzar(); const a = R.armarSello(p);
     if (!a.entra) continue;
@@ -146,26 +146,51 @@ console.log('C. El dibujo');
     if (d.x < M - 1e-6 || d.y < M - 1e-6 || d.x + d.ancho > a.ancho_mm - M + 1e-4 || d.y + d.alto > a.alto_mm - M + 1e-4) mal.fuera += 1;
     const horiz = a.orientacion === 'horizontal';
     if (cajas.some((c) => (horiz ? c.x0 < d.x + d.ancho + S - 0.002 : c.y0 < d.y + d.alto + S - 0.002))) mal.pisa += 1;
+    if (!horiz) {
+      // Vertical: dibujo y texto, un solo bloque centrado. El último renglón en blanco cuenta.
+      const ult = a.renglones[a.renglones.length - 1];
+      const abajo = Math.max(...cajas.filter((c) => c.y1 > 0).map((c) => c.y1), ult.base_y);
+      const textoArriba = Math.min(...cajas.filter((c) => c.y1 > 0).map((c) => c.y0));
+      const lados = [d.y - M, a.alto_mm - M - abajo]; const aire = textoArriba - d.y - d.alto;
+      if (Math.abs(lados[0] - lados[1]) > 0.06) mal.noCentrado += 1;
+      const sobra = lados[0] + lados[1] + aire;
+      if (aire > S + 0.1) conAire += 1;
+      if (Math.abs(aire - Math.max(S, Math.min(R.SEPARACION_VERTICAL_MAX_MM, sobra / 3))) > 0.1) mal.aireDesparejo += 1;
+    }
     const pleno = horiz ? a.alto_mm - 2 * M : a.ancho_mm - 2 * M;
     if (pleno - (horiz ? d.alto : d.ancho) > 0.02) {
       achicados += 1;
-      // Achicado: con un poco más de dibujo, el texto ya no entraría ni a la mínima. Se
-      // comprueba pidiendo que ese tamaño más grande sea el mínimo permitido.
-      const lado = Math.max(d.ancho, d.alto) + 0.02;
-      if (R.armarSello({ ...p, config: { letra_min_pt: 8, dibujo_min_mm: lado } }).entra) mal.noPleno += 1;
-      // Y sin fiarse de las reglas: el texto llena de punta a punta el lugar que dejó.
-      if (!horiz && a.alto_mm - M - (d.y + d.alto + S) - (Math.max(...cajas.map((c) => c.y1)) - Math.min(...cajas.map((c) => c.y0))) > 0.12) mal.achicadoDeMas += 1;
-      if (horiz && !p.datos.length && a.ancho_mm - M - (d.x + d.ancho + S) - Math.max(...a.renglones.map((l) => l.ancho)) > 0.3) mal.achicadoDeMas += 1;
+      // Achicado: con un poco más de dibujo, el nombre saldría más chico (o no entraría).
+      const con = (lado) => R.armarSello({ ...p, config: { letra_min_pt: 8, dibujo_min_mm: lado } });
+      const lado = Math.max(d.ancho, d.alto); const letra = (x) => Math.min(12, x.renglones[0].cuerpo_pt);
+      // (`con` sube el mínimo del dibujo: sólo compara si los rellenos quedan en el mismo renglón.)
+      const bajos = (x) => x.renglones.filter((l) => l.tipo === 'relleno').length;
+      const mas = con(lado + 0.02);
+      if (mas.entra && bajos(mas) === bajos(a) && letra(mas) >= letra(a)) mal.noPleno += 1;
+      // Y cede hasta el 70 % del más grande posible (se busca probando mínimos).
+      if (/\n/.test(p.nombre) || !/ /.test(p.nombre)) {
+        let si = lado; let no = 40;
+        while (no - si > 0.005) { const m = (si + no) / 2; const x = con(m); if (x.entra && bajos(x) === bajos(a)) si = m; else no = m; }
+        if (lado < 0.7 * si - 0.03) mal.achicadoDeMas += 1;
+        if (letra(a) < 12 && lado > 0.7 * si + 0.03 && lado > 7.03) frenados += 1;
+      }
     }
   }
   ok(conDibujo > 500 && achicados > 100, `casos con dibujo ${conDibujo}, achicados ${achicados}`);
-  for (const [k, m] of Object.entries({ proporcion: 'mantiene su proporción', minimo: 'nunca baja de 7 mm de lado mayor', fuera: 'dibujo y tinta siempre dentro del margen', pisa: 'el texto no pisa el dibujo', noPleno: 'si está achicado, es lo justo para que entre el texto', achicadoDeMas: 'y el texto llena el lugar que dejó' })) ok(mal[k] === 0, `${m} (${mal[k]} mal)`);
+  for (const [k, m] of Object.entries({ proporcion: 'mantiene su proporción', minimo: 'nunca baja de 7 mm de lado mayor', fuera: 'dibujo y tinta siempre dentro del margen', pisa: 'el texto no pisa el dibujo', noPleno: 'si está achicado, es lo justo: con más dibujo el nombre saldría más chico', achicadoDeMas: 'no se achica a menos del 70 % del más grande posible', noCentrado: 'vertical: el conjunto queda centrado en el alto', aireDesparejo: 'vertical: entre dibujo y texto, un tercio de lo que sobra, de 0,8 a 2 mm' })) ok(mal[k] === 0, `${m} (${mal[k]} mal)`);
 
   for (const q of ['Q05', 'Q08', 'Q10', 'Q12', 'Q33', 'Q64']) {
     const a = R.armarSello({ aparato: '910', orientacion: 'horizontal', nombre: 'Mariano', dibujo: Q[q], tipografia: TIP['comic-neue-negrita'] });
     const anchoAPleno = 11 * Q[q].ancho / Q[q].alto;
     ok(a.entra && a.dibujo.alto < 11 && a.dibujo.ancho < anchoAPleno && a.renglones[0].cuerpo_pt >= 8, `${q} (ancho) en el 910: se achica y deja escribir`);
   }
+  ok(conAire > 50, `y hay casos con aire de sobra (${conAire})`);
+  ok(frenados > 0, `cuando achicar más no agranda la letra, no se achica (${frenados} casos)`);
+  const panda = (mas) => R.armarSello({ aparato: '901', orientacion: 'horizontal', nombre: 'Lucía Páez', dibujo: Q.Q05, tipografia: TIP['arimo-negrita'], ...mas });
+  ok(panda().renglones[0].cuerpo_pt >= 12 && panda().dibujo.ancho > 20, 'el dibujo cede lugar: el nombre llega a 12 pt y el dibujo sigue grande');
+  const v59 = (m) => R.armarSello({ aparato: '910', orientacion: 'vertical', nombre: 'Mariano', dibujo: Q.Q59, tipografia: TIP['comic-neue-negrita'], config: { dibujo_min_mm: m } }).entra;
+  const h05 = (m) => R.armarSello({ aparato: '910', orientacion: 'horizontal', nombre: 'Mariano', dibujo: Q.Q05, tipografia: TIP['comic-neue-negrita'], config: { dibujo_min_mm: m } }).entra;
+  ok(v59(21.24) && !v59(21.26) && h05(13.24) && !h05(13.26), 'lo más grande que puede llegar a ser: 21,24 mm (Q59 vertical) y 13,24 mm (Q05), medidos a mano');
   const justo = { aparato: '910', nombre: 'WILHELMINA', dibujo: Q.Q25, tipografia: TIP['arimo-negrita'] };
   const no = armar(justo);
   ok(!no.entra && no.falla === 'dibujo', 'si ni con el dibujo a 7 mm entra, es "no entra"');
@@ -181,7 +206,7 @@ console.log('D. Nombre y datos');
   ok(igual(textos(armar({ nombre: ' Juan   Cruz \n\n Pérez ' })), ['Juan Cruz', 'Pérez']), 'limpia espacios de más y Enter vacíos');
   ok(armar({ nombre: 'a\nb\nc\nd' }).renglones.length === 2, 'nunca más de 2 renglones de nombre');
 
-  const mal = { minima: 0, datosMayores: 0, datosDistintos: 0, izquierda: 0, centrado: 0, masGrande: 0, puntos: 0, faltanPuntos: 0, seTocan: 0 };
+  const mal = { minima: 0, datosMayores: 0, datosDistintos: 0, izquierda: 0, centrado: 0, masGrande: 0, puntos: 0, faltanPuntos: 0, seTocan: 0, sinLugar: 0, abajoDeGusto: 0, corte: 0 }; const vistosAbajo = { horizontal: 0, vertical: 0 }; let alLado = 0;
   for (let i = 0; i < 2500; i++) {
     const p = pedidoAlAzar(); const a = R.armarSello(p);
     if (!a.entra) continue;
@@ -190,24 +215,57 @@ console.log('D. Nombre y datos');
     const der = a.ancho_mm - M;
     const f = FK[idDe(p.tipografia)];
     const n = a.renglones.filter((l) => l.tipo === 'nombre'); const d = a.renglones.filter((l) => l.tipo === 'dato');
+    // El lugar para escribir: 6 mm al lado del texto o, si no se puede, un renglón propio de lado a lado.
+    const espera = [];
+    for (const x of p.datos) {
+      const i = espera.length; const l = a.renglones[n.length + i]; espera.push(x.texto);
+      if (x.relleno === 'ninguno') continue;
+      const libreCon = (pt, desde) => der - desde - tinta(f, x.texto, 0, 0, pt).x1;
+      const sig = a.renglones[n.length + i + 1];
+      if (sig && sig.tipo === 'relleno') {
+        espera.push(''); vistosAbajo[a.orientacion] += 1;
+        if (l.relleno !== 'ninguno' || l.puntos || sig.relleno !== x.relleno || sig.base_y - l.base_y < 3.19 || (x.relleno === 'puntos' && Math.abs(sig.puntos_x - izq) > 0.001)) mal.sinLugar += 1;
+        const menorDibujo = a.dibujo && horiz ? 7 * Math.min(1, p.dibujo.ancho / p.dibujo.alto) + R.SEPARACION_MM : 0;
+        if (libreCon(8, M + menorDibujo) > 6.05) mal.abajoDeGusto += 1;
+      } else { alLado += 1; if (l.relleno !== x.relleno || der - tinta(f, x.texto, l.x, 0, l.cuerpo_pt).x1 < 5.99) mal.sinLugar += 1; }
+    }
+    if (!igual(espera, a.renglones.slice(n.length).map((l) => l.texto))) mal.sinLugar += 1;
+    // El corte del nombre es el mejor: ninguno escrito a mano con Enter da un sello mejor.
+    const pal = p.nombre.split(' ');
+    if (!/\n/.test(p.nombre) && pal.length > 2) for (let k = 1; k < pal.length; k++) {
+      const b = R.armarSello({ ...p, nombre: pal.slice(0, k).join(' ') + '\n' + pal.slice(k).join(' ') });
+      if (!b.entra) continue;
+      const v = (x) => { const t = x.renglones[0].cuerpo_pt; return [Math.min(12, t), x.dibujo ? Math.max(x.dibujo.ancho, x.dibujo.alto) : 0, t]; };
+      const [vb, va] = [v(b), v(a)]; const j = vb.findIndex((x, q) => x !== va[q]);
+      if (j >= 0 && vb[j] > va[j]) mal.corte += 1;
+    }
     if (a.renglones.some((l) => l.cuerpo_pt < 8)) mal.minima += 1;
-    if (d.length && (d[0].cuerpo_pt > n[0].cuerpo_pt || (n[0].cuerpo_pt > 10.7 && d[0].cuerpo_pt >= n[0].cuerpo_pt))) mal.datosMayores += 1;
+    if (d.length && (d[0].cuerpo_pt > n[0].cuerpo_pt || d[0].cuerpo_pt > Math.max(8, n[0].cuerpo_pt * 0.75) + 1e-6 || (n[0].cuerpo_pt > 10.7 && d[0].cuerpo_pt >= n[0].cuerpo_pt))) mal.datosMayores += 1;
     if (d.some((l) => l.cuerpo_pt !== d[0].cuerpo_pt)) mal.datosDistintos += 1;
     if (d.some((l) => Math.abs(l.x - izq) > 0.35)) mal.izquierda += 1;
     if (n.some((l) => { const t = tinta(f, l.texto, l.x, l.base_y, l.cuerpo_pt); return Math.abs((Math.min(l.x, t.x0) + Math.max(l.x + l.ancho, t.x1)) / 2 - (izq + der) / 2) > 0.03; })) mal.centrado += 1;
-    for (const l of d) {
+    for (const l of a.renglones.slice(n.length)) {
       if (l.relleno !== 'puntos') { if (l.puntos) mal.puntos += 1; continue; }
       const paso = f.glyphForCodePoint(46).advanceWidth / f.unitsPerEm * l.cuerpo_pt * R.PT_A_MM;
       const fin = l.puntos_x + l.puntos * paso;
       if (l.puntos < 3 || fin > der + 0.05) mal.puntos += 1;
       if (der - fin > paso + 0.05) mal.faltanPuntos += 1;
     }
-    const c = a.renglones.map((l) => tinta(f, l.texto, l.x, l.base_y, l.cuerpo_pt));
+    const c = a.renglones.map((l) => (l.tipo === 'relleno' ? tinta(f, '.', izq, l.base_y, l.cuerpo_pt) : tinta(f, l.texto, l.x, l.base_y, l.cuerpo_pt)));
     if (c.some((x, j) => j && x.y0 < c[j - 1].y1)) mal.seTocan += 1;
     // El nombre no puede ir más grande: con la mínima un poco por encima, mismo dibujo, no entra.
     if (!a.dibujo && !d.length && R.armarSello({ ...p, config: { letra_min_pt: n[0].cuerpo_pt + 0.1, dibujo_min_mm: 7 } }).entra) mal.masGrande += 1;
   }
-  for (const [k, m] of Object.entries({ minima: 'ningún renglón por debajo de 8 pt', datosMayores: 'los datos van más chicos que el nombre (iguales sólo cerca del mínimo)', datosDistintos: 'todos los datos del mismo cuerpo', izquierda: 'datos a la izquierda', centrado: 'nombre centrado', masGrande: 'el nombre va lo más grande que entra', puntos: 'puntos: 3 o más, sin pasarse, y sólo si se piden', faltanPuntos: 'los puntos llegan al final del renglón', seTocan: 'la tinta de un renglón no toca la del otro' })) ok(mal[k] === 0, `${m} (${mal[k]} mal)`);
+  for (const [k, m] of Object.entries({ minima: 'ningún renglón por debajo de 8 pt', datosMayores: 'los datos van más chicos que el nombre (iguales sólo cerca del mínimo)', datosDistintos: 'todos los datos del mismo cuerpo', izquierda: 'datos a la izquierda', centrado: 'nombre centrado', masGrande: 'el nombre va lo más grande que entra', puntos: 'puntos: 3 o más, sin pasarse, y sólo si se piden', faltanPuntos: 'los puntos llegan al final del renglón', seTocan: 'la tinta de un renglón no toca la del otro', sinLugar: 'con puntos o en blanco quedan 6 mm al lado del texto, o un renglón propio de lado a lado', abajoDeGusto: 'el renglón propio se usa sólo si al lado no quedan 6 mm', corte: 'ningún otro corte del nombre da un sello mejor' })) ok(mal[k] === 0, `${m} (${mal[k]} mal)`);
+  ok(alLado > 200 && vistosAbajo.horizontal > 5 && vistosAbajo.vertical > 100, `rellenos al lado ${alLado}, en renglón propio ${JSON.stringify(vistosAbajo)}`);
+  ok(R.ESPACIO_PARA_ESCRIBIR_MM === 6, 'el lugar para escribir, 6 mm');
+  const v901 = (datos) => armar({ orientacion: 'vertical', nombre: 'Rosa', dibujo: Q.Q64, datos }).renglones.map((l) => [l.tipo, l.texto, l.relleno]);
+  ok(igual(v901([{ texto: 'Hoja N°', relleno: 'puntos' }, { texto: 'Mat.', relleno: 'blanco' }]).slice(1), [['dato', 'Hoja N°', 'ninguno'], ['relleno', '', 'puntos'], ['dato', 'Mat.', 'blanco']]), 'vertical: "Hoja N°" baja los puntos a su renglón y "Mat." los deja al lado');
+  const rosa = armar({ orientacion: 'vertical', nombre: 'Rosa', tipografia: TIP.chewy, dibujo: Q.Q64, datos: TRES });
+  ok(rosa.renglones[0].cuerpo_pt > 20 && rosa.renglones[1].cuerpo_pt < 10 && rosa.renglones.length === 4, 'para dejar los 6 mm se achica el dato, no el nombre');
+  const paz = armar({ nombre: 'Juan Ignacio Paz', tipografia: TIP.chewy });
+  ok(paz.renglones[0].cuerpo_pt === 19.7 && paz.renglones[0].texto === 'Juan Ignacio', '"Juan Ignacio Paz" en el 901, Chewy: 19,7 pt (antes 18,4)');
+  ok(igual(textos(armar({ nombre: 'Juan\nIgnacio Paz', tipografia: TIP.chewy })), ['Juan', 'Ignacio Paz']), 'pero si el cliente cortó en otro lado, se respeta');
   ok(armar({ nombre: 'Ana', datos: [{ texto: 'Grado', relleno: 'blanco' }] }).renglones[1].puntos === 0, '"blanco" deja el lugar sin puntos');
   ok(armar({ nombre: 'Ana', datos: [{ texto: '  ', relleno: 'puntos' }] }).renglones.length === 1, 'un dato vacío no ocupa renglón');
   ok(igual(armar({ nombre: 'Ana', datos: TRES }).renglones.slice(1).map((l) => l.texto), ['Grado', 'Mat.', 'Hoja']), 'tres datos en el 901, en orden');
@@ -217,12 +275,19 @@ console.log('D. Nombre y datos');
 console.log('E. No entra');
 {
   const v = (p) => R.armarSello({ aparato: '910', orientacion: 'vertical', tipografia: TIP['comic-neue-negrita'], ...p });
-  ok(igual(v({ nombre: 'MARIANO' }).salidas, ['aparato_901', 'minusculas']), 'MARIANO en el 910 vertical: sirven el 901 y las minúsculas');
+  ok(igual(v({ nombre: 'MARIANO' }).salidas, ['aparato_901', 'horizontal', 'minusculas']), 'MARIANO en el 910 vertical: sirven el 901, el horizontal y las minúsculas');
+  ok(igual(v({ nombre: 'Ana\nMaría\nde los Ángeles', orientacion: 'horizontal', aparato: '901', tipografia: TIP['arimo-negrita'], config: { letra_min_pt: 15 } }).salidas, ['sin_enter']), 'si lo que sobra es el Enter del cliente, se ofrece sacarlo');
   const sd = armar({ aparato: '910', nombre: 'WILHELMINA', dibujo: Q.Q25, tipografia: TIP['arimo-negrita'] });
-  ok(igual(sd.salidas, ['aparato_901', 'minusculas', 'sin_dibujo']), 'WILHELMINA con dibujo en el 910: sirve cualquiera de las tres salidas');
-  ok(v({ nombre: 'MAXIMILIANO FERNÁNDEZ ETCHEGARAY' }).salidas.length === 0, 'si nada alcanza, no ofrece nada');
+  ok(igual(sd.salidas, ['aparato_901', 'minusculas', 'sin_dibujo']) && sd.combinacion === null, 'WILHELMINA con dibujo en el 910: sirve cualquiera de las tres salidas');
+  {
+    const p = { aparato: '910', orientacion: 'vertical', tipografia: TIP['comic-neue-negrita'], nombre: 'MAXIMILIANO FERNÁNDEZ ETCHEGARAY' }; const a = R.armarSello(p);
+    ok(a.salidas.length === 0 && a.combinacion?.length >= 2 && R.armarSello(R.aplicarSalidas(p, a.combinacion)).entra, `si ninguna alcanza sola, la combinación (${a.combinacion})`);
+    const nada = R.armarSello({ ...p, nombre: 'MAXIMILIANOFERNÁNDEZETCHEGARAYWILHELMINA' });
+    ok(!nada.entra && nada.salidas.length === 0 && nada.combinacion === null, 'y si no hay forma, no ofrece nada');
+    ok(lanza(() => R.aplicarSalidas(p, ['magia']))?.codigo === 'LLAMADA_MAL', 'una salida que no existe es un error');
+  }
   ok(igual(armar({ aparato: '910', nombre: 'Ana', datos: TRES }).salidas, ['aparato_901']) && armar({ aparato: '910', nombre: 'Ana', datos: TRES }).motivo === 'datos_de_mas', 'tres datos en el 910: datos de más, sirve el 901');
-  let mal = 0; let vistos = 0; let faltan = 0;
+  let mal = 0; let vistos = 0; let faltan = 0; let combis = 0; let combiMal = 0; let sinCamino = 0;
   for (let i = 0; i < 4000; i++) {
     const p = pedidoAlAzar(); if (azar() < 0.3) p.nombre = p.nombre.toUpperCase();
     const a = R.armarSello(p); if (a.entra) continue;
@@ -230,8 +295,16 @@ console.log('E. No entra');
     const prueba = {
       aparato_901: p.aparato === '910' ? { ...p, aparato: '901' } : null,
       minusculas: R.enMinusculas(p.nombre) !== p.nombre ? { ...p, nombre: R.enMinusculas(p.nombre) } : null,
+      horizontal: p.orientacion === 'vertical' ? { ...p, orientacion: 'horizontal' } : null,
+      sin_enter: /\n/.test(p.nombre) ? { ...p, nombre: p.nombre.replace(/\n/g, ' ') } : null,
       sin_dibujo: p.dibujo ? { ...p, dibujo: null } : null,
     };
+    if (!a.salidas.length) {
+      // Todas las combinaciones, a mano: la ofrecida entra y no hay ninguna más corta.
+      const pos = Object.keys(prueba).filter((k) => prueba[k]); let menor = 99;
+      for (let b = 1; b < 1 << pos.length; b++) { const l = pos.filter((_, i) => b & (1 << i)); if (l.length < menor && R.armarSello(R.aplicarSalidas(p, l)).entra) menor = l.length; }
+      if (a.combinacion) { combis += 1; if (a.combinacion.length !== menor || !R.armarSello(R.aplicarSalidas(p, a.combinacion)).entra) combiMal += 1; } else { sinCamino += 1; if (menor < 99) combiMal += 1; }
+    } else if (a.combinacion !== null) combiMal += 1;
     for (const [k, q] of Object.entries(prueba)) {
       const sirve = !!q && R.armarSello(q).entra;
       if (a.salidas.includes(k) && !sirve) mal += 1;
@@ -240,6 +313,7 @@ console.log('E. No entra');
   }
   ok(vistos > 500 && mal === 0, `ninguna salida ofrecida falla (${vistos} sellos que no entran, ${mal} mal)`);
   ok(faltan === 0, `y no se calla ninguna que sirva (${faltan})`);
+  ok(combis > 20 && combiMal === 0, `la combinación ofrecida es la más corta y entra (${combis} combinaciones, ${sinCamino} sin camino, ${combiMal} mal)`);
   const raro = armar({ nombre: 'Zoé 😀 Ж' });
   ok(raro.motivo === 'letra_que_falta' && raro.faltan.includes('😀') && !raro.faltan.includes('é'), 'dice qué letra le falta a la tipografía');
   ok(armar({ nombre: ' \n ' }).motivo === 'sin_nombre', 'sin nombre');
@@ -248,6 +322,8 @@ console.log('E. No entra');
   ok(lanza(() => armar({ nombre: 'Ana', datos: [{ texto: 'x', relleno: 'rayas' }] }))?.codigo === 'LLAMADA_MAL', 'relleno que no existe');
   ok(lanza(() => R.armarSello({ aparato: '901', orientacion: 'horizontal', nombre: 'Ana' }))?.codigo === 'TIPOGRAFIA_ILEGIBLE', 'sin tipografía');
   ok(R.enMinusculas("MARÍA-JOSÉ D'ANGELO ÑANDÚ") === "María-José D'Angelo Ñandú" && R.enMayusculas('ñandú') === 'ÑANDÚ', 'minúsculas = primera letra en mayúscula');
+  const m = { 'MARÍA DE LOS ÁNGELES': 'María de los Ángeles', 'DE LA CRUZ': 'De la Cruz', 'JUAN Y ANA DEL VALLE': 'Juan y Ana del Valle', 'ROSA\nDE LAS NIEVES': 'Rosa\nde las Nieves', 'LAURA DELIA YAÑEZ LASTRA': 'Laura Delia Yañez Lastra', '  LA PAZ': '  La Paz' };
+  for (const [k, w] of Object.entries(m)) ok(R.enMinusculas(k) === w && R.enMinusculas(w) === w, `${JSON.stringify(k)} → ${JSON.stringify(R.enMinusculas(k))}`);
 }
 
 console.log('F. Lo que se guarda y cómo se compara');
@@ -259,6 +335,11 @@ console.log('F. Lo que se guarda y cómo se compara');
   const otro = (f) => { const c = JSON.parse(JSON.stringify(g)); f(c); return R.diferenciasDeResuelto(a, c).length; };
   ok(otro((c) => { c.renglones[0].cuerpo_pt -= 0.1; }) === 1, 'una décima de punto de diferencia se nota');
   ok(otro((c) => { c.renglones[0].texto = 'Jvan'; }) === 1 && otro((c) => { c.renglones.pop(); }) === 1, 'otro texto u otra cantidad de renglones');
+  {
+    const pv = { nombre: 'Rosa', orientacion: 'vertical', datos: [HOJA] }; const av = armar(pv); const gv = R.resueltoDe(av);
+    ok(igual(gv.renglones.map((l) => l.tipo), ['nombre', 'dato', 'relleno']) && gv.renglones[2].puntos > 5 && !R.diferenciasDeResuelto(av, gv).length, 'resuelto dice que los puntos van en su renglón');
+    ok(R.diferenciasDeResuelto(av, { ...gv, renglones: gv.renglones.slice(0, 2) }).length > 0, 'y si el cliente los vio al lado, se nota');
+  }
   ok(otro((c) => { c.dibujo_mm = null; }) === 1 && otro((c) => { c.dibujo_mm[0] += 0.01; }) === 1, 'sin dibujo o de otra medida');
   ok(otro((c) => { c.motor = 2; }) === 1 && otro((c) => { c.renglones[a.renglones.length - 1].puntos -= 1; }) === 1, 'otras reglas u otros puntos');
   ok(R.diferenciasDeResuelto(a, null).length === 1 && R.diferenciasDeResuelto(armar({ nombre: '' }), g).length === 1, 'sin lo que vio el cliente, o si ya no entra: también es diferencia');

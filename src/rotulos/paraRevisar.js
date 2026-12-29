@@ -6,6 +6,8 @@
 //   tipo       'recuadro' (placa pintada) | 'libre' (zona libre) | 'suave' (todo
 //              el rótulo) | 'nada' (franja por defecto) | 'mano' (puesto a mano)
 //              | 'cambio' (el dibujo cambió donde iba el nombre y quedó el de antes)
+//              | 'distinto' (al medir el catálogo, el guardado no es el que
+//              encuentra el buscador: no se sabe si lo ajustó el operador)
 //   confianza  'alta' | 'media' | 'baja'
 //   visto      el operador ya lo miró (lo aceptó o lo corrigió)
 //   marcaCambiada   al medir el catálogo, a este tamaño se le puso una marca
@@ -20,7 +22,7 @@ const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' 
 // ¿Este tamaño está en la lista "Para revisar"?
 export function estaPendiente(d) {
   if (!d || d.visto) return false;
-  return d.confianza === 'baja' || d.tipo === 'nada' || d.tipo === 'cambio' || !!d.marcaCambiada;
+  return d.confianza === 'baja' || d.tipo === 'nada' || d.tipo === 'cambio' || d.tipo === 'distinto' || !!d.marcaCambiada;
 }
 
 // Por qué está en la lista, en palabras. `incluye` = la marca de ese tamaño.
@@ -28,6 +30,7 @@ export function motivosDe(d, incluye) {
   if (!d) return [];
   const out = [];
   if (d.tipo === 'cambio') out.push('El dibujo cambió donde iba el nombre y quedó el recuadro de antes.');
+  else if (d.tipo === 'distinto') out.push('El recuadro guardado no coincide con lo que encuentra el buscador. Si lo acomodaste vos, está bien así.');
   else if (d.tipo === 'nada') out.push('No encontré lugar para el nombre: quedó en la franja de siempre.');
   else if (d.confianza === 'baja') out.push('El lugar que encontré para el nombre es chico.');
   if (d.marcaCambiada) {
@@ -51,7 +54,7 @@ export function pendientes(models) {
       const incluye = incluyeRecuadroDe(m, key);
       out.push({
         id: m.id, nombre: m.nombre, key, tamano: NOMBRE_TAMANO[key],
-        motivos: motivosDe(s.deteccion, incluye),
+        motivos: motivosDe(s.deteccion, incluye), marcaCambiada: !!s.deteccion.marcaCambiada,
         textBox: s.textBox, arteFile: s.arteFile, ext: s.ext || 'png', incluye,
       });
     }
@@ -72,6 +75,43 @@ export function sinMedir(models) {
   return out;
 }
 
+// ¿Falta terminar la medición del primer arranque? `intentados` = "id/tamaño" que
+// ya se probaron y no se pudieron leer. Mientras falte no se puede cargar una
+// carpeta: sin medir, el reparto de marcas por tamaño no se haría.
+export function faltaMedir(models, intentados = new Set()) {
+  return sinMedir(models).some((x) => !intentados.has(`${x.id}/${x.key}`));
+}
+
+// Aviso de las marcas que el programa cambió solo: las que siguen sin mirar y no
+// se avisaron todavía. `avisadas` = las claves "id/tamaño" ya avisadas.
+// → null | { claves, titulo, renglones: ['Grande: 15, 23', …] }
+export function avisoDeMarcas(models, avisadas = []) {
+  const ya = new Set(avisadas);
+  const nuevas = pendientes(models).filter((p) => p.marcaCambiada && !ya.has(`${p.id}/${p.key}`));
+  if (nuevas.length === 0) return null;
+  const renglones = CLAVES_MARCA.map((k) => {
+    const suyas = nuevas.filter((p) => p.key === k);
+    return suyas.length ? `${NOMBRE_TAMANO[k][0].toUpperCase()}${NOMBRE_TAMANO[k].slice(1)}: ${suyas.map((p) => p.nombre).join(', ')}` : null;
+  }).filter(Boolean);
+  const n = nuevas.length;
+  return {
+    claves: nuevas.map((p) => `${p.id}/${p.key}`),
+    titulo: `${n === 1 ? 'Cambié 1 marca' : `Cambié ${n} marcas`} de «el arte ya trae el recuadro»: en ${n === 1 ? 'este tamaño' : 'estos tamaños'} no encontré la placa y ahora el recuadro lo dibuja el programa.`,
+    renglones,
+  };
+}
+
+// Deshacer una marca que el programa cambió solo: vuelve la de antes. Si ese
+// tamaño tenía otro motivo para mirarlo, sigue en la lista.
+export function deshacerMarca(model, key) {
+  const d = model?.sizes?.[key]?.deteccion;
+  if (!d?.marcaCambiada) return null;
+  return {
+    id: model.id,
+    sizes: { [key]: { arteIncluyeRecuadro: !incluyeRecuadroDe(model, key), deteccion: { tipo: d.tipo, confianza: d.confianza, visto: !!d.visto } } },
+  };
+}
+
 // ¿Dos recuadros son el mismo? (con 0,35 mm de tolerancia y el mismo giro)
 export function mismaCaja(a, b, tol = 0.35) {
   if (!a || !b) return false;
@@ -87,7 +127,9 @@ export function mismaCaja(a, b, tol = 0.35) {
 // → { id, sizes: { <tamaño>: { deteccion, arteIncluyeRecuadro? } } } o null
 //
 // - El recuadro guardado es el que encuentra el buscador → es suyo: se anota con
-//   su confianza. Si es otro, lo puso el operador a mano → ya está visto.
+//   su confianza. Si es otro, no se puede saber si lo ajustó el operador o si
+//   una versión de antes lo detectó distinto → 'distinto', para mirarlo una vez.
+//   (Lo que se acomode a mano de ahora en más queda como 'mano' y visto.)
 // - La marca por tamaño. La del modelo salió de la mayoría de sus tamaños; si
 //   hoy esa mayoría da lo mismo que tiene guardado, la marca es del buscador y
 //   se reparte por tamaño: en un modelo que dice "sí", el tamaño donde no se
@@ -112,7 +154,7 @@ export function anotarMedida(model, medidas) {
 
   for (const k of aMedir) {
     const m = medidas[k];
-    if (!suya(k)) { sizes[k] = { deteccion: { tipo: 'mano', confianza: 'alta', visto: true } }; continue; }
+    if (!suya(k)) { sizes[k] = { deteccion: { tipo: 'distinto', confianza: m.confianza || 'baja', visto: false } }; continue; }
     const deteccion = { tipo: m.tipo || 'nada', confianza: m.confianza || 'baja', visto: false };
     const entrada = { deteccion };
     if (repartir && segun[k] !== !!model.arteIncluyeRecuadro) { entrada.arteIncluyeRecuadro = segun[k]; deteccion.marcaCambiada = true; }

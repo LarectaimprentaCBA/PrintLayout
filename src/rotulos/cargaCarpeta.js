@@ -90,9 +90,16 @@ export function faltaElegir(slot) {
   return !!slot && !!slot.anterior && slot.duda && !slot.eleccion && !slot.aMano;
 }
 
+// Se tomó como el mismo modelo solo por el NÚMERO (el dibujo no lo confirma): la
+// pantalla pregunta. Vale también después de contestar que no, para poder volver.
+export function preguntaSiEsElMismo(item) {
+  return !!(item.porNumero || item.unido);
+}
+
 // Por qué hay que mirar este modelo (lista vacía = quedó listo).
 export function motivosDe(item) {
   const motivos = [];
+  if (preguntaSiEsElMismo(item) && !item.respondido) motivos.push(`ya hay un modelo «${item.numero}» cargado: ¿es el mismo?`);
   const quedan = item.quedan || [];
   for (const k of CLAVES_TAMANO) {
     const s = item.slots?.[k];
@@ -147,6 +154,7 @@ export function resumenLote(items) {
     total: items.length, listos: 0, revisar: 0, fuera: 0, yaCargados: 0, girados: [], conSangrado: 0,
     porElegir: 0, // tamaños donde el dibujo cambió bajo el recuadro de antes y falta elegir
     renombrados: [], // [{ de, a }] modelos ya cargados que pasan a llamarse con otro número
+    porNumero: [], // números tomados como el mismo modelo solo por el número
     quedan: 0, // tamaños que no vienen en la carpeta y quedan como estaban
   };
   for (const it of items) {
@@ -159,6 +167,7 @@ export function resumenLote(items) {
     if (!it.incluir) continue;
     r.porElegir += slots.filter((s) => faltaElegir(s) && s.cambioDeDibujo).length;
     r.quedan += (it.quedan || []).length;
+    if (it.porNumero) r.porNumero.push(it.numero);
     if (cambiaDeNombre(it)) r.renombrados.push({ de: String(it.nombreAnterior), a: it.numero });
   }
   return r;
@@ -169,7 +178,10 @@ export function resumenLote(items) {
 export function lineasDeLoQueCambia(r) {
   const out = [];
   if (r.yaCargados > 0) {
-    out.push(`${r.yaCargados === 1 ? '1 modelo ya estaba cargado' : `${r.yaCargados} modelos ya estaban cargados`} (mismo dibujo). Se ${r.yaCargados === 1 ? 'le' : 'les'} cambia SOLO el dibujo: el recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban. Antes se guarda una copia.`);
+    out.push(`${r.yaCargados === 1 ? '1 modelo ya estaba cargado' : `${r.yaCargados} modelos ya estaban cargados`} (${r.porNumero.length ? 'mismo dibujo o mismo número' : 'mismo dibujo'}). Se ${r.yaCargados === 1 ? 'le' : 'les'} cambia SOLO el dibujo: el recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban. Antes se guarda una copia.`);
+  }
+  if (r.porNumero.length > 0) {
+    out.push(`${r.porNumero.length === 1 ? `El ${r.porNumero[0]} se toma` : `${r.porNumero.join(', ')} se toman`} como el modelo que ya está cargado con ese número, aunque no pude confirmarlo por el dibujo. Si alguno es otro, decilo en su tarjeta.`);
   }
   if (r.porElegir > 0) {
     out.push(`En ${r.porElegir === 1 ? '1 tamaño' : `${r.porElegir} tamaños`} el dibujo cambió justo donde iba el nombre: ahí se ven los dos recuadros (el de antes en azul, el que encontré ahora en verde) y elegís cuál queda. Si no elegís, queda el de antes.`);
@@ -185,6 +197,23 @@ export function lineasDeLoQueCambia(r) {
 export function sinParDe(items, modelosCargados = []) {
   const usados = new Set(items.map((i) => i.idExistente).filter(Boolean));
   return modelosCargados.filter((m) => !usados.has(m.id)).map((m) => ({ id: m.id, nombre: m.nombre }));
+}
+
+// Los números que quedarían repetidos en el catálogo si se guarda así: los que
+// entran, más los ya cargados que se quedan. → ['24', '30']
+export function numerosRepetidos(items, modelosCargados = [], borrarLosDemas = false) {
+  const entran = items.filter((i) => i.incluir && CLAVES_TAMANO.some((k) => i.slots?.[k]));
+  const cambian = new Set(entran.map((i) => i.idExistente).filter(Boolean));
+  const deLaCarpeta = new Set(items.map((i) => i.idExistente).filter(Boolean));
+  const quedan = modelosCargados.filter((m) => !cambian.has(m.id) && (!borrarLosDemas || deLaCarpeta.has(m.id)));
+  const nuevos = new Set(entran.map((i) => String(i.numero).trim()));
+  const cuenta = new Map();
+  for (const n of [...entran.map((i) => i.numero), ...quedan.map((m) => m.nombre)]) {
+    const k = String(n).trim();
+    cuenta.set(k, (cuenta.get(k) || 0) + 1);
+  }
+  // Se nombran los de esta carpeta (un repetido de antes que no viene acá no es de esta carga).
+  return [...nuevos].filter((n) => cuenta.get(n) > 1).sort((a, b) => Number(a) - Number(b));
 }
 
 // Elegir, en un tamaño, entre el recuadro de antes y el detectado. → item nuevo.
@@ -222,7 +251,32 @@ export function separarDelCargado(item) {
     if (!s) continue;
     slots[k] = { ...s, anterior: null, cambio: null, cambioDeDibujo: false, duda: false, eleccion: null, aMano: false, textBox: s.detectado.textBox, incluye: !!s.detectado.incluye };
   }
-  return { ...item, slots, idExistente: null, nombreAnterior: null, quedan: [], marcasQueQuedan: {}, revisado: false };
+  return {
+    ...item, slots, idExistente: null, nombreAnterior: null, quedan: [], marcasQueQuedan: {}, revisado: false, porNumero: false,
+    // El que se unió por el número recuerda cómo estaba, para poder volver al "sí".
+    ...(item.porNumero ? { unido: { ...item, respondido: true }, respondido: true } : {}),
+  };
+}
+
+// "¿Es el mismo modelo?" → sí / no. Vuelve a unir el que se había separado.
+export function contestarSiEsElMismo(item, si) {
+  if (si) return item.unido ? { ...item.unido, incluir: item.incluir } : { ...item, respondido: true };
+  return item.idExistente ? separarDelCargado(item) : { ...item, respondido: true };
+}
+
+// Los que el dibujo no emparejó (vino sin el grande, o el dibujo es otro) pero ya
+// hay un modelo con ese número: se toman como el mismo, y la pantalla pregunta.
+// → Map(numero → id). `usados` = ids ya emparejados por el dibujo.
+export function emparejarPorNumero(items, modelosCargados, usados) {
+  const out = new Map();
+  const tomados = new Set(usados);
+  for (const it of items) {
+    const m = modelosCargados.find((x) => !tomados.has(x.id) && String(x.nombre).trim() === String(it.numero).trim());
+    if (!m || !CLAVES_TAMANO.some((k) => it.slots[k])) continue;
+    out.set(it.numero, m.id);
+    tomados.add(m.id);
+  }
+  return out;
 }
 
 // Lee y prepara cada imagen de la carpeta. `listado` = lo que devolvió
@@ -292,6 +346,9 @@ export async function analizarCarpeta({ api, listado, modelosCargados = [], prep
   }
   const pares = emparejarModelos(viejos, items.filter((i) => i.firma).map((i) => ({ numero: i.numero, firma: i.firma })));
 
+  const porNumero = emparejarPorNumero(items.filter((i) => !pares.has(i.numero)), modelosCargados, pares.values());
+  for (const [numero, id] of porNumero) pares.set(numero, id);
+
   // Los que ya estaban: conservan recuadro, marca y los tamaños que no vinieron.
   const porId = new Map(modelosCargados.map((m) => [m.id, m]));
   total += pares.size;
@@ -303,6 +360,8 @@ export async function analizarCarpeta({ api, listado, modelosCargados = [], prep
     onProgreso?.(hecho, total, `Mirando si el recuadro del modelo ${m.nombre} sigue en su lugar…`);
     it.idExistente = id;
     it.nombreAnterior = m.nombre;
+    it.porNumero = porNumero.has(it.numero);
+    it.thumbAnterior = m.thumb || null;
     for (const key of CLAVES_TAMANO) {
       const viejo = m.sizes?.[key];
       const slot = it.slots[key];
@@ -409,6 +468,8 @@ export async function guardarLote({ api, items, modelosCargados = [], borrarLosD
         };
         if (!thumb) thumb = s.thumb || null;
       }
+      // Si el grande no vino y el modelo ya lo tenía, la miniatura sigue siendo la suya.
+      if (!it.slots.grande && it.idExistente && (it.quedan || []).includes('grande') && it.thumbAnterior) thumb = it.thumbAnterior;
       const r = await api.modelSave({
         id: it.idExistente || undefined,
         nombre: it.numero,

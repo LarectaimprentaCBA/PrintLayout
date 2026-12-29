@@ -66,7 +66,7 @@ function useArtes(api, pedidos) {
 
 const ANCHO = { grande: 250, intermedio: 250, chico: 250 };
 
-export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar, onVolver }) {
+export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar, onDeshacerMarca, onVolver }) {
   const lista = pendientes(models);
   const fechaDe = new Map((models || []).map((m) => [m.id, m.updatedAt || '']));
   const clave = (p) => `${p.id}/${p.arteFile}/${fechaDe.get(p.id)}`;
@@ -108,6 +108,13 @@ export function RotulosParaRevisar({ api, models, ocupado, onCorregir, onAceptar
               <div className="text-[10px] leading-snug text-ink-500">
                 Recuadro de {mm(p.textBox.w)} × {mm(p.textBox.h)} mm · {p.incluye ? 'el arte ya trae el recuadro' : 'el recuadro lo dibuja el programa'}
               </div>
+              {p.marcaCambiada && (
+                <button type="button" data-accion="deshacer-marca" disabled={ocupado} onClick={() => onDeshacerMarca(p)}
+                  title={p.incluye ? 'Volver a que el recuadro lo dibuje el programa' : 'Volver a marcar que el arte de este tamaño ya trae el recuadro: el programa no lo dibuja'}
+                  className="self-start text-[11px] text-accent-200 underline-offset-2 hover:underline disabled:opacity-40">
+                  Deshacer este cambio de marca
+                </button>
+              )}
               <div className="mt-auto flex gap-1.5">
                 <button type="button" data-accion="corregir" disabled={ocupado} onClick={() => onCorregir(p)}
                   className="rounded border border-ink-700 px-2 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
@@ -218,7 +225,7 @@ export function RotulosRespaldos({ api, models, respaldos, traer, ocupado, onRes
           </button>
         </div>
         <p className="mt-1.5 text-[11px] leading-snug text-ink-300">
-          Cada vez que “Cargar carpeta” cambia o borra modelos, antes guarda acá una copia de los que había.
+          Cada vez que “Cargar carpeta” cambia o borra modelos, antes guarda acá una copia de los que había. Las “copias de la lista” se guardan antes de que el programa cambie una marca o un recuadro: no tienen los dibujos.
           “Restaurar todo” deja el catálogo como estaba ese día (y antes guarda una copia del de hoy, así que se puede volver).
           “Traer solo los recuadros” deja los dibujos de hoy y vuelve a poner el recuadro del nombre de ese día en los tamaños que elijas.
         </p>
@@ -235,6 +242,7 @@ export function RotulosRespaldos({ api, models, respaldos, traer, ocupado, onRes
                 <div className="text-sm text-ink-100">{fechaDeRespaldo(r.fecha)}</div>
                 <div className="text-[11px] text-ink-400">
                   {r.modelos === null ? 'No se puede leer (le falta la lista de modelos)' : `${r.modelos} ${r.modelos === 1 ? 'modelo' : 'modelos'}`}
+                  {r.soloLista && <span className="text-sky-300"> · copia de la lista (sin dibujos)</span>}
                   <span className="text-ink-600"> · {r.nombre}</span>
                 </div>
               </div>
@@ -242,9 +250,9 @@ export function RotulosRespaldos({ api, models, respaldos, traer, ocupado, onRes
                 className="rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
                 Traer solo los recuadros…
               </button>
-              <button type="button" data-accion="restaurar-todo" disabled={ocupado || r.modelos === null} onClick={() => onRestaurar(r)}
+              <button type="button" data-accion="restaurar-todo" disabled={ocupado || !r.modelos} onClick={() => onRestaurar(r)}
                 className="rounded border border-amber-600/60 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
-                Restaurar todo…
+                {r.soloLista ? 'Restaurar recuadros y marcas…' : 'Restaurar todo…'}
               </button>
             </li>
           ))}

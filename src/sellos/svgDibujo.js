@@ -8,7 +8,8 @@
 // Un sello es de un solo color, así que todo lo pintado sale en negro. Lo que no se
 // puede llevar a un sello se rechaza con un Error que trae `codigo` DIBUJO_NO_SIRVE
 // y una frase para mostrar (imágenes adentro, texto sin convertir a curvas,
-// degradados, recortes, partes pintadas de blanco). Un archivo que no es un SVG
+// degradados, recortes, partes pintadas de blanco, trazos que se salen de la caja,
+// estilos que no se saben leer). Un archivo que no es un SVG
 // sano da DIBUJO_ILEGIBLE.
 
 const PX_POR_PULGADA = 96;
@@ -72,24 +73,114 @@ function medida(valor) {
   return { numero: Number(m[1]), mm: Number(m[1]) * MM_POR_UNIDAD[unidad], unidad };
 }
 
-const NOMBRES_DE_COLOR = { black: [0, 0, 0], white: [255, 255, 255] };
-// → 'nada' | 'blanco' | 'negro' | 'color' | 'raro' (degradados y demás)
-function tipoDeColor(valor) {
-  const v = String(valor ?? '').trim().toLowerCase();
-  if (v === 'none' || v === 'transparent') return 'nada';
-  if (v.startsWith('url(')) return 'raro';
-  let rgb = NOMBRES_DE_COLOR[v] || null;
+// Los colores con nombre, separados por cómo quedan en un sello.
+const CLAROS = new Set(('white aliceblue antiquewhite azure beige bisque blanchedalmond cornsilk floralwhite ghostwhite '
+  + 'honeydew ivory lavender lavenderblush lemonchiffon lightcyan lightgoldenrodyellow lightyellow linen mintcream '
+  + 'mistyrose moccasin oldlace papayawhip seashell snow whitesmoke').split(' '));
+const OSCUROS = new Set(('aqua aquamarine blue blueviolet brown burlywood cadetblue chartreuse chocolate coral '
+  + 'cornflowerblue crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta '
+  + 'darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey '
+  + 'darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick forestgreen fuchsia gainsboro '
+  + 'gold goldenrod gray green greenyellow grey hotpink indianred indigo khaki lawngreen lightblue lightcoral lightgray '
+  + 'lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue '
+  + 'lime limegreen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue '
+  + 'mediumspringgreen mediumturquoise mediumvioletred midnightblue navajowhite navy olive olivedrab orange orangered '
+  + 'orchid palegoldenrod palegreen paleturquoise palevioletred peachpuff peru pink plum powderblue purple rebeccapurple '
+  + 'red rosybrown royalblue saddlebrown salmon sandybrown seagreen sienna silver skyblue slateblue slategray slategrey '
+  + 'springgreen steelblue tan teal thistle tomato turquoise violet wheat yellow yellowgreen').split(' '));
+
+// Un número suelto o en porcentaje → 0 a 1 (con `tope` = lo que vale 1 sin el %).
+function fraccion(t, tope = 1) {
+  const m = /^([-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?)(%?)$/i.exec(String(t).trim());
+  if (!m) return null;
+  return Math.min(1, Math.max(0, m[2] ? Number(m[1]) / 100 : Number(m[1]) / tope));
+}
+
+// Un color escrito con números → [rojo, verde, azul, opacidad] de 0 a 1; null si no se entiende.
+function leerColor(v) {
   let m;
-  if (!rgb && (m = /^#([0-9a-f]{3})$/.exec(v))) rgb = [...m[1]].map((c) => parseInt(c + c, 16));
-  if (!rgb && (m = /^#([0-9a-f]{6})$/.exec(v))) rgb = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
-  if (!rgb && (m = /^rgb\(([^)]*)\)$/.exec(v))) {
-    const partes = m[1].split(/[\s,]+/).filter(Boolean);
-    if (partes.length >= 3) rgb = partes.slice(0, 3).map((p) => (p.endsWith('%') ? Number(p.slice(0, -1)) * 2.55 : Number(p)));
+  if ((m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(v))) {
+    const h = m[1].length < 6 ? [...m[1]].map((c) => c + c).join('') : m[1];
+    const c = [0, 2, 4, 6].map((i) => (i < h.length ? parseInt(h.slice(i, i + 2), 16) / 255 : 1));
+    return c;
   }
-  if (!rgb) return 'color'; // un nombre de color cualquiera: va a negro
-  const luz = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  if (!(m = /^(rgb|hsl)a?\(([^()]*)\)$/.exec(v))) return null;
+  const p = m[2].split(/[\s,/]+/).filter(Boolean);
+  if (p.length !== 3 && p.length !== 4) return null;
+  const opacidad = p.length === 4 ? fraccion(p[3]) : 1;
+  let rgb;
+  if (m[1] === 'rgb') rgb = p.slice(0, 3).map((x) => fraccion(x, 255));
+  else {
+    const tono = /^([-+]?[\d.]+)(deg)?$/.exec(p[0]);
+    const [s, l] = [fraccion(p[1], 100), fraccion(p[2], 100)];
+    if (!tono || s === null || l === null) return null;
+    const f = (n) => { const k = (((n + Number(tono[1]) / 30) % 12) + 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    rgb = [f(0), f(8), f(4)];
+  }
+  return [...rgb, opacidad].some((x) => x === null || !Number.isFinite(x)) ? null : [...rgb, opacidad];
+}
+
+// Cómo queda un color en el sello, con la opacidad que le toca:
+// → 'nada' | 'blanco' | 'negro' | 'color' | 'raro' (degradados) | 'tenue' (casi transparente)
+function tipoDeColor(valor, opacidad, colorActual) {
+  let v = String(valor ?? '').trim().toLowerCase().replace(/\s*icc-color\([^)]*\)$/, '');
+  if (v === 'currentcolor') v = String(colorActual ?? 'black').trim().toLowerCase();
+  if (v === 'none' || v === 'transparent' || opacidad <= 0) return 'nada';
+  if (v.startsWith('url(')) return 'raro';
+  let color = null;
+  if (v === 'black') color = [0, 0, 0, 1];
+  else if (CLAROS.has(v)) return 'blanco';
+  else if (OSCUROS.has(v)) color = [0.4, 0.4, 0.4, 1];
+  else color = leerColor(v);
+  if (!color) throw noSirve(`usa un color que no se entiende ("${v.slice(0, 40)}")`);
+  const visible = color[3] * opacidad;
+  if (visible <= 0) return 'nada';
+  const luz = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
   if (luz >= 0.9) return 'blanco';
-  return luz <= 0.02 ? 'negro' : 'color';
+  if (visible * (1 - luz) <= 0.1) return 'tenue';
+  return luz <= 0.02 && visible === 1 ? 'negro' : 'color';
+}
+
+// --- Estilos (CSS) ------------------------------------------------------------------
+
+function declaraciones(texto) {
+  const out = [];
+  for (const par of texto.split(';')) {
+    const j = par.indexOf(':');
+    if (j < 1) continue;
+    const valor = par.slice(j + 1).trim();
+    out.push({ prop: par.slice(0, j).trim().toLowerCase(), valor: valor.replace(/\s*!\s*important$/i, ''), importante: /!\s*important$/i.test(valor) });
+  }
+  return out;
+}
+
+// Lo que un estilo puede cambiar del dibujo. Una regla que no toca nada de esto da igual.
+const IMPORTAN = /^(fill|stroke|opacity|display|visibility|color$|clip|mask|filter|transform|d$|r$|r[xy]$|c[xy]$|[xy]$|width$|height$)/;
+
+// Las reglas de un <style>, con a qué se aplican: etiqueta, .clase, #id o juntas
+// ("path.st0"). Lo que no se sabe leer y cambiaría el dibujo se rechaza.
+function leerCss(css) {
+  const reglas = [];
+  let limpio = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@(charset|namespace)[^;]*;/gi, '').replace(/@font-face\s*\{[^}]*\}/gi, '');
+  if (/@/.test(limpio.replace(/"[^"]*"|'[^']*'/g, ''))) throw noSirve('usa estilos que no se pueden leer (reglas "@"): hay que exportarlo con el color en cada trazo');
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(limpio))) {
+    const props = declaraciones(m[2]);
+    if (!props.some((p) => IMPORTAN.test(p.prop))) continue;
+    for (const crudo of m[1].split(',')) {
+      const sel = crudo.trim();
+      const s = /^(\*|[a-zA-Z][\w-]*)?((?:[.#][\w-]+)*)$/.exec(sel);
+      if (!s || !sel) throw noSirve(`usa un estilo que no se puede leer ("${sel.slice(0, 40)}"): hay que exportarlo con el color en cada trazo`);
+      const partes = s[2].match(/[.#][\w-]+/g) || [];
+      const etiqueta = s[1] && s[1] !== '*' ? s[1].toLowerCase() : null;
+      const ids = partes.filter((p) => p[0] === '#').map((p) => p.slice(1));
+      const clases = partes.filter((p) => p[0] === '.').map((p) => p.slice(1));
+      reglas.push({ etiqueta, ids, clases, peso: ids.length * 1e6 + clases.length * 1e3 + (etiqueta ? 1 : 0), props });
+    }
+  }
+  // De la que menos pesa a la que más; a igual peso, manda la última (sort es estable).
+  return reglas.sort((a, b) => a.peso - b.peso);
 }
 
 // --- Transformaciones: [a b c d e f] → x' = a·x + c·y + e, y' = b·x + d·y + f ------
@@ -331,9 +422,25 @@ const RECHAZOS = {
   foreignobject: 'trae contenido que no es un dibujo',
   use: 'usa copias de un mismo trazo ("use"): hay que exportarlo con los trazos sueltos',
 };
-const usaRecortes = (a) => ['clip-path', 'mask', 'filter'].some((k) => a[k] && a[k] !== 'none')
-  || /(^|;)\s*(clip-path|mask|filter)\s*:\s*(?!none)/.test(String(a.style || ''));
-const HEREDADOS = ['fill', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'display', 'visibility'];
+const puesto = (v) => v !== undefined && !/^\s*(none|normal|)\s*$/i.test(v);
+const HEREDADOS = ['fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'visibility', 'color'];
+// Lo que se lee de cada etiqueta, venga de un atributo, de un <style> o de style="".
+const SE_LEEN = new Set([...HEREDADOS, 'opacity', 'display', 'clip-path', 'mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end']);
+const DE_FORMA = ['transform', 'd', 'r', 'rx', 'ry', 'cx', 'cy', 'x', 'y', 'width', 'height'];
+
+// La opacidad escrita (número o porcentaje); lo que no se entiende vale 1, como en el navegador.
+const opacidadDe = (v) => (v === undefined ? 1 : fraccion(v) ?? 1);
+
+// Todo lo que hay en los <style>, estén donde estén: valen para el dibujo entero.
+function textoDeEstilos(svg) {
+  let css = ''; let adentro = false;
+  recorrer(svg, {
+    abre(nombre, a, solo) { adentro = nombre.toLowerCase() === 'style' && !solo; },
+    cierra() { adentro = false; },
+    texto(t) { if (adentro) css += `${t}\n`; },
+  });
+  return css;
+}
 
 /**
  * Lee un dibujo SVG.
@@ -345,35 +452,37 @@ const HEREDADOS = ['fill', 'fill-rule', 'stroke', 'stroke-width', 'stroke-lineca
  */
 export function leerDibujoSvg(svg) {
   if (typeof svg !== 'string' || !/<svg[\s>]/i.test(svg)) throw ilegible('el archivo no es un SVG');
-  const clases = {};
+  const reglas = leerCss(textoDeEstilos(svg));
   const pila = []; // { nombre, estilo, matriz, saltea }
   const trazos = [];
   const avisos = new Set();
   let raiz = null;
-  let enEstilo = false;
-  let css = '';
 
-  const estiloDe = (a) => {
+  // El orden de siempre: atributo < <style> (por peso) < style="" < lo marcado !important.
+  const estiloDe = (nombre, a) => {
     const propio = {};
-    for (const c of String(a.class || '').split(/\s+/).filter(Boolean)) Object.assign(propio, clases[c] || {});
-    for (const k of Object.keys(a)) if (HEREDADOS.includes(k) || k === 'opacity') propio[k] = a[k];
-    for (const par of String(a.style || '').split(';')) {
-      const j = par.indexOf(':');
-      if (j > 0) propio[par.slice(0, j).trim().toLowerCase()] = par.slice(j + 1).trim();
+    for (const k of Object.keys(a)) if (SE_LEEN.has(k)) propio[k] = a[k];
+    const suyas = String(a.class || '').split(/\s+/).filter(Boolean);
+    const tocan = reglas.filter((r) => (!r.etiqueta || r.etiqueta === nombre) && r.ids.every((i) => i === a.id) && r.clases.every((c) => suyas.includes(c)));
+    const todas = [...tocan.flatMap((r) => r.props), ...declaraciones(String(a.style || ''))];
+    for (const p of [...todas.filter((x) => !x.importante), ...todas.filter((x) => x.importante)]) {
+      if (nombre !== 'svg' && DE_FORMA.includes(p.prop) && puesto(p.valor)) throw noSirve(`cambia la forma desde un estilo ("${p.prop}"): hay que exportarlo con los trazos sueltos`);
+      propio[p.prop] = p.valor;
     }
     return propio;
   };
 
   recorrer(svg, {
-    texto(t) { if (enEstilo) css += t; },
+    texto() {},
     abre(nombreCrudo, a, solo) {
       const nombre = nombreCrudo.toLowerCase();
       const padre = pila[pila.length - 1];
       const saltea = !!(padre && padre.saltea) || SE_SALTEAN.has(nombre);
-      if (nombre === 'style') { enEstilo = true; css = ''; if (!solo) pila.push({ nombre, saltea: true }); return; }
+      if (nombre === 'style') { if (!solo) pila.push({ nombre, saltea: true }); return; }
       if (!saltea && RECHAZOS[nombre]) throw noSirve(RECHAZOS[nombre]);
-      if (!saltea && usaRecortes(a)) throw noSirve('usa recortes o efectos: hay que exportarlo con los trazos ya recortados');
-      const propio = saltea ? {} : estiloDe(a);
+      const propio = saltea ? {} : estiloDe(nombre, a);
+      if (['clip-path', 'mask', 'filter'].some((k) => puesto(propio[k]))) throw noSirve('usa recortes o efectos: hay que exportarlo con los trazos ya recortados');
+      if (['marker', 'marker-start', 'marker-mid', 'marker-end'].some((k) => puesto(propio[k]))) throw noSirve('usa puntas de flecha o marcas en las líneas: hay que exportarlo con los trazos sueltos');
       const estilo = { ...(padre ? padre.estilo : {}) };
       for (const k of HEREDADOS) if (propio[k] !== undefined && propio[k] !== 'inherit') estilo[k] = propio[k];
       let matriz = padre ? padre.matriz : IDENTIDAD;
@@ -393,6 +502,7 @@ export function leerDibujoSvg(svg) {
         else if (h === null) h = vb ? (w * vb[3]) / vb[2] : w;
         if (!(w > 0) || !(h > 0)) throw ilegible('el dibujo mide cero');
         const caja = vb || [0, 0, w / MM_POR_UNIDAD.px, h / MM_POR_UNIDAD.px];
+        if (a.preserveAspectRatio && !/^\s*xMidYMid(\s+meet)?\s*$/.test(a.preserveAspectRatio) && Math.abs((w / h) / (caja[2] / caja[3]) - 1) > 0.001) throw noSirve('está estirado o corrido dentro de su medida: hay que exportarlo con la medida justa');
         // Como el navegador por defecto: entero, sin deformar y centrado.
         const esc = Math.min(w / caja[2], h / caja[3]);
         matriz = [esc, 0, 0, esc, (w - caja[2] * esc) / 2 - caja[0] * esc, (h - caja[3] * esc) / 2 - caja[1] * esc];
@@ -401,9 +511,11 @@ export function leerDibujoSvg(svg) {
         throw ilegible('el archivo no empieza con <svg>');
       }
       if (!saltea && a.transform) matriz = por(matriz, leerTransform(a.transform));
-      const nodo = { nombre, estilo, matriz, saltea };
+      const opacidad = (padre ? padre.opacidad ?? 1 : 1) * opacidadDe(propio.opacity);
+      const oculto = !!(padre && padre.oculto) || String(propio.display || '').trim() === 'none';
+      const nodo = { nombre, estilo, matriz, saltea, opacidad, oculto };
 
-      if (!saltea && FIGURAS[nombre] && estilo.display !== 'none' && estilo.visibility !== 'hidden') {
+      if (!saltea && FIGURAS[nombre] && !oculto && !/^\s*(hidden|collapse)\s*$/.test(estilo.visibility || '')) {
         const n = (k) => { const v = medida(a[k]); return v ? v.numero : 0; };
         const pasosCrudos = FIGURAS[nombre](a, n);
         if (pasosCrudos.length) {
@@ -412,18 +524,20 @@ export function leerDibujoSvg(svg) {
             for (let i = 1; i < p.length; i += 2) q.push(...aplicar(matriz, p[i], p[i + 1]));
             return q;
           });
-          const relleno = tipoDeColor(estilo.fill ?? 'black');
-          const linea = tipoDeColor(estilo.stroke ?? 'none');
+          const grosorDeclarado = medida(estilo['stroke-width'] ?? '1');
+          // Una recta no tiene adentro, y una línea de grosor cero no se ve.
+          const relleno = nombre === 'line' ? 'nada' : tipoDeColor(estilo.fill ?? 'black', opacidad * opacidadDe(estilo['fill-opacity']), estilo.color);
+          const linea = grosorDeclarado && !(grosorDeclarado.numero > 0) ? 'nada' : tipoDeColor(estilo.stroke ?? 'none', opacidad * opacidadDe(estilo['stroke-opacity']), estilo.color);
           if (relleno === 'raro' || linea === 'raro') throw noSirve('usa degradados o tramas: un sello es de un solo color');
           if (relleno === 'blanco' || linea === 'blanco') throw noSirve('tiene partes pintadas de blanco: en un sello el blanco no se imprime, hay que restarlas del dibujo');
+          if (relleno === 'tenue' || linea === 'tenue') throw noSirve('tiene partes casi transparentes: en un sello salen en negro lleno o no salen, hay que sacarlas o pintarlas');
+          if (linea !== 'nada' && numeros(estilo['stroke-dasharray']).some((x) => x > 0)) throw noSirve('tiene líneas cortadas (de guiones o puntos): hay que exportarlo con los trazos sueltos');
           if (relleno === 'color' || linea === 'color') avisos.add('Tenía colores: todo pasó a negro.');
-          const abierto = nombre === 'line';
-          if (relleno !== 'nada' && !abierto) {
+          if (relleno !== 'nada') {
             trazos.push({ pasos, pinta: 'relleno', regla: String(estilo['fill-rule'] || '').trim() === 'evenodd' ? 'evenodd' : 'nonzero' });
           }
           if (linea !== 'nada') {
-            const g = medida(estilo['stroke-width'] ?? '1');
-            const grosor = (g ? g.numero : 1) * Math.sqrt(Math.abs(matriz[0] * matriz[3] - matriz[1] * matriz[2]));
+            const grosor = (grosorDeclarado ? grosorDeclarado.numero : 1) * Math.sqrt(Math.abs(matriz[0] * matriz[3] - matriz[1] * matriz[2]));
             if (grosor > 0) {
               trazos.push({
                 pasos,
@@ -440,22 +554,6 @@ export function leerDibujoSvg(svg) {
       if (!solo) pila.push(nodo);
     },
     cierra(nombre) {
-      if (nombre === 'style') {
-        enEstilo = false;
-        const re = /([^{}]+)\{([^}]*)\}/g;
-        let m;
-        while ((m = re.exec(css))) {
-          const props = {};
-          for (const par of m[2].split(';')) {
-            const j = par.indexOf(':');
-            if (j > 0) props[par.slice(0, j).trim().toLowerCase()] = par.slice(j + 1).trim();
-          }
-          for (const sel of m[1].split(',')) {
-            const s = /^\s*\.([\w-]+)\s*$/.exec(sel);
-            if (s) clases[s[1]] = { ...(clases[s[1]] || {}), ...props };
-          }
-        }
-      }
       const tope = pila[pila.length - 1];
       if (!tope || tope.nombre !== nombre) throw ilegible('el archivo no es un SVG bien formado');
       pila.pop();
@@ -463,9 +561,19 @@ export function leerDibujoSvg(svg) {
   });
   if (!raiz) throw ilegible('el archivo no es un SVG');
   if (pila.length) throw ilegible('el archivo está cortado');
-  if (!trazos.length) throw noSirve('no trae ningún trazo para imprimir');
   for (const t of trazos) for (const p of t.pasos) for (let i = 1; i < p.length; i++) if (!Number.isFinite(p[i])) throw ilegible('un trazo del dibujo trae números que no se entienden');
-  return { ancho_mm: raiz.ancho_mm, alto_mm: raiz.alto_mm, trazos, avisos: [...avisos] };
+  // Lo que cae fuera de la caja del dibujo no se ve en el original: si está todo afuera
+  // no se imprime; si asoma, hay que recortarlo antes (en el sello pisaría el nombre).
+  const { ancho_mm: ancho, alto_mm: alto } = raiz;
+  const aire = 0.005 * Math.max(ancho, alto);
+  const visibles = trazos.filter((t) => {
+    const c = cajaDelDibujo({ trazos: [t] });
+    if (c.x1 <= 0 || c.y1 <= 0 || c.x0 >= ancho || c.y0 >= alto) return false;
+    if (c.x0 < -aire || c.y0 < -aire || c.x1 > ancho + aire || c.y1 > alto + aire) throw noSirve('tiene trazos que se salen de la caja del dibujo: hay que recortarlos o agrandar la caja');
+    return true;
+  });
+  if (!visibles.length) throw noSirve('no trae ningún trazo para imprimir');
+  return { ancho_mm: ancho, alto_mm: alto, trazos: visibles, avisos: [...avisos] };
 }
 
 // Menor y mayor valor de una curva (en una coordenada): los extremos y donde se da vuelta.

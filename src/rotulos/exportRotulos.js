@@ -11,15 +11,10 @@ import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, moto
 import { makeCanvasMeasure, renderOverlayPng } from './drawOverlay.js';
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { dibujaRecuadro } from './marcaRecuadro.js';
+import { BLEED_MM, centerCoverRect } from './arteEnElCorte.js';
 import { drawCornerMarks, drawQr } from '../lib/exportPdf.js';
 
 const SIZE_KEYS = ['grande', 'intermedio', 'chico'];
-
-// Sangrado del arte: el arte se imprime 1 mm MÁS GRANDE que el corte por cada
-// lado (grande 62×42, interm 42×22, chico 42×9) y el corte queda adentro. Así
-// la tolerancia normal de registro del plotter cae siempre sobre color y no se
-// ve borde blanco / corte corrido (es lo que hace el flujo histórico de Corel).
-const BLEED_MM = 1;
 
 function dataUrlToBytes(dataUrl) {
   const comma = dataUrl.indexOf(',');
@@ -33,15 +28,6 @@ function dataUrlToBytes(dataUrl) {
 function detectMime(dataUrl, fallback = 'image/png') {
   const m = /^data:([^;]+);/.exec(dataUrl);
   return m ? m[1].toLowerCase() : fallback;
-}
-
-export function centerCoverRect(iw, ih, cellW, cellH) {
-  const cellAr = cellW / cellH;
-  const imgAr = iw / ih;
-  let cw;
-  let ch;
-  if (imgAr > cellAr) { ch = ih; cw = ih * cellAr; } else { cw = iw; ch = iw / cellAr; }
-  return { x: (iw - cw) / 2, y: (ih - ch) / 2, w: cw, h: ch };
 }
 
 // model = { arteIncluyeRecuadro?, sizes:{ grande:{dataUrl,wPx,hPx,textBox,cutMm,arteIncluyeRecuadro?}, ... } }

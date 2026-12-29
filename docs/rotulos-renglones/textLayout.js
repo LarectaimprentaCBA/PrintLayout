@@ -21,6 +21,11 @@ const CUT_MARGIN_MM = 0.5; // margen mínimo entre la letra y el borde del stick
 export const MOTOR_TEXTO = 2;
 export const MAX_RENGLONES = 4;
 export const MODOS_DE_RENGLONES = ['auto', '1', '2', '3', '4'];
+// En automático, los renglones que escribió el cliente se respetan mientras la
+// letra quede de este cuerpo o más: por debajo ya no se lee bien.
+export const LETRA_LEGIBLE_PT = 6;
+// Diferencia con el borde de la etiqueta que no cuenta como pasarse (redondeos).
+const TOLERANCIA_CORTE_MM = 0.05;
 const HUECOS_MAXIMOS = 59; // tope de lugares donde se prueba cortar (textos larguísimos)
 
 // Qué motor pide una receta: 2 solo si lo dice; cualquier otra cosa, el de siempre.
@@ -150,19 +155,66 @@ export function computeLines(text, count, measurePt, motor = 1) {
   return best || [allWords.join(' ')];
 }
 
+// Lo que ocupan los renglones a un cuerpo dado, en mm (alto = renglones × interlínea).
+function medidaDelTexto(lines, fontSizePt, measurePt, lineHeightFactor) {
+  let anchoPt = 0;
+  for (const ln of lines) anchoPt = Math.max(anchoPt, measurePt(ln || '', fontSizePt));
+  return { w: anchoPt / MM_TO_PT, h: (lines.length * fontSizePt * lineHeightFactor) / MM_TO_PT };
+}
+
+// Cuántos mm se pasa del borde de la etiqueta un bloque de w × h centrado en la
+// zona y girado con ella. 0 = queda adentro.
+function pasaDelCorteMm(zone, w, h, cutW, cutH) {
+  const rad = ((zone.rotation || 0) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad)); const s = Math.abs(Math.sin(rad));
+  const hx = (w * c + h * s) / 2; const hy = (w * s + h * c) / 2;
+  const cx = zone.x + zone.w / 2; const cy = zone.y + zone.h / 2;
+  const mm = Math.max(hx - cx, cx + hx - cutW, hy - cy, cy + hy - cutH);
+  return mm > TOLERANCIA_CORTE_MM ? mm : 0;
+}
+
 // Resuelve las líneas + tamaño para UN tamaño de rótulo según el modo.
 //   mode 'auto' → prueba 1 y 2 líneas, se queda con el que da MAYOR fontSize.
 //   mode '1' | '2' → esa cantidad fija.
 // Con `motor` 2 (contrato web §16.2):
-//   mode 'auto' → prueba 1 y 2 como siempre, 3 solo si el cliente escribió al
-//                 menos dos Enter y 4 solo si escribió al menos tres. Gana la
-//                 letra más grande; a igual letra, menos renglones.
+//   mode 'auto', sin Enter → 1 o 2 renglones, gana la letra más grande.
+//   mode 'auto', con Enter → primero todos los renglones escritos (hasta 4); si
+//                 la letra queda en LETRA_LEGIBLE_PT o más y entra en la zona,
+//                 va así. Si no, un renglón menos (juntando en un Enter), y así
+//                 hasta 2. Si ninguno llega, gana la letra más grande, contando
+//                 también 1 renglón.
+//   A igual letra: primero el que entra en la zona, después el que menos se
+//                 pasa, después menos renglones.
 //   mode '1' … '4' → esa cantidad fija.
-// Devuelve { count, lines, fontSizePt }.
+// Devuelve { count, lines, fontSizePt, entra, seSaleMm }:
+//   · entra    → el texto entra en boxWmm × boxHmm (cuando no entra ni a minPt,
+//                sale a minPt y se pasa).
+//   · seSaleMm → cuánto se pasa, en mm: lo que sobra de ancho o de alto, lo que
+//                sea más. 0 si entra.
+// Si además se le pasa `zone` (la zona del nombre, {x,y,w,h,rotation}) con
+// `cutW` y `cutH` (la etiqueta), devuelve también si el texto se corta:
+//   · pasaCorte / pasaCorteMm → se pasa del borde de la etiqueta, y cuánto.
+//     `outlineMm` es el grosor del contorno de la letra, que también ocupa.
 export function resolveSizeLayout({
   text, mode = 'auto', boxWmm, boxHmm,
   minPt = 3, maxPt = 120, lineHeightFactor = 1.15, measurePt, motor = 1,
+  zone = null, cutW, cutH, outlineMm = 0,
 }) {
+  // Le agrega al reparto si entra y si se corta. Entra = entra al cuerpo mínimo
+  // (si no, el ajuste lo deja en el mínimo y desborda).
+  const revisar = (r) => {
+    const minimo = medidaDelTexto(r.lines, minPt, measurePt, lineHeightFactor);
+    const entra = minimo.w * MM_TO_PT <= boxWmm * MM_TO_PT + 1e-6 && minimo.h * MM_TO_PT <= boxHmm * MM_TO_PT + 1e-6;
+    const t = medidaDelTexto(r.lines, r.fontSizePt, measurePt, lineHeightFactor);
+    const out = { ...r, entra, seSaleMm: entra ? 0 : Math.max(0, t.w - boxWmm, t.h - boxHmm) };
+    if (zone && Number.isFinite(cutW) && Number.isFinite(cutH)) {
+      const borde = 2 * Math.max(0, outlineMm || 0);
+      const vacio = r.lines.every((ln) => !ln);
+      out.pasaCorteMm = vacio ? 0 : pasaDelCorteMm(zone, t.w + borde, t.h + borde, cutW, cutH);
+      out.pasaCorte = out.pasaCorteMm > 0;
+    }
+    return out;
+  };
   const fitFor = (lines) => fitTextIntoBox({
     lines, boxWmm, boxHmm, minPt, maxPt, lineHeightFactor, measurePt,
   });
@@ -170,23 +222,29 @@ export function resolveSizeLayout({
   if (motor === MOTOR_TEXTO) {
     const probar = (count) => {
       const lines = computeLines(text, count, measurePt, MOTOR_TEXTO);
-      return { count, lines, fontSizePt: fitFor(lines).fontSizePt };
+      return revisar({ count, lines, fontSizePt: fitFor(lines).fontSizePt });
     };
     const fijo = ['1', '2', '3', '4'].indexOf(mode) + 1;
     if (fijo) return probar(fijo);
-    const escritos = renglonesEscritos(text).length;
-    const cand = [1, 2];
-    if (escritos >= 3) cand.push(3);
-    if (escritos >= 4) cand.push(4);
-    const probados = cand.map(probar);
-    probados.sort((a, b) => (b.fontSizePt - a.fontSizePt) || (a.count - b.count));
+    const escritos = Math.min(MAX_RENGLONES, renglonesEscritos(text).length);
+    const probados = [];
+    for (let n = Math.max(2, escritos); n >= 2; n--) {
+      const r = probar(n);
+      if (escritos >= 2 && r.entra && r.fontSizePt >= LETRA_LEGIBLE_PT) return r;
+      probados.push(r);
+    }
+    probados.push(probar(1));
+    probados.sort((a, b) => (b.fontSizePt - a.fontSizePt)
+      || (Number(b.entra) - Number(a.entra))
+      || (Math.round(a.seSaleMm * 1000) - Math.round(b.seSaleMm * 1000))
+      || (a.count - b.count));
     return probados[0];
   }
 
   if (mode === '1' || mode === '2') {
     const count = mode === '1' ? 1 : 2;
     const lines = computeLines(text, count, measurePt);
-    return { count, lines, fontSizePt: fitFor(lines).fontSizePt };
+    return revisar({ count, lines, fontSizePt: fitFor(lines).fontSizePt });
   }
 
   // auto: candidatos 1 y 2 líneas.
@@ -196,7 +254,7 @@ export function resolveSizeLayout({
   });
   // Mayor fontSize primero; empate → menos líneas.
   cand.sort((a, b) => (b.fontSizePt - a.fontSizePt) || (a.count - b.count));
-  return cand[0];
+  return revisar(cand[0]);
 }
 
 // El recuadro del nombre ocupa TODA la zona dibujada. Devuelve {x,y,w,h,radius}.
@@ -221,13 +279,7 @@ export function hugBoxToText(zone, layout, padMm, measurePt, lineHeightFactor = 
   // el tope es el corte (opts.maxW/maxH).
   const capW = Number.isFinite(opts.maxW) ? opts.maxW : zone.w;
   const capH = Number.isFinite(opts.maxH) ? opts.maxH : zone.h;
-  let maxWpt = 0;
-  for (const ln of layout.lines) {
-    const wpt = measurePt(ln || '', layout.fontSizePt);
-    if (wpt > maxWpt) maxWpt = wpt;
-  }
-  const textWmm = maxWpt / MM_TO_PT;
-  const textHmm = (layout.lines.length * layout.fontSizePt * lineHeightFactor) / MM_TO_PT;
+  const { w: textWmm, h: textHmm } = medidaDelTexto(layout.lines, layout.fontSizePt, measurePt, lineHeightFactor);
   const w = Math.max(1, Math.min(capW, textWmm + 2 * p));
   const h = Math.max(1, Math.min(capH, textHmm + 2 * p));
   const cx = zone.x + zone.w / 2;
@@ -241,11 +293,13 @@ export function hugBoxToText(zone, layout, padMm, measurePt, lineHeightFactor = 
 //   · drawLayout: el layout con la fuente escalada/topada,
 //   · box: el recuadro que abraza la letra (tope = corte cuando se agranda),
 //   · drawZone: la zona con el centro reubicado para que todo quede en el corte.
+//   · pasaCorte / pasaCorteMm: si, ya con esa letra y en ese lugar, el texto se
+//     pasa del borde de la etiqueta (se corta), y cuánto. Con esto se avisa.
 export function resolveScaledOverlay({
-  zone, layout, scale = 1, padMm = 0, cutW, cutH, measurePt, lineHeightFactor = 1.15, maxPt = 120,
+  zone, layout, scale = 1, padMm = 0, cutW, cutH, measurePt, lineHeightFactor = 1.15, maxPt = 120, outlineMm = 0,
 }) {
   if (!zone || !layout) {
-    return { drawLayout: layout, box: zone ? zoneAsBox(zone) : null, drawZone: zone };
+    return { drawLayout: layout, box: zone ? zoneAsBox(zone) : null, drawZone: zone, pasaCorte: false, pasaCorteMm: 0 };
   }
   const s = scale > 0 ? scale : 1;
   let font = layout.fontSizePt * s;
@@ -271,7 +325,13 @@ export function resolveScaledOverlay({
     const { cx: ncx, cy: ncy } = clampCenterRotated(cx, cy, box.w, box.h, zone.rotation, cutW, cutH);
     drawZone = { ...zone, x: ncx - zone.w / 2, y: ncy - zone.h / 2 };
   }
-  return { drawLayout, box, drawZone, appliedScale };
+  let pasaCorteMm = 0;
+  if (measurePt && Array.isArray(layout.lines) && layout.lines.some(Boolean) && Number.isFinite(cutW) && Number.isFinite(cutH)) {
+    const t = medidaDelTexto(layout.lines, font, measurePt, lineHeightFactor);
+    const borde = 2 * Math.max(0, outlineMm || 0);
+    pasaCorteMm = pasaDelCorteMm(drawZone, t.w + borde, t.h + borde, cutW, cutH);
+  }
+  return { drawLayout, box, drawZone, appliedScale, pasaCorte: pasaCorteMm > 0, pasaCorteMm };
 }
 
 // Aire efectivo dentro del recuadro = el aire pedido + el grosor del contorno,

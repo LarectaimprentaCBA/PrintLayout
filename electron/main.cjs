@@ -1291,7 +1291,8 @@ ipcMain.handle('rotulos:respaldo-leer', (_evt, nombre) => {
 ipcMain.handle('rotulos:respaldo-restaurar', (_evt, nombre) => {
   try {
     rotulosStore.ensureDirs();
-    const r = rotulosCarpeta.restaurarRespaldo(rotulosStore.rotulosDir(), nombre, {
+    const restaurar = rotulosCarpeta.esCopiaDeLista(nombre) ? rotulosCarpeta.restaurarCopiaDeLista : rotulosCarpeta.restaurarRespaldo;
+    const r = restaurar(rotulosStore.rotulosDir(), nombre, {
       escribirIndice: (lista) => rotulosStore.reemplazarModelos(lista),
     });
     return { ok: true, ...r };

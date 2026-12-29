@@ -11,17 +11,24 @@ import { CLAVES_TAMANO } from '../rotulos/detectarRecuadro.js';
 import { prepararArte } from '../rotulos/prepararArte.js';
 import {
   analizarCarpeta, guardarLote, materializarSlot, resumenLote, elegirRecuadro, pedirElegir, separarDelCargado, sinParDe,
+  contestarSiEsElMismo, numerosRepetidos,
 } from '../rotulos/cargaCarpeta.js';
 import { incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
 import {
   pendientes, sinMedir, estaPendiente, motivosDe as motivosDePendiente, marcarVisto, mismaCaja,
-  diferenciasConRespaldo, cambiosDesdeRespaldo,
+  diferenciasConRespaldo, cambiosDesdeRespaldo, faltaMedir, avisoDeMarcas, deshacerMarca,
 } from '../rotulos/paraRevisar.js';
 import { medirCatalogo, cambiosVigentes } from '../rotulos/medirCatalogo.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
 import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './RotulosRevisar.jsx';
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
 import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, decidirApagar } from '../rotulos/avisosModelos.js';
+
+// Marcas cambiadas solas que ya se avisaron en esta PC ("id/tamaño").
+const MARCAS_AVISADAS_KEY = 'rotulos.marcasAvisadas';
+function leerMarcasAvisadas() {
+  try { const v = JSON.parse(localStorage.getItem(MARCAS_AVISADAS_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
 
 // Gestor de "Rótulos escolares" — Fase 1: CARGAR.
 //   · Tipografías: subir/validar/listar/eliminar fuentes .ttf/.otf.
@@ -479,7 +486,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   // Medición de los modelos cargados antes de que existiera "Para revisar"
   const [medicion, setMedicion] = useState(null); // { hecho, total } mientras mide
   const medicionRef = useRef({ corriendo: false, intentados: new Set() });
-  const [respaldos, setRespaldos] = useState(null); // [{ nombre, fecha, modelos }]
+  const [marcasAvisadas, setMarcasAvisadas] = useState(leerMarcasAvisadas);
+  const [respaldos, setRespaldos] = useState(null); // [{ nombre, fecha, modelos, soloLista? }]
   const [traer, setTraer] = useState(null); // { respaldo, difs, elegidos:["id/tamaño"] }
   const abiertoRef = useRef(false);
   const ocupadaRef = useRef(false); // hay una carpeta o un modelo abierto
@@ -543,7 +551,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         // Lo medido vale solo si el catálogo sigue como cuando se midió.
         const frescos = await api.modelsList();
         const cambios = cambiosVigentes(r.cambios, Array.isArray(frescos) ? frescos : []);
-        if (cambios.length === 0) return;
+        if (cambios.length === 0) { setModels(Array.isArray(frescos) ? frescos : []); return; } // cambió desde otra PC: se mide de nuevo
         const w = await api.modelsAnotar(cambios, { copia: true });
         if (!w?.ok) {
           for (const x of faltan) estado.intentados.add(`${x.id}/${x.key}`); // no insistir
@@ -565,6 +573,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           ].filter(Boolean).join('\n'),
         });
       } catch (e) {
+        for (const x of faltan) estado.intentados.add(`${x.id}/${x.key}`); // no insistir (ni dejar "Cargar carpeta" trabado)
         setFeedback({ kind: 'err', text: `No se pudo revisar los modelos ya cargados (${e.message || 'sin detalle'}). No se cambió nada.` });
       } finally {
         estado.corriendo = false;
@@ -850,6 +859,7 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   // ---------- Cargar carpeta: muchos modelos de una vez ----------
   const cargarCarpeta = async () => {
+    if (midiendo) return; // todavía se están mirando los modelos ya cargados
     setFeedback(null);
     const listado = await api.carpetaElegir();
     if (!listado || listado.canceled) return;
@@ -962,6 +972,9 @@ export default function RotulosManagerModal({ open, onClose }) {
     setFeedback(null);
   };
 
+  // ¿Sigue la medición del primer arranque? (hasta que termine no se carga carpeta)
+  const midiendo = !!medicion || (!!api?.modelsAnotar && faltaMedir(models, medicionRef.current.intentados));
+
   const guardarCarpetaYa = async () => {
     if (!lote || lote.fase !== 'revision') return;
     const r0 = resumenLote(lote.items);
@@ -978,12 +991,14 @@ export default function RotulosManagerModal({ open, onClose }) {
         .map((it) => ({ id: it.idExistente, nombre: nombreDe.get(it.idExistente) })),
     });
     setFeedback(null);
+    const repetidos = numerosRepetidos(lote.items, models, !!lote.borrarLosDemas);
     const aviso = [
       `Vas a guardar ${aCargar} modelo(s) en el catálogo.`,
       r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está y quedan en la lista «Para revisar».` : '',
       r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se les cambia SOLO el dibujo. El recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban.` : '',
       r0.porElegir > 0 ? `En ${r0.porElegir} tamaño(s) el dibujo cambió donde iba el nombre y no elegiste recuadro: queda el de antes.` : '',
       r0.renombrados.length > 0 ? `Cambian de nombre: ${r0.renombrados.map((x) => `el «${x.de}» pasa a llamarse «${x.a}»`).join(', ')}.` : '',
+      repetidos.length > 0 ? `OJO: ${repetidos.length === 1 ? `el número ${repetidos[0]} queda REPETIDO` : `los números ${repetidos.join(', ')} quedan REPETIDOS`} en el catálogo (dos modelos con el mismo número), y así saldrían en la web.` : '',
       borra > 0 ? `Se borran ${borra} modelo(s) de antes que no vienen en la carpeta. Siguen activos en la web hasta que publiques.` : '',
       models.length > 0 ? 'Antes se guarda una copia de los modelos de hoy.' : '',
       pedidos ? `\n${pedidos}\n` : '',
@@ -1160,6 +1175,29 @@ export default function RotulosManagerModal({ open, onClose }) {
     if (m && !busy) editModel(m, { revisar: p.key });
   };
 
+  // Las marcas que el programa cambió solo: se avisan una vez, y cada una se
+  // puede deshacer desde "Para revisar".
+  const avisoMarcas = avisoDeMarcas(models, marcasAvisadas);
+  const cerrarAvisoMarcas = () => {
+    const todas = [...new Set([...marcasAvisadas, ...(avisoMarcas?.claves || [])])];
+    setMarcasAvisadas(todas);
+    try { localStorage.setItem(MARCAS_AVISADAS_KEY, JSON.stringify(todas)); } catch { /* noop */ }
+  };
+  const deshacerMarcaDe = async (p) => {
+    const m = models.find((x) => x.id === p.id);
+    const cambio = m && deshacerMarca(m, p.key);
+    if (!cambio || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const r = await api.modelsAnotar([cambio], { copia: true });
+      setFeedback(r?.ok
+        ? { kind: 'ok', text: `Listo: en el ${p.tamano} del modelo ${p.nombre} volvió la marca de antes.` }
+        : { kind: 'err', text: r?.error || 'No se pudo deshacer.' });
+      await refresh();
+    } finally { setBusy(false); }
+  };
+
   // ---------- Respaldos ----------
   const listarRespaldos = async () => {
     const r = await api.respaldosListar();
@@ -1184,7 +1222,8 @@ export default function RotulosManagerModal({ open, onClose }) {
       const leido = await api.respaldoLeer(resp.nombre);
       if (!leido?.ok) { setFeedback({ kind: 'err', text: leido?.error || 'No se pudo leer ese respaldo.' }); return; }
       const delRespaldo = new Set(leido.modelos.map((m) => m.id));
-      const seVan = models.filter((m) => !delRespaldo.has(m.id));
+      const soloLista = !!resp.soloLista;
+      const seVan = soloLista ? [] : models.filter((m) => !delRespaldo.has(m.id));
       const cambian = models.filter((m) => delRespaldo.has(m.id));
       setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
       const pedidos = await avisoDePedidos({
@@ -1193,7 +1232,12 @@ export default function RotulosManagerModal({ open, onClose }) {
       });
       setFeedback(null);
       const nombres = seVan.slice(0, 12).map((m) => `«${m.nombre}»`).join(', ') + (seVan.length > 12 ? '…' : '');
-      const pregunta = [
+      const pregunta = soloLista ? [
+        `Vas a volver los recuadros del nombre y las marcas «el arte ya trae el recuadro» a como estaban el ${fechaDeRespaldo(resp.fecha)}, en ${cambian.length} modelo(s).`,
+        'Los dibujos no cambian, y no se agrega ni se quita ningún modelo. Antes se guarda una copia de la lista de hoy (queda en esta misma pantalla, para volver).',
+        pedidos ? `\n${pedidos}\n` : '',
+        '¿Restaurar?',
+      ].filter(Boolean).join('\n') : [
         `Vas a volver al catálogo del ${fechaDeRespaldo(resp.fecha)}: ${leido.modelos.length} modelo(s).`,
         `Hoy hay ${models.length}. Antes de cambiar nada se guarda una copia del catálogo de hoy (queda en esta misma lista, para volver).`,
         seVan.length > 0 ? `${seVan.length} modelo(s) de hoy no están en ese respaldo y dejan de estar en el catálogo: ${nombres}. En la web siguen activos hasta que toques «Publicar a la web» (ahí se apagan).` : '',
@@ -1211,7 +1255,9 @@ export default function RotulosManagerModal({ open, onClose }) {
       setFeedback({
         kind: 'ok',
         text: [
-          `Listo: el catálogo volvió a como estaba el ${fechaDeRespaldo(resp.fecha)} (${r.modelos} modelos).`,
+          r.soloLista
+            ? (r.modelos === 0 ? 'Los recuadros y las marcas ya estaban igual que ese día: no cambió nada.' : `Listo: los recuadros y las marcas volvieron a como estaban el ${fechaDeRespaldo(resp.fecha)} (${r.modelos === 1 ? 'cambió 1 modelo' : `cambiaron ${r.modelos} modelos`}).`)
+            : `Listo: el catálogo volvió a como estaba el ${fechaDeRespaldo(resp.fecha)} (${r.modelos} modelos).`,
           `\nCopia de lo que había hoy: ${r.copiaDeHoy}`,
           `\nCuando quieras, “Publicar a la web”${r.quitados > 0 ? `: ahí se apagan ${r.quitados === 1 ? 'el modelo' : `los ${r.quitados} modelos`} que la web tiene de más` : ''}.`,
         ].join(' '),
@@ -1384,6 +1430,21 @@ export default function RotulosManagerModal({ open, onClose }) {
             )}
           </div>
 
+          {/* Marcas que el programa cambió solo en el primer arranque: se dicen una vez. */}
+          {avisoMarcas && !lote && !draft && vista !== 'revisar' && (
+            <div data-aviso="rotulos-marcas" className="mb-4 rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+              <div className="font-medium">{avisoMarcas.titulo}</div>
+              <ul className="mt-1 text-amber-200">{avisoMarcas.renglones.map((t) => <li key={t}>{t}</li>)}</ul>
+              <div className="mt-1 text-amber-200/80">Están en “Para revisar”: miralas ahí, y si alguna no va, se deshace con un clic.</div>
+              <div className="mt-2 flex gap-2">
+                <button type="button" data-accion="ver-marcas" onClick={() => { cerrarAvisoMarcas(); setFeedback(null); setTab('modelos'); setVista('revisar'); }}
+                  className="rounded bg-accent-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-accent-500">Ver en “Para revisar”</button>
+                <button type="button" data-accion="cerrar-marcas" onClick={cerrarAvisoMarcas}
+                  className="rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800">Entendido</button>
+              </div>
+            </div>
+          )}
+
           {/* ---------------- TIPOGRAFÍAS ---------------- */}
           {tab === 'fuentes' && (
             <div>
@@ -1431,6 +1492,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           {lote && !draft && (
             <RotulosCargaCarpeta
               lote={lote}
+              modelosCargados={models}
               onAbrir={abrirItem}
               onIncluir={(numero, incluir) => cambiarItem(numero, { incluir })}
               onListo={(numero, revisado) => cambiarItem(numero, { revisado })}
@@ -1439,6 +1501,7 @@ export default function RotulosManagerModal({ open, onClose }) {
               onElegir={(numero, key, cual) => cambiarItemCon(numero, (it) => elegirRecuadro(it, key, cual))}
               onVolverADetectar={(numero) => cambiarItemCon(numero, pedirElegir)}
               onSeparar={(numero) => cambiarItemCon(numero, separarDelCargado)}
+              onEsElMismo={(numero, si) => cambiarItemCon(numero, (it) => contestarSiEsElMismo(it, si))}
             />
           )}
 
@@ -1450,6 +1513,7 @@ export default function RotulosManagerModal({ open, onClose }) {
               ocupado={busy}
               onCorregir={corregirTamano}
               onAceptar={aceptarTamano}
+              onDeshacerMarca={deshacerMarcaDe}
               onVolver={() => setVista('lista')}
             />
           )}
@@ -1497,9 +1561,11 @@ export default function RotulosManagerModal({ open, onClose }) {
                   </button>
                   <button
                     type="button"
+                    data-accion="cargar-carpeta"
                     onClick={cargarCarpeta}
-                    title='Cargar muchos modelos de una vez desde una carpeta. Las imágenes se llaman con el número y el tamaño: "12 grande.png", "12 mediano.png", "12 chico.png"'
-                    className="rounded border border-accent-500 px-3 py-1.5 text-xs font-medium text-accent-200 hover:bg-accent-500/10"
+                    disabled={midiendo}
+                    title={midiendo ? 'Todavía estoy mirando los modelos ya cargados: se habilita cuando termine' : 'Cargar muchos modelos de una vez desde una carpeta. Las imágenes se llaman con el número y el tamaño: "12 grande.png", "12 mediano.png", "12 chico.png"'}
+                    className="rounded border border-accent-500 px-3 py-1.5 text-xs font-medium text-accent-200 hover:bg-accent-500/10 disabled:opacity-40"
                   >
                     Cargar carpeta…
                   </button>
@@ -1512,9 +1578,9 @@ export default function RotulosManagerModal({ open, onClose }) {
                   </button>
                 </div>
               </div>
-              {medicion && (
+              {midiendo && (
                 <div data-midiendo className="mb-3 rounded border border-ink-700 bg-ink-950/40 px-3 py-2 text-[11px] text-ink-300">
-                  Mirando los modelos ya cargados para armar la lista “Para revisar” (no se mueve ningún recuadro)… {medicion.hecho} de {medicion.total}
+                  Mirando los modelos ya cargados para armar la lista “Para revisar” (no se mueve ningún recuadro)…{medicion ? ` ${medicion.hecho} de ${medicion.total}.` : ''} “Cargar carpeta” se habilita cuando termine.
                 </div>
               )}
               {models.length === 0 ? (
