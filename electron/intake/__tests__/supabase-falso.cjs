@@ -30,7 +30,7 @@
 
 const http = require('node:http');
 
-const TABLAS = ['modelos_rotulos', 'tipografias_rotulos', 'mazos_busca2', 'pedido_rotulo', 'fuentes_fotos'];
+const TABLAS = ['modelos_rotulos', 'tipografias_rotulos', 'mazos_busca2', 'pedido_rotulo', 'fuentes_fotos', 'dibujos_sellos', 'tipografias_sellos', 'sugeridos_sellos'];
 // Dirección pública de un archivo, escrita de cualquier manera (otro dominio,
 // mayúsculas, http): lo que importa es la forma.
 const FORMA_PUBLICA = /\/storage\/v1\/object\/public\/([^/?#]+)\/([^?#]+)/i;
@@ -65,7 +65,8 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     if (tabla === 'modelos_rotulos') return Object.values(fila.sizes || {}).map((s) => s && s.arte_url);
     if (tabla === 'tipografias_rotulos') return [fila.archivo_url];
     if (tabla === 'mazos_busca2') return [fila.preview_path];
-    if (tabla === 'fuentes_fotos') return [fila.archivo_url];
+    if (tabla === 'fuentes_fotos' || tabla === 'tipografias_sellos') return [fila.archivo_url];
+    if (tabla === 'dibujos_sellos') return [fila.svg_url];
     return [];
   }
 
@@ -81,6 +82,12 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
           if (!objetos.has(clave2)) roturas.push(`${t}/${fila.id} nombra ${clave2}, que no existe (después de: ${despuesDe})`);
         }
       }
+    }
+    // Sellos: nunca un sugerido activo que use algo apagado o que no está.
+    for (const s of tablas.sugeridos_sellos.values()) {
+      if (s.activo === false) continue;
+      const t = tablas.tipografias_sellos.get(String(s.tipografia_id)); const d = s.dibujo_id ? tablas.dibujos_sellos.get(String(s.dibujo_id)) : { activo: true };
+      if (!t || t.activo === false || !d || d.activo === false) roturas.push(`sugeridos_sellos/${s.id} usa algo apagado (después de: ${despuesDe})`);
     }
   }
 

@@ -490,6 +490,32 @@ async function apagarModeloRotulo(cfg, id) {
   if (!res.ok) throw await readErr(res, 'modelos_rotulos apagar');
   return true;
 }
+// ---- Sellos escolares: las tres tablas que publica PrintLayout (contrato §17.2) ----
+const COLUMNAS_SELLOS = {
+  dibujos_sellos: 'id,codigo,nombre,categoria,svg_url,ancho,alto,activo,orden',
+  tipografias_sellos: 'id,familia,archivo_url,activo,orden',
+  sugeridos_sellos: 'id,nombre,aparato,orientacion,tipografia_id,mayusculas,datos,dibujo_id,activo,orden',
+};
+// Entera, aunque pase de 1.000 filas. Solo lee.
+function listSellos(cfg, tabla) {
+  if (!COLUMNAS_SELLOS[tabla]) throw new Error(`tabla de sellos desconocida: ${tabla}`);
+  return leerTodas(cfg, `${tabla}?select=${COLUMNAS_SELLOS[tabla]}&order=id.asc`, `${tabla} list`);
+}
+// Escribe filas ENTERAS en un solo pedido: o entran todas o ninguna.
+async function upsertSellos(cfg, tabla, rows) {
+  assertCfg(cfg);
+  const columnas = (COLUMNAS_SELLOS[tabla] || '').split(',').sort().join();
+  if (!columnas) throw new Error(`tabla de sellos desconocida: ${tabla}`);
+  if (!rows.length) return true;
+  if (rows.some((r) => Object.keys(r).sort().join() !== columnas)) throw new Error(`${tabla}: una fila llegó incompleta, no se escribió nada`);
+  const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}`, {
+    method: 'POST',
+    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(rows),
+  });
+  if (!res.ok) throw await readErr(res, `${tabla} upsert`);
+  return true;
+}
 // Pedidos de rótulos que todavía NO se armaron (tengan o no número de
 // presupuesto): para avisar antes de borrar o reemplazar el modelo que usan.
 // Solo lee.
@@ -909,6 +935,8 @@ module.exports = {
   getTipografiaRotulo,
   apagarModeloRotulo,
   listRotulosSinArmar,
+  listSellos,
+  upsertSellos,
   listarBucket,
   cambiarDireccionRotulo,
   upsertModelosRotulos,

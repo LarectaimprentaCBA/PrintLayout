@@ -1044,6 +1044,15 @@ function getFontkit() {
   return _fontkit;
 }
 
+// Sellos escolares: galería, tipografías, sugeridos y su publicación (sellos/ipc.cjs).
+require('./sellos/ipc.cjs').registrar({
+  ipcMain, dialog, ultimasCarpetas, supabase,
+  ventana: () => BrowserWindow.getFocusedWindow(),
+  base: () => path.join(app.getPath('userData'), 'sellos'),
+  config: () => intakeService.getConfig(),
+  anotador: () => anotadorWeb(),
+});
+
 ipcMain.handle('rotulos:fonts-list', () => rotulosStore.listFonts());
 
 // Tipografías instaladas en Windows (texto en la etiqueta). La lista se guarda

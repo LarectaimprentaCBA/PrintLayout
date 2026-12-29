@@ -131,6 +131,9 @@
     "test:sellos-armado": "node src/lib/__tests__/sellosArmado.test.mjs",
     "test:sellos-pdf": "node src/lib/__tests__/sellosPdf.test.mjs",
     "test:sellos-catalogo": "node electron/sellos/__tests__/catalogo.test.mjs",
+    "test:sellos-svg": "node src/lib/__tests__/sellosSvg.test.mjs",
+    "test:sellos-vista": "node src/lib/__tests__/sellosVista.test.mjs",
+    "test:publicar-sellos": "node electron/intake/__tests__/publicar-sellos.test.cjs",
     "test:mazos-web-avisos": "node src/lib/__tests__/mazosWebAvisos.test.mjs"
   },
   "dependencies": {

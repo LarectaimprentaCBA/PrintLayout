@@ -143,6 +143,24 @@ function tipoDeColor(valor, opacidad, colorActual) {
 
 // --- Estilos (CSS) ------------------------------------------------------------------
 
+// Un número o una medida de una figura, en unidades del dibujo ("1mm" son 3,78 unidades).
+// Lo que no está puesto vale `falta`; lo que no se entiende ("2em", "50%") se rechaza.
+function enUnidades(valor, falta) {
+  if (valor === undefined || /^\s*(auto)?\s*$/i.test(valor)) return falta;
+  const m = medida(valor);
+  if (!m) throw noSirve(`trae una medida que no se puede leer ("${String(valor).trim().slice(0, 20)}"): hay que exportarlo en milímetros`);
+  return m.unidad === '' ? m.numero : m.mm / MM_POR_UNIDAD.px;
+}
+
+// ¿La transformación agranda parejo para todos lados? Si no, una línea sale más gruesa
+// de un lado que del otro y eso no se puede escribir como una línea con un grosor.
+function escalaPareja([a, b, c, d]) {
+  const suma = (a * a + b * b + c * c + d * d) / 2;
+  const det = Math.abs(a * d - b * c);
+  const mayor = Math.sqrt(suma + Math.sqrt(Math.max(0, suma * suma - det * det)));
+  return det > 0 && mayor * mayor <= det * 1.01;
+}
+
 function declaraciones(texto) {
   const out = [];
   for (const par of texto.split(';')) {
@@ -155,7 +173,7 @@ function declaraciones(texto) {
 }
 
 // Lo que un estilo puede cambiar del dibujo. Una regla que no toca nada de esto da igual.
-const IMPORTAN = /^(fill|stroke|opacity|display|visibility|color$|clip|mask|filter|transform|d$|r$|r[xy]$|c[xy]$|[xy]$|width$|height$)/;
+const IMPORTAN = /^(fill|stroke|opacity|display|visibility|color$|clip|mask|filter|transform|vector-effect|rotate$|scale$|translate$|zoom$|d$|r$|r[xy]$|c[xy]$|[xy]$|width$|height$)/;
 
 // Las reglas de un <style>, con a qué se aplican: etiqueta, .clase, #id o juntas
 // ("path.st0"). Lo que no se sabe leer y cambiaría el dibujo se rechaza.
@@ -173,7 +191,7 @@ function leerCss(css) {
       const s = /^(\*|[a-zA-Z][\w-]*)?((?:[.#][\w-]+)*)$/.exec(sel);
       if (!s || !sel) throw noSirve(`usa un estilo que no se puede leer ("${sel.slice(0, 40)}"): hay que exportarlo con el color en cada trazo`);
       const partes = s[2].match(/[.#][\w-]+/g) || [];
-      const etiqueta = s[1] && s[1] !== '*' ? s[1].toLowerCase() : null;
+      const etiqueta = s[1] && s[1] !== '*' ? s[1] : null; // en un SVG, "PATH" no es "path"
       const ids = partes.filter((p) => p[0] === '#').map((p) => p.slice(1));
       const clases = partes.filter((p) => p[0] === '.').map((p) => p.slice(1));
       reglas.push({ etiqueta, ids, clases, peso: ids.length * 1e6 + clases.length * 1e3 + (etiqueta ? 1 : 0), props });
@@ -198,7 +216,10 @@ function leerTransform(valor) {
   let total = IDENTIDAD;
   const re = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
   let m;
+  const sobra = String(valor ?? '').replace(re, '').replace(/[\s,]/g, '');
+  if (sobra && sobra !== 'none') throw ilegible(`trae una transformación que no se entiende: ${sobra.slice(0, 40)}`);
   while ((m = re.exec(String(valor ?? '')))) {
+    if (/[^\d\s,.+\-eE]/.test(m[2])) throw ilegible(`trae una transformación que no se entiende: ${m[0]}`);
     const n = numeros(m[2]);
     let t = null;
     switch (m[1]) {
@@ -422,11 +443,12 @@ const RECHAZOS = {
   foreignobject: 'trae contenido que no es un dibujo',
   use: 'usa copias de un mismo trazo ("use"): hay que exportarlo con los trazos sueltos',
 };
+const CONOCIDAS = new Set(['svg', 'g', 'switch', ...Object.keys(FIGURAS), ...Object.keys(RECHAZOS)]);
 const puesto = (v) => v !== undefined && !/^\s*(none|normal|)\s*$/i.test(v);
 const HEREDADOS = ['fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'visibility', 'color'];
 // Lo que se lee de cada etiqueta, venga de un atributo, de un <style> o de style="".
-const SE_LEEN = new Set([...HEREDADOS, 'opacity', 'display', 'clip-path', 'mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end']);
-const DE_FORMA = ['transform', 'd', 'r', 'rx', 'ry', 'cx', 'cy', 'x', 'y', 'width', 'height'];
+const SE_LEEN = new Set([...HEREDADOS, 'opacity', 'display', 'clip-path', 'mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'vector-effect']);
+const DE_FORMA = ['transform', 'rotate', 'scale', 'translate', 'zoom', 'd', 'r', 'rx', 'ry', 'cx', 'cy', 'x', 'y', 'width', 'height'];
 
 // La opacidad escrita (número o porcentaje); lo que no se entiende vale 1, como en el navegador.
 const opacidadDe = (v) => (v === undefined ? 1 : fraccion(v) ?? 1);
@@ -459,14 +481,15 @@ export function leerDibujoSvg(svg) {
   let raiz = null;
 
   // El orden de siempre: atributo < <style> (por peso) < style="" < lo marcado !important.
-  const estiloDe = (nombre, a) => {
+  const estiloDe = (nombre, a, crudo) => {
     const propio = {};
     for (const k of Object.keys(a)) if (SE_LEEN.has(k)) propio[k] = a[k];
     const suyas = String(a.class || '').split(/\s+/).filter(Boolean);
-    const tocan = reglas.filter((r) => (!r.etiqueta || r.etiqueta === nombre) && r.ids.every((i) => i === a.id) && r.clases.every((c) => suyas.includes(c)));
+    const tocan = reglas.filter((r) => (!r.etiqueta || r.etiqueta === crudo) && r.ids.every((i) => i === a.id) && r.clases.every((c) => suyas.includes(c)));
     const todas = [...tocan.flatMap((r) => r.props), ...declaraciones(String(a.style || ''))];
     for (const p of [...todas.filter((x) => !x.importante), ...todas.filter((x) => x.importante)]) {
-      if (nombre !== 'svg' && DE_FORMA.includes(p.prop) && puesto(p.valor)) throw noSirve(`cambia la forma desde un estilo ("${p.prop}"): hay que exportarlo con los trazos sueltos`);
+      const deLaRaiz = nombre === 'svg' && (['x', 'y'].includes(p.prop) || (['width', 'height'].includes(p.prop) && /^(auto|100%)$/i.test(p.valor)));
+      if (DE_FORMA.includes(p.prop) && puesto(p.valor) && !deLaRaiz) throw noSirve(`cambia la forma desde un estilo ("${p.prop}"): hay que exportarlo con los trazos sueltos`);
       propio[p.prop] = p.valor;
     }
     return propio;
@@ -477,10 +500,16 @@ export function leerDibujoSvg(svg) {
     abre(nombreCrudo, a, solo) {
       const nombre = nombreCrudo.toLowerCase();
       const padre = pila[pila.length - 1];
-      const saltea = !!(padre && padre.saltea) || SE_SALTEAN.has(nombre);
+      let saltea = !!(padre && padre.saltea) || SE_SALTEAN.has(nombre);
+      // Lo que se muestra sólo si el programa tiene cierta extensión (Illustrator deja ahí
+      // sus datos propios) no se muestra nunca. De un <switch> vale sólo el primero que sirve.
+      if (!saltea && a.requiredExtensions !== undefined) saltea = true;
+      if (!saltea && a.systemLanguage !== undefined) throw noSirve('cambia según el idioma de la computadora ("systemLanguage"): hay que exportarlo con los trazos sueltos');
+      if (!saltea && nombre !== 'style' && padre && padre.nombre === 'switch') { if (padre.eligio) saltea = true; else padre.eligio = true; }
+      if (!saltea && nombreCrudo !== nombre && CONOCIDAS.has(nombre)) throw ilegible(`trae una etiqueta mal escrita ("${nombreCrudo}")`);
       if (nombre === 'style') { if (!solo) pila.push({ nombre, saltea: true }); return; }
       if (!saltea && RECHAZOS[nombre]) throw noSirve(RECHAZOS[nombre]);
-      const propio = saltea ? {} : estiloDe(nombre, a);
+      const propio = saltea ? {} : estiloDe(nombre, a, nombreCrudo);
       if (['clip-path', 'mask', 'filter'].some((k) => puesto(propio[k]))) throw noSirve('usa recortes o efectos: hay que exportarlo con los trazos ya recortados');
       if (['marker', 'marker-start', 'marker-mid', 'marker-end'].some((k) => puesto(propio[k]))) throw noSirve('usa puntas de flecha o marcas en las líneas: hay que exportarlo con los trazos sueltos');
       const estilo = { ...(padre ? padre.estilo : {}) };
@@ -488,8 +517,10 @@ export function leerDibujoSvg(svg) {
       let matriz = padre ? padre.matriz : IDENTIDAD;
       if (nombre === 'svg') {
         if (raiz) throw noSirve('trae un SVG adentro de otro');
+        if (puesto(a.transform)) throw noSirve('está girado o escalado entero desde afuera ("transform" en la raíz): hay que exportarlo derecho y en su medida');
         const ancho = medida(a.width);
         const alto = medida(a.height);
+        for (const [v, m] of [[a.width, ancho], [a.height, alto]]) if (v !== undefined && !m && !/^\s*(auto|100%)?\s*$/i.test(v)) throw ilegible(`la medida del dibujo no se entiende ("${String(v).slice(0, 20)}")`);
         const vb = a.viewBox ? numeros(a.viewBox) : null;
         if (vb && (vb.length !== 4 || !(vb[2] > 0) || !(vb[3] > 0))) throw ilegible('la caja del dibujo (viewBox) no se entiende');
         if ((ancho && ancho.unidad === '%') || (alto && alto.unidad === '%')) throw ilegible('el dibujo no dice cuánto mide');
@@ -510,13 +541,14 @@ export function leerDibujoSvg(svg) {
       } else if (!raiz) {
         throw ilegible('el archivo no empieza con <svg>');
       }
+      if (!saltea && puesto(a.transform) && puesto(a['transform-origin'])) throw noSirve('gira o escala desde un punto propio ("transform-origin"): hay que exportarlo con los trazos sueltos');
       if (!saltea && a.transform) matriz = por(matriz, leerTransform(a.transform));
       const opacidad = (padre ? padre.opacidad ?? 1 : 1) * opacidadDe(propio.opacity);
       const oculto = !!(padre && padre.oculto) || String(propio.display || '').trim() === 'none';
       const nodo = { nombre, estilo, matriz, saltea, opacidad, oculto };
 
       if (!saltea && FIGURAS[nombre] && !oculto && !/^\s*(hidden|collapse)\s*$/.test(estilo.visibility || '')) {
-        const n = (k) => { const v = medida(a[k]); return v ? v.numero : 0; };
+        const n = (k) => enUnidades(a[k], 0);
         const pasosCrudos = FIGURAS[nombre](a, n);
         if (pasosCrudos.length) {
           const pasos = pasosCrudos.map((p) => {
@@ -524,20 +556,22 @@ export function leerDibujoSvg(svg) {
             for (let i = 1; i < p.length; i += 2) q.push(...aplicar(matriz, p[i], p[i + 1]));
             return q;
           });
-          const grosorDeclarado = medida(estilo['stroke-width'] ?? '1');
+          const grosorPropio = estilo.stroke === undefined ? 1 : enUnidades(estilo['stroke-width'], 1);
           // Una recta no tiene adentro, y una línea de grosor cero no se ve.
           const relleno = nombre === 'line' ? 'nada' : tipoDeColor(estilo.fill ?? 'black', opacidad * opacidadDe(estilo['fill-opacity']), estilo.color);
-          const linea = grosorDeclarado && !(grosorDeclarado.numero > 0) ? 'nada' : tipoDeColor(estilo.stroke ?? 'none', opacidad * opacidadDe(estilo['stroke-opacity']), estilo.color);
+          const linea = !(grosorPropio > 0) ? 'nada' : tipoDeColor(estilo.stroke ?? 'none', opacidad * opacidadDe(estilo['stroke-opacity']), estilo.color);
           if (relleno === 'raro' || linea === 'raro') throw noSirve('usa degradados o tramas: un sello es de un solo color');
           if (relleno === 'blanco' || linea === 'blanco') throw noSirve('tiene partes pintadas de blanco: en un sello el blanco no se imprime, hay que restarlas del dibujo');
           if (relleno === 'tenue' || linea === 'tenue') throw noSirve('tiene partes casi transparentes: en un sello salen en negro lleno o no salen, hay que sacarlas o pintarlas');
           if (linea !== 'nada' && numeros(estilo['stroke-dasharray']).some((x) => x > 0)) throw noSirve('tiene líneas cortadas (de guiones o puntos): hay que exportarlo con los trazos sueltos');
+          if (linea !== 'nada' && /non-scaling-stroke/.test(propio['vector-effect'] || '')) throw noSirve('tiene líneas que no cambian de grosor al achicar el dibujo ("non-scaling-stroke"): hay que exportarlo sin esa opción');
+          if (linea !== 'nada' && !escalaPareja(matriz)) throw noSirve('tiene líneas estiradas más de un lado que del otro: hay que exportarlo con las líneas convertidas en trazos');
           if (relleno === 'color' || linea === 'color') avisos.add('Tenía colores: todo pasó a negro.');
           if (relleno !== 'nada') {
             trazos.push({ pasos, pinta: 'relleno', regla: String(estilo['fill-rule'] || '').trim() === 'evenodd' ? 'evenodd' : 'nonzero' });
           }
           if (linea !== 'nada') {
-            const grosor = (grosorDeclarado ? grosorDeclarado.numero : 1) * Math.sqrt(Math.abs(matriz[0] * matriz[3] - matriz[1] * matriz[2]));
+            const grosor = grosorPropio * Math.sqrt(Math.abs(matriz[0] * matriz[3] - matriz[1] * matriz[2]));
             if (grosor > 0) {
               trazos.push({
                 pasos,

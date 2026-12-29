@@ -1,0 +1,12 @@
+{
+  "nota": "Los siete sellos de años anteriores (orden de sellos, punto 5), con las tipografías libres equivalentes. Se cargan una sola vez, la primera vez que se abre la ventana.",
+  "sugeridos": [
+    { "id": "sug_910-comic-mayusculas", "nombre": "Chico, nombre en mayúsculas", "aparato": "910", "orientacion": "horizontal", "tipografia_id": "comic-neue-negrita", "mayusculas": true, "datos": [], "dibujo_id": null },
+    { "id": "sug_910-comic-minusculas", "nombre": "Chico, nombre en minúsculas", "aparato": "910", "orientacion": "horizontal", "tipografia_id": "comic-neue-negrita", "mayusculas": false, "datos": [], "dibujo_id": null },
+    { "id": "sug_910-arimo-hoja", "nombre": "Chico, con Hoja N°", "aparato": "910", "orientacion": "horizontal", "tipografia_id": "arimo", "mayusculas": false, "datos": [{ "texto": "Hoja N°", "relleno": "puntos" }], "dibujo_id": null },
+    { "id": "sug_910-tinos-grado", "nombre": "Chico, con Grado", "aparato": "910", "orientacion": "horizontal", "tipografia_id": "tinos-cursiva", "mayusculas": false, "datos": [{ "texto": "Grado", "relleno": "blanco" }], "dibujo_id": null },
+    { "id": "sug_901-chewy-hoja", "nombre": "Grande, con Hoja N°", "aparato": "901", "orientacion": "horizontal", "tipografia_id": "chewy", "mayusculas": false, "datos": [{ "texto": "Hoja N°", "relleno": "puntos" }], "dibujo_id": null },
+    { "id": "sug_901-chewy-completo", "nombre": "Grande, con Grado, Mat. y Hoja", "aparato": "901", "orientacion": "horizontal", "tipografia_id": "chewy", "mayusculas": true, "datos": [{ "texto": "Grado", "relleno": "blanco" }, { "texto": "Mat.", "relleno": "blanco" }, { "texto": "Hoja", "relleno": "blanco" }], "dibujo_id": null },
+    { "id": "sug_901-comic-completo", "nombre": "Grande, con Grado, Mat. y Hoja (letra redonda)", "aparato": "901", "orientacion": "horizontal", "tipografia_id": "comic-neue-negrita", "mayusculas": true, "datos": [{ "texto": "Grado", "relleno": "blanco" }, { "texto": "Mat.", "relleno": "blanco" }, { "texto": "Hoja", "relleno": "blanco" }], "dibujo_id": null }
+  ]
+}

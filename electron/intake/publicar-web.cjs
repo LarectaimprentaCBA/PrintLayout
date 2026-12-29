@@ -64,6 +64,8 @@ const { leerJson, escribirJson } = require('../json-safe.cjs');
 const BUCKET_MODELOS = 'rotulos-modelos';
 const BUCKET_FUENTES = 'rotulos-fuentes';
 const BUCKET_MAZOS = 'mazos-busca2';
+const BUCKET_SELLOS_DIBUJOS = 'sellos-dibujos'; // estos dos: publicar-sellos.cjs
+const BUCKET_SELLOS_FUENTES = 'sellos-fuentes';
 const SIZE_KEYS = ['grande', 'intermedio', 'chico'];
 const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
 // Lo que espera un archivo viejo antes de borrarse.
@@ -339,9 +341,11 @@ const FORMAS = {
     const m = /^([^/]+?)(-[0-9a-f]{12})?\.png$/i.exec(ruta);
     return m ? { id: m[1], conHuella: !!m[2] } : null;
   },
+  [BUCKET_SELLOS_DIBUJOS]: (ruta) => { const m = /^([^/]+)-[0-9a-f]{12}\.svg$/.exec(ruta); return m ? { id: m[1], conHuella: true } : null; },
+  [BUCKET_SELLOS_FUENTES]: (ruta) => { const m = /^([^/]+)-[0-9a-f]{12}\.ttf$/.exec(ruta); return m ? { id: m[1], conHuella: true } : null; },
 };
 // Carpetas hacia adentro que se miran al listar (el arte va en <modelo>/).
-const NIVELES = { [BUCKET_MODELOS]: 1, [BUCKET_FUENTES]: 0, [BUCKET_MAZOS]: 0 };
+const NIVELES = { [BUCKET_MODELOS]: 1, [BUCKET_FUENTES]: 0, [BUCKET_MAZOS]: 0, [BUCKET_SELLOS_DIBUJOS]: 0, [BUCKET_SELLOS_FUENTES]: 0 };
 
 // Las direcciones que guardan las filas de cada tabla, con a quién pertenecen
 // (para poder decirlo en pantalla).
@@ -414,6 +418,13 @@ async function usoDeMazos(supabase, cfg) {
   const filas = await supabase.listMazosBusca2(cfg);
   const uso = usoDe(BUCKET_MAZOS, paresDeMazos(filas));
   if (filas.length === 0) uso.vacias.push('mazos');
+  return uso;
+}
+// Lo mismo para los dos depósitos de sellos (cada uno lo nombra una sola tabla).
+function usoDeSellos(bucket, filas) {
+  const deDibujos = bucket === BUCKET_SELLOS_DIBUJOS;
+  const uso = usoDe(bucket, filas.map((f) => ({ quien: deDibujos ? `el dibujo «${f?.codigo || f?.id}»` : `la tipografía «${f?.familia || f?.id}»`, direccion: deDibujos ? f?.svg_url : f?.archivo_url })));
+  if (filas.length === 0) uso.vacias.push(deDibujos ? 'dibujos de sellos' : 'tipografías de sellos');
   return uso;
 }
 // (Sin el nombre del bucket, como avisoRaras: en rótulos sale una sola vez.)
@@ -997,6 +1008,8 @@ module.exports = {
   BUCKET_MODELOS,
   BUCKET_FUENTES,
   BUCKET_MAZOS,
+  BUCKET_SELLOS_DIBUJOS,
+  BUCKET_SELLOS_FUENTES,
   UN_DIA_MS,
   DEMASIA_MM,
   huella,
@@ -1011,6 +1024,7 @@ module.exports = {
   usoDe,
   usoDeRotulos,
   usoDeMazos,
+  usoDeSellos,
   claveProyecto,
   crearAnotador,
   limpiarBucket,

@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { leerDibujoSvg, cajaDelDibujo } from '../../../src/sellos/svgDibujo.js';
+import { APARATOS, ORIENTACIONES, armarSello, enMayusculas, leerMetricas } from '../../../src/sellos/armadoSello.js';
 import { prepararDibujo, parteFina, svgLimpio } from '../../../src/sellos/prepararDibujo.js';
 
-const { crearCatalogo, codigoDe } = createRequire(import.meta.url)('../catalogo.cjs');
+const { crearCatalogo, codigoDe, DATOS_POR_APARATO } = createRequire(import.meta.url)('../catalogo.cjs');
 let oks = 0; let fallas = 0;
 const ok = (c, m) => { if (c) oks += 1; else { fallas += 1; console.log('  FALLA ' + m); } };
 const lanza = (f) => { try { f(); return null; } catch (e) { return e; } };
@@ -72,6 +73,52 @@ try {
   ok(codigoDe('C:/x/q07.svg') === 'Q07' && lanza(() => cat.editar('no', {})), 'código desde el nombre del archivo');
   for (const f of fs.readdirSync(path.dirname(indice))) if (/index/.test(f)) fs.writeFileSync(path.join(path.dirname(indice), f), '{roto');
   ok(lanza(() => cat.listar()) && lanza(() => cat.aplicar({ apagar: ['Q01'] })) && fs.readFileSync(indice, 'utf8') === '{roto', 'una lista dañada no se toma como vacía ni se pisa');
+
+  console.log('Código editable');
+  {
+    const k = crearCatalogo(path.join(dir, 'codigos')); const A = (cod, t) => ({ codigo: cod, origen: t, texto: svg(rect(0, 0, 9, 9)) });
+    k.aplicar({ entradas: [A('Q01', 'uno'), A('Q02', 'dos')].map(entrada) });
+    k.editar('dib_q01', { codigo: ' hu-01 ' });
+    ok(k.listar()[0].codigo === 'HU-01' && k.listar()[0].nombre === 'HU-01', 'se cambia el código (y el nombre, si era el código)');
+    ok(lanza(() => k.editar('dib_q01', { codigo: 'q02' })) && lanza(() => k.editar('dib_q01', { codigo: 'a/b' })), 'código repetido o con caracteres raros: no');
+    let x = k.comparar([A('Q01', 'uno'), A('Q02', 'dos')]);
+    ok(x.iguales.length === 2 && !x.nuevos.length && !x.ausentes.length, 'con otro código, su archivo se reconoce por el contenido');
+    x = k.comparar([A('Q01', 'otro'), A('Q02', 'dos')]);
+    ok(x.nuevos.length === 1 && x.ausentes[0]?.codigo === 'HU-01', 'un Q01 distinto es nuevo');
+    k.aplicar({ entradas: x.nuevos.map(entrada) });
+    ok(new Set(k.listar().map((d) => d.id)).size === 3, 'y no pisa el id del primero');
+    ok(k.comparar([A('HU-01', 'uno'), A('Q90', 'uno'), A('Q01', 'otro'), A('Q02', 'dos')]).nuevos.map((d) => d.codigo).join() === 'Q90', 'copia de otro que también viene: es nuevo');
+  }
+
+  console.log('Tipografías y sugeridos');
+  {
+    const base = path.join(dir, 'juego'); const k = crearCatalogo(base); k.iniciar();
+    const T = k.tipografias(); const S = k.sugeridos();
+    ok(T.map((t) => t.familia).join() === 'Arimo,Arimo negrita,Tinos cursiva,Comic Neue negrita,Chewy' && T.every((t) => t.activo && fs.existsSync(k.rutaDeTipografia(t))), 'arranca con las cinco');
+    ok(S.length === 7 && S.map((s) => `${s.aparato} ${s.tipografia_id} ${s.mayusculas ? 'MAY' : 'min'} ${s.datos.map((d) => d.texto + (d.relleno === 'puntos' ? '…' : '')).join('/')}`).join('|')
+      === '910 comic-neue-negrita MAY |910 comic-neue-negrita min |910 arimo min Hoja N°…|910 tinos-cursiva min Grado|901 chewy min Hoja N°…|901 chewy MAY Grado/Mat./Hoja|901 comic-neue-negrita MAY Grado/Mat./Hoja', 'y con los siete de la orden');
+    ok(S.every((s) => { const r = armarSello({ ...s, nombre: s.mayusculas ? enMayusculas('Mariano') : 'Mariano', tipografia: leerMetricas(fs.readFileSync(k.rutaDeTipografia(T.find((t) => t.id === s.tipografia_id)))) }); return r.entra; }), 'los siete entran con un nombre común');
+    ok(Object.keys(APARATOS).every((a) => APARATOS[a].datos === DATOS_POR_APARATO[a]) && ORIENTACIONES.length === 2, 'los topes de datos son los de las reglas');
+    const buf = fs.readFileSync(k.rutaDeTipografia(T[0]));
+    ok(/ya está/.test(lanza(() => k.agregarTipografia({ familia: 'Otra', bytes: buf }))?.message) && lanza(() => k.agregarTipografia({ familia: 'X', bytes: Buffer.alloc(500) })), 'repetida o que no es .ttf: no entra');
+    const n1 = k.agregarTipografia({ familia: ' Ñandú  Fina ', bytes: Buffer.concat([buf, Buffer.from([0])]) });
+    ok(n1.id === 'tip_nandu-fina' && n1.familia === 'Ñandú Fina' && n1.orden === 6 && fs.readFileSync(k.rutaDeTipografia(n1)).length === buf.length + 1, 'se suma otra, al final');
+    k.editarTipografia('arimo', { activo: false }); k.iniciar();
+    ok(k.tipografias().length === 6 && k.tipografias()[0].activo === false, 'abrir de nuevo no pisa lo cambiado');
+    for (const t of k.tipografias().slice(1, -1)) k.editarTipografia(t.id, { activo: false });
+    ok(/única/.test(lanza(() => k.editarTipografia(n1.id, { activo: false }))?.message), 'la última prendida no se puede apagar');
+    const malos = [{ nombre: '' }, { aparato: '900' }, { orientacion: 'x' }, { tipografia_id: 'no' }, { dibujo_id: 'no' }, { datos: [{ texto: 'a', relleno: 'puntos' }, { texto: 'b', relleno: 'puntos' }] }, { datos: [{ texto: ' ', relleno: 'puntos' }] }, { datos: [{ texto: 'a', relleno: 'z' }] }, { id: 'no' }];
+    const bien = { nombre: 'Uno', aparato: '910', orientacion: 'vertical', tipografia_id: 'arimo', datos: [{ texto: ' Hoja  N° ', relleno: 'puntos' }] };
+    ok(malos.every((m) => lanza(() => k.guardarSugerido({ ...bien, ...m }))) && k.sugeridos().length === 7, 'un sugerido mal armado no se guarda');
+    const s = k.guardarSugerido(bien);
+    ok(s.orden === 8 && s.activo && s.dibujo_id === null && s.datos[0].texto === 'Hoja N°', 'se crea');
+    k.guardarSugerido({ id: s.id, nombre: 'Dos', activo: false });
+    ok(k.sugeridos().length === 8 && k.sugeridos()[7].nombre === 'Dos' && k.sugeridos()[7].aparato === '910', 'se cambia sin perder lo demás');
+    k.borrarSugerido(s.id); ok(k.sugeridos().length === 7 && k.todosLosSugeridos().length === 8 && lanza(() => k.guardarSugerido({ id: s.id })), 'borrado: no se ve más, pero queda marcado para apagarlo en la web');
+    const otra = crearCatalogo(path.join(dir, 'juego2')); otra.iniciar(); ok(otra.sugeridos().map((q) => q.id).join() === S.map((q) => q.id).join(), 'en dos PC, los de siempre tienen el mismo id');
+    for (const f of ['tipografias-index.json', 'sugeridos-index.json']) { fs.rmSync(path.join(base, f + '.bak'), { force: true }); fs.writeFileSync(path.join(base, f), '{roto'); }
+    ok(lanza(() => k.iniciar()) && lanza(() => k.sugeridos()) && fs.readFileSync(path.join(base, 'tipografias-index.json'), 'utf8') === '{roto', 'una lista dañada no se reemplaza por la de fábrica');
+  }
 
   console.log('D. Los del fabricante');
   const real = path.join(os.homedir(), 'Desktop', 'Sellos-SVG', 'Sellos SVG');

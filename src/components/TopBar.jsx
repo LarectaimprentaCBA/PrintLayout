@@ -450,6 +450,7 @@ export default function TopBar({
   // Utilidades globales
   onOpenTemplates,
   onOpenRotulos,
+  onOpenSellos,
   onEditRotulos,
   onEditStickerCuts,
   onOpenPdfToImage,
@@ -533,6 +534,7 @@ export default function TopBar({
               label="Herramientas"
               items={[
                 onOpenRotulos && { label: 'Rótulos escolares', hint: 'Cargar tipografías y modelos de rótulo', onClick: onOpenRotulos },
+                onOpenSellos && { label: 'Sellos escolares', hint: 'Dibujos, tipografías y sellos sugeridos de la web', onClick: onOpenSellos },
                 onOpenPdfToImage && { label: 'PDF → Imagen', hint: 'Convertir un PDF en imágenes JPG o PNG', onClick: onOpenPdfToImage },
                 onOpenPdfEdit && { label: 'Editar PDF', hint: 'Sacar, ordenar o agregar páginas (guarda una copia)', onClick: onOpenPdfEdit },
                 onOpenVectorize && { label: 'Vectorizar imagen', hint: 'Pasa un logo o un dibujo a vectores (PDF o SVG)', onClick: onOpenVectorize },

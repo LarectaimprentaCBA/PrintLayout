@@ -49,6 +49,7 @@ import TemplatesManagerModal from './components/TemplatesManagerModal.jsx';
 import AdaptSheetModal from './components/AdaptSheetModal.jsx';
 import { scaleTemplateToSheet, canAdaptSheet } from './lib/templateResize.js';
 import RotulosManagerModal from './components/RotulosManagerModal.jsx';
+import SellosManagerModal from './components/SellosManagerModal.jsx';
 import RotulosPlanchaModal from './components/RotulosPlanchaModal.jsx';
 import { buildRotulosSheet, buildRotulosPdfBytes, buildRotulosTemplate } from './rotulos/planchaJob.js';
 import { repeatPdfPage } from './rotulos/repeatPages.js';
@@ -640,6 +641,7 @@ export default function App() {
   const [templatesManagerOpen, setTemplatesManagerOpen] = useState(false);
   const [adaptSheetOpen, setAdaptSheetOpen] = useState(false);
   const [rotulosOpen, setRotulosOpen] = useState(false);
+  const [sellosOpen, setSellosOpen] = useState(false);
   const [rotulosPlanchaOpen, setRotulosPlanchaOpen] = useState(false);
   // Precarga del armador: { planchaId, modeloId } (nuevo) o la receta completa
   // + { editing:true } (editar la pestaña activa).
@@ -5815,6 +5817,7 @@ export default function App() {
           onOpenJob={handleOpenJobsList}
           onOpenTemplates={() => setTemplatesManagerOpen(true)}
           onOpenRotulos={() => setRotulosOpen(true)}
+          onOpenSellos={() => setSellosOpen(true)}
           onEditStickerCuts={isStickerSheet(selected) ? handleEditStickerCuts : null}
           onEditRotulos={selected?.rotulos ? () => { setRotulosPlanchaInit({ ...selected.rotulos, editing: true }); setRotulosPlanchaOpen(true); } : null}
           onOpenPdfToImage={() => setPdfToImageOpen(true)}
@@ -6122,6 +6125,8 @@ export default function App() {
           open={rotulosOpen}
           onClose={() => setRotulosOpen(false)}
         />
+
+        <SellosManagerModal open={sellosOpen} onClose={() => setSellosOpen(false)} />
 
         <RotulosPlanchaModal
           open={rotulosPlanchaOpen}

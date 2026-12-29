@@ -48,6 +48,22 @@ contextBridge.exposeInMainWorld('printlayout', {
     listSystem: () => ipcRenderer.invoke('fonts:list-system'),
     readSystem: (id) => ipcRenderer.invoke('fonts:read-system', id),
   },
+  // Sellos escolares (dibujos, tipografías, sugeridos y publicar).
+  sellos: {
+    estado: () => ipcRenderer.invoke('sellos:estado'),
+    svgs: () => ipcRenderer.invoke('sellos:svgs'),
+    carpetaElegir: () => ipcRenderer.invoke('sellos:carpeta-elegir'),
+    dibujosAplicar: (cambios) => ipcRenderer.invoke('sellos:dibujos-aplicar', cambios),
+    dibujoEditar: (id, cambios) => ipcRenderer.invoke('sellos:dibujo-editar', { id, cambios }),
+    tipografiaElegir: () => ipcRenderer.invoke('sellos:tipografia-elegir'),
+    tipografiaAgregar: (t) => ipcRenderer.invoke('sellos:tipografia-agregar', t),
+    tipografiaEditar: (id, cambios) => ipcRenderer.invoke('sellos:tipografia-editar', { id, cambios }),
+    tipografiaLeer: (id) => ipcRenderer.invoke('sellos:tipografia-leer', id),
+    sugeridoGuardar: (s) => ipcRenderer.invoke('sellos:sugerido-guardar', s),
+    sugeridoBorrar: (id) => ipcRenderer.invoke('sellos:sugerido-borrar', id),
+    webComparar: () => ipcRenderer.invoke('sellos:web-comparar'),
+    publicar: (opts) => ipcRenderer.invoke('sellos:publicar', opts),
+  },
   // Rótulos escolares (cargar tipografías + modelos).
   rotulos: {
     fontsList: () => ipcRenderer.invoke('rotulos:fonts-list'),

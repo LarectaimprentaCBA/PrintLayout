@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { abrirTipografia } from '../sellos/pdfSello.js';
+import { leerDibujoSvg } from '../sellos/svgDibujo.js';
+import { letrasQueFaltan, nombreDeTipografia, vistaDeSugerido } from '../sellos/vistaSello.js';
+import { planDePublicacion, resumenSellos } from '../sellos/textosPublicar.js';
+import SellosDibujos, { prepararCarpeta } from './SellosDibujos.jsx';
+import SellosSugeridos from './SellosSugeridos.jsx';
+import { BOTON, BOTON_PRINCIPAL, Interruptor, SelloVista, TextoEditable } from './SellosPiezas.jsx';
+
+// "Sellos escolares": galería de dibujos, tipografías y sugeridos, y publicarlos en la
+// web. Los archivos y la web los toca el proceso principal (electron/sellos/ipc.cjs).
+
+const SOLAPAS = [['dibujos', 'Dibujos'], ['tipografias', 'Tipografías'], ['sugeridos', 'Sugeridos']];
+const COLOR = { ok: 'text-green-300', aviso: 'text-amber-300', err: 'text-red-300' };
+
+export default function SellosManagerModal({ open, onClose }) {
+  const api = typeof window !== 'undefined' ? window.printlayout?.sellos : null;
+  const [solapa, setSolapa] = useState('dibujos');
+  const [datos, setDatos] = useState(null); // { dibujos, tipografias, sugeridos }
+  const [svgs, setSvgs] = useState({});
+  const [fuentes, setFuentes] = useState({}); // id → abrirTipografia
+  const [rev, setRev] = useState(null);
+  const [progreso, setProgreso] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [prueba, setPrueba] = useState('Valentina');
+  const [plan, setPlan] = useState(null);
+  const [apagarAjenos, setApagarAjenos] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
+  const turno = useRef(0);
+
+  const error = (e) => setMensaje({ kind: 'err', text: (e && (e.error || e.message)) || 'No se pudo.' });
+  // Pide algo al proceso principal; si falla lo muestra. → la respuesta o null
+  const pedir = useCallback(async (fn) => {
+    setOcupado(true);
+    try {
+      const r = await fn();
+      if (r?.canceled) return null;
+      if (!r?.ok) { error(r); return null; }
+      return r;
+    } catch (e) { error(e); return null; } finally { setOcupado(false); }
+  }, []);
+  const poner = (r) => setDatos({ dibujos: r.dibujos, tipografias: r.tipografias, sugeridos: r.sugeridos });
+  const traerSvgs = useCallback(async () => { const r = await pedir(() => api.svgs()); if (r) setSvgs(r.svgs); }, [api, pedir]);
+
+  useEffect(() => {
+    if (!open || !api) return undefined;
+    const mio = ++turno.current;
+    setMensaje(null); setPlan(null); setRev(null); setProgreso(null); setDraft(null);
+    (async () => {
+      const r = await pedir(() => api.estado());
+      if (!r || turno.current !== mio) return;
+      poner(r);
+      await traerSvgs();
+    })();
+    return () => { turno.current += 1; };
+  }, [open, api, pedir, traerSvgs]);
+
+  // Las tipografías se abren una vez cada una.
+  useEffect(() => {
+    if (!open || !datos) return undefined;
+    let vivo = true;
+    (async () => {
+      const nuevas = {};
+      for (const t of datos.tipografias) {
+        if (fuentes[t.id]) continue;
+        try {
+          const r = await api.tipografiaLeer(t.id);
+          if (r?.ok) nuevas[t.id] = await abrirTipografia(r.bytes);
+        } catch { /* se ve como "falta la tipografía" */ }
+      }
+      if (vivo && Object.keys(nuevas).length) setFuentes((f) => ({ ...f, ...nuevas }));
+    })();
+    return () => { vivo = false; };
+  }, [open, datos, api]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const leidos = useMemo(() => {
+    const memoria = new Map();
+    return (id) => {
+      if (!memoria.has(id)) { let d = null; try { d = svgs[id] ? leerDibujoSvg(svgs[id]) : null; } catch { /* roto */ } memoria.set(id, d); }
+      return memoria.get(id);
+    };
+  }, [svgs]);
+  const metricas = Object.values(fuentes)[0]?.metricas;
+
+  const cerrar = useCallback(() => {
+    if (rev && !window.confirm('Hay una carpeta sin guardar. ¿Cerrar igual?')) return;
+    if (draft && !window.confirm('Hay un sugerido sin guardar. ¿Cerrar igual?')) return;
+    onClose?.();
+  }, [rev, draft, onClose]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const tecla = (e) => { if (e.key !== 'Escape' || ocupado) return; if (plan) setPlan(null); else cerrar(); };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [open, ocupado, plan, cerrar]);
+
+  if (!open) return null;
+
+  const cargarCarpeta = async () => {
+    setMensaje(null);
+    const c = await pedir(() => api.carpetaElegir());
+    if (!c) return;
+    const mio = turno.current;
+    setOcupado(true);
+    try {
+      const r = await prepararCarpeta(c, { sigue: () => turno.current === mio, onProgreso: (hecho, total) => setProgreso({ hecho, total }) });
+      if (r && turno.current === mio) setRev(r);
+    } catch (e) { error(e); } finally { setProgreso(null); setOcupado(false); }
+  };
+  const elegidos = rev ? rev.items.filter((x) => x.incluir) : [];
+  const guardarCarpeta = async () => {
+    const r = await pedir(() => api.dibujosAplicar({ entradas: elegidos.map((x) => x.entrada), apagar: rev.apagar }));
+    if (!r) return;
+    poner(r.estado); setRev(null); await traerSvgs();
+    setMensaje({ kind: 'ok', text: `Guardado. Nuevos: ${r.nuevos}. Cambiados: ${r.cambiados}. Apagados: ${r.apagados}. En la web todavía no cambió nada: falta “Publicar a la web”.` });
+  };
+  const editarDibujo = async (id, cambios) => {
+    setMensaje(null);
+    const r = await pedir(() => api.dibujoEditar(id, cambios));
+    if (r) poner(r);
+    return !!r;
+  };
+  const sumarTipografia = async () => {
+    setMensaje(null);
+    const a = await pedir(() => api.tipografiaElegir());
+    if (!a) return;
+    let t;
+    try { t = await abrirTipografia(a.bytes); } catch (e) { setMensaje({ kind: 'err', text: `No sirve para sellos: ${e.message}.` }); return; }
+    const faltan = letrasQueFaltan(t.metricas);
+    if (faltan.length && !window.confirm(`A esta tipografía le faltan: ${faltan.join(' ')}\n\nLos sellos que lleven esas letras no se van a poder armar.\n\n¿Agregarla igual?`)) return;
+    const r = await pedir(() => api.tipografiaAgregar({ familia: nombreDeTipografia(t.font, a.nombre), bytes: a.bytes }));
+    if (r) { poner(r); setMensaje({ kind: 'ok', text: `Agregada: ${r.tipografia.familia}.` }); }
+  };
+  const editarTipografia = async (t, cambios) => {
+    setMensaje(null);
+    const usan = datos.sugeridos.filter((s) => s.activo !== false && s.tipografia_id === t.id);
+    if (cambios.activo === false && usan.length && !window.confirm(`«${t.familia}» la usan ${usan.length === 1 ? '1 sugerido' : `${usan.length} sugeridos`}: ${usan.map((s) => s.nombre).join(', ')}.\n\nApagada, no se publican. ¿Apagarla?`)) return false;
+    const r = await pedir(() => api.tipografiaEditar(t.id, cambios));
+    if (r) poner(r);
+    return !!r;
+  };
+  const guardarSugerido = async (s) => {
+    setMensaje(null);
+    const r = await pedir(() => api.sugeridoGuardar(s));
+    if (r) { poner(r); setDraft(null); }
+  };
+  const borrarSugerido = async (s) => {
+    if (!window.confirm(`¿Borrar el sugerido «${s.nombre}»?`)) return;
+    const r = await pedir(() => api.sugeridoBorrar(s.id));
+    if (r) poner(r);
+  };
+  const moverSugerido = async (i, paso) => {
+    const [a, b] = [datos.sugeridos[i], datos.sugeridos[i + paso]];
+    const r1 = await pedir(() => api.sugeridoGuardar({ id: a.id, orden: b.orden }));
+    const r2 = r1 && await pedir(() => api.sugeridoGuardar({ id: b.id, orden: a.orden }));
+    if (r2 || r1) poner(r2 || r1);
+  };
+
+  const mirarWeb = async () => {
+    setMensaje(null); setApagarAjenos(false);
+    const c = await pedir(() => api.webComparar());
+    if (c) setPlan(planDePublicacion(c));
+  };
+  const publicar = async () => {
+    const apagar = plan.ajenos && apagarAjenos ? plan.ajenos.ids : [];
+    if (apagar.length && plan.ajenos.muchos && !window.confirm(plan.ajenos.confirmar)) return;
+    const muchos = !!(apagar.length && plan.ajenos.muchos);
+    setPlan(null); setMensaje({ kind: 'aviso', text: 'Publicando a la web…' });
+    const r = await pedir(() => api.publicar({ apagar, confirmaMuchos: muchos }));
+    if (r) setMensaje(resumenSellos(r.resultado));
+  };
+
+  const trabajando = !!(rev || progreso || draft);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div data-ventana="sellos" className="flex h-[92vh] w-[70rem] max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-ink-700 p-4">
+          <div>
+            <h3 className="text-sm font-semibold text-ink-100">Sellos escolares</h3>
+            <p className="mt-0.5 text-xs text-ink-400">Los dibujos, las tipografías y los sellos sugeridos que el cliente ve en la web.</p>
+          </div>
+          <div className="flex overflow-hidden rounded-md border border-ink-700 bg-ink-800">
+            {SOLAPAS.map(([id, t]) => (
+              <button key={id} type="button" data-solapa={id} disabled={trabajando} onClick={() => { setSolapa(id); setMensaje(null); }} className={`px-3 py-1.5 text-xs disabled:opacity-60 ${solapa === id ? 'bg-accent-600 text-white' : 'text-ink-200 hover:bg-ink-700'}`}>{t}</button>
+            ))}
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4">
+          {datos && solapa === 'dibujos' && (
+            <SellosDibujos dibujos={datos.dibujos} svgs={svgs} metricas={metricas} rev={rev} progreso={progreso} ocupado={ocupado || !metricas}
+              onCargar={cargarCarpeta} onCambiarRev={(c) => setRev((r) => ({ ...r, ...c }))} onEditar={editarDibujo} />
+          )}
+          {datos && solapa === 'tipografias' && (
+            <div>
+              <div className="mb-3 flex items-center justify-between text-xs text-ink-400">Son sólo para sellos: no se mezclan con las de rótulos. Tienen que ser .ttf.
+                <button type="button" data-accion="sumar-tipografia" disabled={ocupado} onClick={sumarTipografia} className={BOTON_PRINCIPAL}>Agregar tipografía…</button>
+              </div>
+              <ul className="divide-y divide-ink-800 rounded border border-ink-800">
+                {datos.tipografias.map((t) => (
+                  <li key={t.id} data-tipografia={t.id} className="flex items-center gap-4 p-2">
+                    <div className={t.activo === false ? 'opacity-40' : ''}>
+                      <SelloVista ancho={210} vista={vistaDeSugerido({ sugerido: { aparato: '901', orientacion: 'horizontal', datos: [{ texto: 'Hoja N°', relleno: 'puntos' }] }, nombre: 'Íñigo Peña', tipografia: fuentes[t.id] })} />
+                    </div>
+                    <div className="w-64"><TextoEditable valor={t.familia} onGuardar={(familia) => editarTipografia(t, { familia })} /></div>
+                    <Interruptor prendido={t.activo !== false} disabled={ocupado} onChange={(activo) => editarTipografia(t, { activo })} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {datos && solapa === 'sugeridos' && (
+            <SellosSugeridos sugeridos={datos.sugeridos} tipografias={datos.tipografias} dibujos={datos.dibujos} svgs={svgs} fuentes={fuentes} leidos={leidos} prueba={prueba} onPrueba={setPrueba}
+              draft={draft} onDraft={(d) => { setMensaje(null); setDraft(d); }} ocupado={ocupado} onGuardar={guardarSugerido} onBorrar={borrarSugerido} onMover={moverSugerido} />
+          )}
+        </div>
+        {plan && (
+          <div data-plan className="border-t border-amber-500/40 bg-amber-500/10 p-4 text-[11px] text-amber-100">
+            <div className="mb-1 font-medium">{plan.bloqueo || (plan.nada && !plan.ajenos ? 'La web ya está igual que esta PC.' : 'Esto va a cambiar en la web:')}</div>
+            {plan.lineas.map((l) => <div key={l}>• {l}</div>)}
+            {plan.ajenos && !plan.bloqueo && (
+              <div className="mt-2 rounded border border-amber-500/40 p-2">{plan.ajenos.texto} Puede ser de otra PC.
+                <label className="mt-1 flex items-center gap-1 font-medium"><input type="checkbox" data-apagar-ajenos checked={apagarAjenos} onChange={(e) => setApagarAjenos(e.target.checked)} />{plan.ajenos.casilla}</label>
+              </div>
+            )}
+            <div className="mt-2 flex gap-2">
+              {!plan.bloqueo && <button type="button" data-accion="confirmar-publicar" disabled={ocupado} onClick={publicar} className="rounded bg-emerald-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar</button>}
+              <button type="button" onClick={() => setPlan(null)} className={BOTON}>Cancelar</button>
+            </div>
+          </div>
+        )}
+        <div className="flex items-center gap-2 border-t border-ink-700 p-4">
+          <span data-aviso="sellos" className={`max-h-40 min-w-0 flex-1 overflow-y-auto whitespace-pre-line text-[11px] leading-tight ${COLOR[mensaje?.kind] || ''}`}>{mensaje?.text}</span>
+          {rev ? (
+            <>
+              <button type="button" className={BOTON} disabled={ocupado} onClick={() => setRev(null)}>Descartar</button>
+              <button type="button" data-accion="guardar-carpeta" className={BOTON_PRINCIPAL} disabled={ocupado || (!elegidos.length && !rev.apagar.length)} onClick={guardarCarpeta}>Guardar {elegidos.length} dibujos{rev.apagar.length ? ` y apagar ${rev.apagar.length}` : ''}</button>
+            </>
+          ) : draft ? (
+            <>
+              <button type="button" className={BOTON} disabled={ocupado} onClick={() => setDraft(null)}>Cancelar</button>
+              <button type="button" data-accion="guardar-sugerido" className={BOTON_PRINCIPAL} disabled={ocupado} onClick={() => guardarSugerido(draft)}>Guardar sugerido</button>
+            </>
+          ) : (
+            <>
+              <button type="button" data-accion="publicar" disabled={ocupado || !datos || !!progreso || !!plan} onClick={mirarWeb} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar a la web…</button>
+              <button type="button" className={BOTON} disabled={ocupado} onClick={cerrar}>Cerrar</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
