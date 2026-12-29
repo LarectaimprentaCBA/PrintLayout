@@ -373,7 +373,9 @@ const paresDeMazos = (filas) => (filas || []).map((f) => ({ quien: `el mazo «${
 //             mismo nombre tampoco se borra)
 //   raras   = [{ quien, direccion }] las que no se entienden
 function usoDe(bucket, pares) {
-  const uso = { rutas: new Set(), nombres: new Set(), raras: [] };
+  // vacias: las tablas que definen "en uso" y llegaron SIN NINGUNA FILA (lo
+  // completan usoDeRotulos / usoDeMazos, que son las que leen las tablas).
+  const uso = { rutas: new Set(), nombres: new Set(), raras: [], vacias: [] };
   for (const { quien, direccion } of pares) {
     const d = leerDireccion(direccion);
     if (d.tipo === 'archivo') { if (d.bucket === bucket) uso.rutas.add(d.ruta); }
@@ -392,15 +394,30 @@ const estaEnUso = (uso, ruta) => uso.rutas.has(ruta) || uso.nombres.has(nombreDe
 // cualquiera no se entiende, la publicación no borra nada. También la tabla de
 // letras de fotos de la web (`fuentes_fotos`): hoy apunta a otro sitio, pero si
 // algún día nombra un archivo de estos buckets, tampoco se borra.
+// UNA TABLA QUE LLEGA VACÍA NO HABILITA A BORRAR (orden 29/12, agregado A).
+// Una lista sin filas no dice "nada está en uso": también es lo que devuelve una
+// lectura que no trajo nada (otra clave, un permiso que cambió) y contesta bien.
+// Con dos publicaciones así, separadas por más de un día, se borraba lo que
+// estaba en uso. Por eso las tablas que definen "en uso" —modelos de rótulos,
+// tipografías y mazos— se anotan en `vacias` cuando llegan con 0 filas, y con
+// alguna anotada la limpieza de ese depósito no borra ni anota nada (limpiarBucket).
 async function usoDeRotulos(supabase, cfg, bucket) {
   const filasM = await supabase.listModelosRotulos(cfg);
   const filasF = await supabase.listTipografiasRotulos(cfg);
   const filasFotos = await supabase.listFuentesFotosSiHay(cfg);
-  return usoDe(bucket, [...paresDeModelos(filasM), ...paresDeFuentes(filasF), ...paresDeFuentesFotos(filasFotos)]);
+  const uso = usoDe(bucket, [...paresDeModelos(filasM), ...paresDeFuentes(filasF), ...paresDeFuentesFotos(filasFotos)]);
+  if (filasM.length === 0) uso.vacias.push('modelos de rótulos');
+  if (filasF.length === 0) uso.vacias.push('tipografías de rótulos');
+  return uso;
 }
 async function usoDeMazos(supabase, cfg) {
-  return usoDe(BUCKET_MAZOS, paresDeMazos(await supabase.listMazosBusca2(cfg)));
+  const filas = await supabase.listMazosBusca2(cfg);
+  const uso = usoDe(BUCKET_MAZOS, paresDeMazos(filas));
+  if (filas.length === 0) uso.vacias.push('mazos');
+  return uso;
 }
+// (Sin el nombre del bucket, como avisoRaras: en rótulos sale una sola vez.)
+const avisoVacias = (vacias) => `No se borró ningún archivo viejo: la web devolvió vacía la lista de ${vacias.join(' y la de ')}. Con una lista vacía no se puede saber qué archivos están en uso, así que no se borra nada. Se vuelve a mirar en la próxima publicación.`;
 // (Sin el nombre del bucket: la misma dirección frena la limpieza de arte y la de
 // tipografías, y el aviso tiene que salir una sola vez.)
 const avisoRaras = (raras) => {
@@ -418,10 +435,11 @@ const avisoRaras = (raras) => {
 //
 //   subidos     → rutas que esta publicación subió (o comprobó que son el
 //                 archivo de esta PC): entran al registro antes de mirar nada.
-//   nombradas() → { rutas, nombres, raras }: lo que las tablas dejan en uso
-//                 AHORA (usoDe). Se llama al clasificar y OTRA VEZ justo antes
-//                 de cada borrado. Si alguna dirección no se entiende (raras),
-//                 esta pasada no borra nada y lo avisa.
+//   nombradas() → { rutas, nombres, raras, vacias }: lo que las tablas dejan
+//                 en uso AHORA (usoDe). Se llama al clasificar y OTRA VEZ justo
+//                 antes de cada borrado. Si alguna dirección no se entiende
+//                 (raras) o alguna tabla llegó sin filas (vacias), esta pasada
+//                 no borra nada y lo avisa.
 //   recien      → rutas que las tablas nombraban cuando empezó esta
 //                 publicación, o que esta publicación tocó: hoy no se borran.
 //
@@ -444,6 +462,9 @@ async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recie
     out.enEspera = esperando(registro);
     const { archivos, ahora } = await supabase.listarBucket(cfg, bucket, { niveles: NIVELES[bucket] || 0 });
     let uso = await nombradas();
+    // Una tabla vacía: ni se borra ni se anota nada (la cuenta del día no puede
+    // empezar por una lectura que no trajo filas).
+    if (uso.vacias?.length) { out.aviso = avisoVacias(uso.vacias); return out; }
     if (uso.raras.length) { out.aviso = avisoRaras(uso.raras); return out; }
     const arriba = new Map(archivos.map((a) => [a.ruta, a]));
     const despues = {};
@@ -469,6 +490,7 @@ async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recie
         falla = `No se pudieron revisar los archivos viejos de ${bucket} (${err.message}): ${out.borrados > 0 ? 'no se borró ninguno más' : 'no se borró ninguno'}.`;
         break;
       }
+      if (uso.vacias?.length) { falla = avisoVacias(uso.vacias); break; }
       if (uso.raras.length) { falla = avisoRaras(uso.raras); break; }
       const tanda = [];
       for (const ruta of candidatos.slice(i, i + 100)) {
@@ -499,14 +521,27 @@ async function limpiarBucket({ supabase, cfg, anotador, bucket, nombradas, recie
   return out;
 }
 
+// APAGAR MUCHOS MODELOS DE UNA NO PUEDE SER UN CLIC (orden 29/12, agregado B).
+// Una PC con otro catálogo (no vacío) vería "se apagan N" y los apagaría todos.
+// "Muchos" = más de 5, o más de la cuarta parte de los que la web tiene activos.
+// Siendo muchos, la publicación solo los apaga si llega `confirmaMuchos`, que la
+// pantalla manda después de una confirmación aparte que nombra la cantidad.
+const MUCHOS_MODELOS = 5;
+function sonMuchos(seApagan, activos) {
+  const n = Number(seApagan) || 0;
+  return n > MUCHOS_MODELOS || (n > 0 && n * 4 > (Number(activos) || 0));
+}
+
 // Publica el catálogo de rótulos: arte de cada modelo + tipografías.
 // `store` = rotulos-store (listModels, modelDir, listFonts, fontsDir).
 // `anotador` = crearAnotador(<archivo de esta PC>).
 // `apagar` = ids de modelos que el operador confirmó apagar en la web (los que
 //   compararConLaWeb mostró). Solo se apaga un modelo que al publicar sigue
 //   activo en la web y sigue sin estar en el catálogo de esta PC.
+// `confirmaMuchos` = el operador confirmó aparte que quiere apagar "muchos"
+//   (sonMuchos). Sin eso, siendo muchos, no se apaga ninguno y se informa.
 // No corta si un modelo o una tipografía falla: sigue con el resto y lo informa.
-async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [] }) {
+async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [], confirmaMuchos = false }) {
   const models = store.listModels();
   const fonts = store.listFonts();
   const aApagar = new Set((apagar || []).map(String));
@@ -533,7 +568,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
     apagados: [], // [{ id, nombre }] quedaron con activo = false
     activosSinApagar: [], // [{ id, nombre }] siguen activos (no estaban confirmados, o no se pudo apagar)
     // Por qué no se apagó lo confirmado: 'errores' | 'faltan' | 'nada' (lo de
-    // esta PC no quedó publicado entero). null = no hubo nada que frenar.
+    // esta PC no quedó publicado entero) | 'muchos' (eran muchos y faltó la
+    // confirmación aparte). null = no hubo nada que frenar.
     sinApagarPorque: null,
     catalogoVacio: models.length === 0, // sin modelos acá no se apaga nada
     // Tipografías publicadas en la web que no están en el catálogo de esta PC.
@@ -596,7 +632,13 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
         archivos.push(a);
         recienModelos.add(t.ruta);
         propiosModelos.add(t.ruta);
-        nuevos[t.key] = { arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null };
+        // arte_incluye_recuadro por tamaño (contrato §16.1): el de ese tamaño, o
+        // el del modelo si no tiene el suyo. La columna del modelo se sigue
+        // publicando igual, para la web que todavía no lee este dato.
+        nuevos[t.key] = {
+          arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null,
+          arte_incluye_recuadro: typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : !!m.arteIncluyeRecuadro,
+        };
       }
       // El tamaño cuyo archivo falta en esta PC queda como está publicado.
       for (const key of faltan) {
@@ -689,6 +731,11 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   const publicacionEntera = result.publicados > 0 && result.errores.length === 0
     && !result.faltanArchivos.some((f) => f.tipo === 'modelo');
   const porQueNo = result.errores.length ? 'errores' : (result.faltanArchivos.some((f) => f.tipo === 'modelo') ? 'faltan' : 'nada');
+  // ¿Son muchos? Se cuenta con lo que la web tenía al empezar: lo mismo que el
+  // operador vio en el cartel (compararConLaWeb).
+  const activosAlEmpezar = [...modelosWeb.values()].filter((f) => f.activo !== false);
+  const porApagar = activosAlEmpezar.filter((f) => aApagar.has(String(f.id)) && !idsModelos.has(String(f.id))).length;
+  const faltaConfirmar = sonMuchos(porApagar, activosAlEmpezar.length) && confirmaMuchos !== true;
   let frenados = 0;
   for (const [id, filaVieja] of modelosWeb) {
     if (idsModelos.has(id)) continue;
@@ -699,8 +746,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       nombre = filaWeb.nombre || id;
       if (filaWeb.activo !== false) {
         let apagado = false;
-        if (aApagar.has(id) && models.length > 0 && !publicacionEntera) frenados += 1;
-        if (aApagar.has(id) && models.length > 0 && publicacionEntera) {
+        if (aApagar.has(id) && models.length > 0 && (!publicacionEntera || faltaConfirmar)) frenados += 1;
+        if (aApagar.has(id) && models.length > 0 && publicacionEntera && !faltaConfirmar) {
           try {
             await supabase.apagarModeloRotulo(cfg, id);
             apagado = true;
@@ -739,7 +786,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       result.errores.push({ nombre: `${nombre} (está en la web, no en esta PC)`, error: e.message });
     }
   }
-  if (frenados > 0) result.sinApagarPorque = porQueNo; // lo pasa a palabras resumenPublicacion
+  if (frenados > 0) result.sinApagarPorque = publicacionEntera ? 'muchos' : porQueNo; // lo pasa a palabras resumenPublicacion
   const porNombre = (a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true });
   result.apagados.sort(porNombre);
   result.activosSinApagar.sort(porNombre);
@@ -794,7 +841,8 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
 
 // ANTES de publicar: qué modelos tiene ACTIVOS la web que el catálogo de esta PC
 // no tiene. Son los que la publicación va a apagar si el operador confirma.
-// Solo lee. → { enCatalogo, activosEnLaWeb, seApagan: [{ id, nombre }], catalogoVacio }
+// Solo lee. → { enCatalogo, activosEnLaWeb, seApagan: [{ id, nombre }], muchos, catalogoVacio }
+// (muchos: apagarlos pide una confirmación aparte → sonMuchos)
 async function compararConLaWeb({ supabase, cfg, store }) {
   const models = store.listModels();
   const ids = new Set(models.map((m) => String(m.id)));
@@ -805,7 +853,7 @@ async function compararConLaWeb({ supabase, cfg, store }) {
     .filter((f) => !ids.has(String(f.id)))
     .map((f) => ({ id: String(f.id), nombre: String(f.nombre || f.id) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
-  return { enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, catalogoVacio: models.length === 0 };
+  return { enCatalogo: models.length, activosEnLaWeb: activos.length, seApagan, muchos: sonMuchos(seApagan.length, activos.length), catalogoVacio: models.length === 0 };
 }
 
 // Pedidos de rótulos SIN ARMAR que usan alguno de esos modelos: para avisar
@@ -959,6 +1007,7 @@ module.exports = {
   crearAnotador,
   limpiarBucket,
   publicarRotulos,
+  sonMuchos,
   compararConLaWeb,
   pedidosSinArmar,
   publicarMazo,

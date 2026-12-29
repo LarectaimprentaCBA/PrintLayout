@@ -22,6 +22,7 @@
 // pantalla de rótulos) sigue como siempre: lo que falta se ve en la vista.
 
 import { planchaCeldas, existePlancha } from './planchas.js';
+import { incluyeRecuadroDe } from './marcaRecuadro.js';
 import { leerCmap, caracteresFaltantes, describirCaracter } from '../vendor/tarjetas-motor/pdf/glifos.js';
 
 export const fallo = (code, message) => Object.assign(new Error(message), { code });
@@ -110,7 +111,6 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
     throw fallo('PLANCHA_INEXISTENTE', `La plancha "${spec.planchaId}" del pedido no existe en esta versión de la app.`);
   }
   const usedSizes = planchaUsedSizes(spec.planchaId);
-  const drawBox = !model.arteIncluyeRecuadro && !spec.noBox;
   const family = await ensureFamily(api, spec.fontId);
   if (estricto && !family && String(spec.text ?? '').trim().length > 0) {
     throw fallo('FUENTE', `No se pudo cargar la tipografía del pedido (${spec.fontId || 'sin tipografía'}) en esta PC: el nombre saldría sin letra.`);
@@ -139,7 +139,11 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
       throw fallo('ARTE', `No se pudo leer el arte del tamaño "${size}" del modelo "${model.nombre || model.id}" en esta PC.`);
     }
     const textBox = sanitizeBox(spec.boxOverrides?.[size] || s.textBox);
-    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox };
+    // La marca "el arte ya trae el recuadro" va POR TAMAÑO (marcaRecuadro.js):
+    // hay modelos donde un tamaño trae la placa y otro no. El programa dibuja
+    // el recuadro solo donde el arte no lo trae.
+    const incluye = incluyeRecuadroDe(model, size);
+    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox, arteIncluyeRecuadro: incluye, drawBox: !incluye && !spec.noBox };
   }
-  return { model, family, usedSizes, drawBox, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
+  return { model, family, usedSizes, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
 }

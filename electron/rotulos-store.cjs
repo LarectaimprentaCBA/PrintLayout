@@ -4,6 +4,7 @@ const path = require('node:path');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const { leerJson, escribirJson } = require('./json-safe.cjs');
 const { ordenarPorIds } = require('./rotulos-carpeta.cjs');
+const { anotarEnLista } = require('./rotulos-modelo.cjs');
 
 // Almacen local de "Rotulos escolares": dos catalogos (tipografias y modelos)
 // bajo userData/rotulos/. Solo maneja el JSON; el copiado/borrado de archivos
@@ -144,6 +145,20 @@ function reorderModels(ids) {
   return { ok: true, total: ordenados.length };
 }
 
+// Anota datos en tamaños de modelos sin tocar sus archivos (la marca por tamaño,
+// lo que se sabe de la detección, un recuadro traído de un respaldo). Una sola
+// escritura del índice. → { ok, tocados }
+function anotarModelos(cambios) {
+  const { lista, tocados } = anotarEnLista(readArray(modelsIndexPath()), cambios);
+  if (tocados > 0) writeArray(modelsIndexPath(), lista);
+  return { ok: true, tocados };
+}
+
+// Reemplaza la lista entera de modelos (al restaurar un respaldo).
+function reemplazarModelos(lista) {
+  writeArray(modelsIndexPath(), lista);
+}
+
 module.exports = {
   ensureDirs,
   rotulosDir,
@@ -159,4 +174,6 @@ module.exports = {
   saveModel,
   removeModel,
   reorderModels,
+  anotarModelos,
+  reemplazarModelos,
 };

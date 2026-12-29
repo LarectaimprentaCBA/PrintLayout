@@ -7,12 +7,21 @@ import {
   RESIZE_HANDLES,
   RESIZE_EDGES,
 } from '../rotulos/boxEditing.js';
-import { CLAVES_TAMANO, arteIncluyeRecuadroDe } from '../rotulos/detectarRecuadro.js';
+import { CLAVES_TAMANO } from '../rotulos/detectarRecuadro.js';
 import { prepararArte } from '../rotulos/prepararArte.js';
-import { analizarCarpeta, guardarLote, materializarSlot, resumenLote } from '../rotulos/cargaCarpeta.js';
+import {
+  analizarCarpeta, guardarLote, materializarSlot, resumenLote, elegirRecuadro, pedirElegir, separarDelCargado, sinParDe,
+} from '../rotulos/cargaCarpeta.js';
+import { incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
+import {
+  pendientes, sinMedir, estaPendiente, motivosDe as motivosDePendiente, marcarVisto, mismaCaja,
+  diferenciasConRespaldo, cambiosDesdeRespaldo,
+} from '../rotulos/paraRevisar.js';
+import { medirCatalogo, cambiosVigentes } from '../rotulos/medirCatalogo.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
+import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './RotulosRevisar.jsx';
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan } from '../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, decidirApagar } from '../rotulos/avisosModelos.js';
 
 // Gestor de "Rótulos escolares" — Fase 1: CARGAR.
 //   · Tipografías: subir/validar/listar/eliminar fuentes .ttf/.otf.
@@ -22,6 +31,10 @@ import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan } fro
 //   · "Cargar carpeta": muchos modelos de una vez. El programa busca solo el
 //     recuadro del nombre en cada imagen y el operador revisa antes de guardar
 //     (RotulosCargaCarpeta.jsx + src/rotulos/cargaCarpeta.js).
+//   · "Para revisar": los tamaños donde el recuadro no quedó claro, hasta que el
+//     operador los mira (RotulosRevisar.jsx + src/rotulos/paraRevisar.js).
+//   · "Respaldos": volver a una copia del catálogo, o traer solo sus recuadros.
+//   La marca "el arte ya trae el recuadro" va POR TAMAÑO (marcaRecuadro.js).
 // NO genera nada (sin texto, plancha, corte ni QR): eso va en otra orden.
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -46,27 +59,55 @@ const extFromFile = (file) => {
 // El tamaño que se edita, a partir de un arte preparado (prepararArte).
 // `original` = la imagen como la eligió el operador: se guarda en `fuente` con
 // el giro aplicado, para poder girarla otra vez sin perder calidad.
-function slotDeArte(p, original, textBoxPrevio) {
+// `previo` = el tamaño como estaba (si se está cambiando la imagen): conserva
+// su recuadro y su marca "el arte ya trae el recuadro". En un tamaño nuevo, la
+// marca se termina de decidir con los demás tamaños a la vista (marcasSolas).
+function slotDeArte(p, original, previo) {
+  const incluye = typeof previo?.incluye === 'boolean' ? previo.incluye : false;
   return {
     dataUrl: p.dataUrl,
     ext: p.ext,
     wPx: p.wPx,
     hPx: p.hPx,
-    textBox: textBoxPrevio || p.textBox,
+    textBox: previo?.textBox || p.textBox,
+    incluye,
     thumb: p.thumb,
     tipo: p.tipo,
     confianza: p.confianza,
     notas: p.notas,
     vertical: p.vertical,
+    detectado: { textBox: p.textBox, incluye },
     fuente: { dataUrl: original.dataUrl, ext: original.ext, giro: p.giro },
   };
 }
 
-// En un modelo NUEVO, la marca "el arte ya incluye el recuadro" se pone sola
-// según lo que se encontró en las imágenes, hasta que el operador la toca.
-function recuadroSolo(prev, slots) {
-  if (prev.id || prev.recuadroTocado) return {};
-  return { arteIncluyeRecuadro: arteIncluyeRecuadroDe(slots) };
+// La marca "el arte ya trae el recuadro" que el operador todavía no tocó se pone
+// sola al subir (o girar) una imagen: marcaRecuadro.js → marcasAlSubir.
+// `prev` = el borrador como estaba; `slots` = con la imagen nueva ya puesta.
+function marcasSolas(prev, slots, sizeKey) {
+  return marcasAlSubir(slots, sizeKey, { modeloNuevo: !prev.id && !prev.lote, yaEstaba: !!prev.slots[sizeKey] });
+}
+
+// Cuando en un tamaño hay dos recuadros para elegir (el de antes y el que
+// encuentra el programa), el que no está puesto se ve en línea verde punteada
+// (`slot.alterna`) y un botón lo cambia por el otro.
+const EL_DE_ANTES = 'el recuadro de antes';
+const EL_NUEVO = 'el que encuentra el programa';
+// ¿Mismo recuadro y misma marca?
+const igualQue = (a, b) => !!a && !!b && mismaCaja(a.textBox, b.textBox, 0.001) && !!a.incluye === !!b.incluye;
+
+// El cartel ámbar de un tamaño en el editor (null = nada que avisar).
+function avisoDeTamano(draft, key) {
+  const s = draft?.slots?.[key];
+  if (!s) return null;
+  if (draft.lote) {
+    return s.anterior && s.duda ? 'El dibujo cambió justo donde iba el nombre: fijate cuál de los dos recuadros va.' : null;
+  }
+  if (!estaPendiente(s.deteccion)) return null;
+  const motivos = motivosDePendiente(s.deteccion, s.guardado?.incluye).join(' ');
+  return `${motivos} ${draft.revisar === key
+    ? 'Si está bien así, guardá sin tocarlo: sale de la lista «Para revisar».'
+    : 'Si lo corregís y guardás, sale de la lista «Para revisar».'}`;
 }
 
 // Caja por defecto en la parte baja del rótulo (el usuario la mueve).
@@ -100,7 +141,7 @@ function makeThumb(dataUrl, maxPx = 200) {
 // Editor de UNA imagen de un tamaño, con la caja de texto encima (mover /
 // redimensionar por 8 tiradores / ROTAR con el punto verde). La caja guarda
 // {x,y,w,h,rotation}; el resize opera en el marco LOCAL (rotado) de la caja.
-function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado }) {
+function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado, onIncluye, onUsarAlterna, aviso, notaVacio }) {
   const dragRef = useRef(null);
   const inputRef = useRef(null);
   const frameRef = useRef(null);
@@ -118,6 +159,7 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
   const radiusPx = size.radius * scale;
   const box = sanitizeBox(slot?.textBox);
   const rot = box?.rotation || 0;
+  const otra = slot?.alterna?.textBox ? sanitizeBox(slot.alterna.textBox) : null;
   // Margen de la zona segura para escribir (mismo criterio que la hoja: 2mm),
   // acotado para que nunca tape un rótulo chico.
   const safeMm = Math.max(0, Math.min(2, Math.min(size.cutW, size.cutH) / 2 - 0.5));
@@ -222,6 +264,11 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
           onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(f); e.target.value = ''; }}
         />
       </div>
+      {aviso && (
+        <div data-aviso-tamano={size.key} className="mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+          {aviso}
+        </div>
+      )}
 
       <div ref={frameRef} className="relative mx-auto" style={{ width: `${DISP_W}px`, height: `${dispH}px` }}>
         {/* Capa ARTE: la imagen llena TODO el marco = corte + 1 mm de sangrado por
@@ -278,6 +325,23 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
           />
         )}
 
+        {/* El otro recuadro (el de antes o el que encuentra el programa): solo se
+            ve, en verde punteado; se elige con el botón de abajo. */}
+        {slot && otra && (
+          <div
+            data-recuadro-alterna={size.key}
+            className="pointer-events-none absolute border-2 border-dashed border-emerald-400"
+            style={{
+              left: `${bleedPx + otra.x * scale}px`,
+              top: `${bleedPx + otra.y * scale}px`,
+              width: `${otra.w * scale}px`,
+              height: `${otra.h * scale}px`,
+              transform: `rotate(${otra.rotation || 0}deg)`,
+              transformOrigin: 'center',
+            }}
+          />
+        )}
+
         {/* Capa caja: sin recorte, encima, rotada. Coords del CORTE, desplazadas
             por el sangrado para caer dentro del corte. */}
         {slot && box && (
@@ -331,9 +395,37 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
           <div className="text-center text-[10px] text-ink-500">
             Recuadro del nombre: {fmt(box.w)} × {fmt(box.h)} mm · {Math.round(rot)}° — el nombre se ajusta adentro
           </div>
+          {otra && onUsarAlterna && (
+            <div className="flex items-center justify-center gap-2 text-[11px] text-ink-300">
+              <span>La línea verde punteada es {slot.alterna.nombre}.</span>
+              <button
+                type="button"
+                data-accion="usar-el-otro"
+                onClick={onUsarAlterna}
+                className="rounded border border-emerald-600/60 px-2 py-0.5 text-emerald-200 hover:bg-emerald-500/10"
+              >
+                Usar ese
+              </button>
+            </div>
+          )}
+          {onIncluye && (
+            <label
+              className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-ink-200"
+              title="Tildalo solo si el recuadro blanco ya viene pegado en la imagen de este tamaño. Destildado: el recuadro lo dibuja el programa, con el color que elijas al armar la plancha."
+            >
+              <input
+                type="checkbox"
+                data-incluye={size.key}
+                checked={!!slot.incluye}
+                onChange={(e) => onIncluye(e.target.checked)}
+                className="h-4 w-4 accent-accent-500"
+              />
+              <span>En este tamaño el arte ya trae el recuadro del nombre</span>
+            </label>
+          )}
         </div>
       ) : (
-        <div className="mt-2 text-center text-[10px] text-ink-400">Subí la imagen del arte de este tamaño.</div>
+        <div className="mt-2 text-center text-[10px] text-ink-400">{notaVacio || 'Subí la imagen del arte de este tamaño.'}</div>
       )}
     </div>
   );
@@ -373,6 +465,8 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   // Modelo en edición (nuevo o re-editado): { id?, nombre, slots:{grande,intermedio,chico} }
   // Con `lote` = número del modelo: se está corrigiendo uno de "Cargar carpeta".
+  // Con `revisar` = tamaño: se abrió desde "Para revisar" para mirar ese tamaño.
+  // Cada slot lleva su marca `incluye` ("el arte ya trae el recuadro").
   const [draft, setDraft] = useState(null);
   // "Cargar carpeta": { fase, carpeta, items, sinPar, ignorados, filtro, borrarLosDemas, progreso }
   const [lote, setLote] = useState(null);
@@ -380,6 +474,17 @@ export default function RotulosManagerModal({ open, onClose }) {
   // Guardar una carpeta o borrar un modelo: de a uno (antes le preguntan a la web)
   const ocupadoRef = useRef(false);
   const [slotOcupado, setSlotOcupado] = useState(null); // tamaño que se está girando / buscando
+  // Qué se ve en la pestaña Modelos: 'lista' | 'revisar' (Para revisar) | 'respaldos'
+  const [vista, setVista] = useState('lista');
+  // Medición de los modelos cargados antes de que existiera "Para revisar"
+  const [medicion, setMedicion] = useState(null); // { hecho, total } mientras mide
+  const medicionRef = useRef({ corriendo: false, intentados: new Set() });
+  const [respaldos, setRespaldos] = useState(null); // [{ nombre, fecha, modelos }]
+  const [traer, setTraer] = useState(null); // { respaldo, difs, elegidos:["id/tamaño"] }
+  const abiertoRef = useRef(false);
+  const ocupadaRef = useRef(false); // hay una carpeta o un modelo abierto
+  abiertoRef.current = !!open;
+  ocupadaRef.current = !!lote || !!draft;
 
   const refresh = useCallback(async () => {
     if (!api) return;
@@ -398,6 +503,9 @@ export default function RotulosManagerModal({ open, onClose }) {
   useEffect(() => {
     if (!open) return;
     setFeedback(null);
+    setVista('lista');
+    setTraer(null);
+    medicionRef.current.intentados = new Set();
     loadCfg();
     refresh();
   }, [open, refresh, loadCfg]);
@@ -405,6 +513,65 @@ export default function RotulosManagerModal({ open, onClose }) {
   // El cartel de "se apagan en la web" vale para el catálogo con el que se armó:
   // si el catálogo cambia (o la ventana se cierra) hay que comparar de nuevo.
   useEffect(() => { setSeApagan(null); }, [open, models]);
+
+  // La primera vez con un catálogo cargado antes de esta versión: se vuelve a
+  // pasar el buscador por los artes guardados para armar sola la lista "Para
+  // revisar". NO mueve ningún recuadro: solo anota (y antes guarda una copia de
+  // la lista de modelos). Si se abre una carpeta o un modelo, se corta y arranca
+  // de nuevo después.
+  useEffect(() => {
+    if (!open || !api?.modelsAnotar || lote || draft) return;
+    const estado = medicionRef.current;
+    if (estado.corriendo) return;
+    const faltan = sinMedir(models).filter((x) => !estado.intentados.has(`${x.id}/${x.key}`));
+    if (faltan.length === 0) return;
+    estado.corriendo = true;
+    (async () => {
+      try {
+        const r = await medirCatalogo({
+          api,
+          models,
+          preparar: prepararArte,
+          saltear: estado.intentados,
+          sigue: () => abiertoRef.current && !ocupadaRef.current,
+          onProgreso: (hecho, total) => setMedicion({ hecho, total }),
+        });
+        if (!r) return; // se cortó: no se anota nada
+        // Lo que no se pudo leer no se reintenta mientras la ventana siga abierta.
+        for (const clave of r.sinLeer) estado.intentados.add(clave);
+        if (r.cambios.length === 0) return;
+        // Lo medido vale solo si el catálogo sigue como cuando se midió.
+        const frescos = await api.modelsList();
+        const cambios = cambiosVigentes(r.cambios, Array.isArray(frescos) ? frescos : []);
+        if (cambios.length === 0) return;
+        const w = await api.modelsAnotar(cambios, { copia: true });
+        if (!w?.ok) {
+          for (const x of faltan) estado.intentados.add(`${x.id}/${x.key}`); // no insistir
+          setFeedback({ kind: 'err', text: `No se pudo anotar la revisión de los modelos ya cargados (${w?.error || 'sin detalle'}). No se cambió nada.` });
+          return;
+        }
+        const nuevos = await api.modelsList();
+        const lista = Array.isArray(nuevos) ? nuevos : [];
+        // Lo que siga sin anotar después de anotar no se vuelve a medir sin fin.
+        for (const x of sinMedir(lista)) estado.intentados.add(`${x.id}/${x.key}`);
+        setModels(lista);
+        const quedan = pendientes(lista).length;
+        const marcas = r.marcasCambiadas.length;
+        setFeedback({
+          kind: quedan > 0 ? 'aviso' : 'ok',
+          text: [
+            `Miré los modelos ya cargados (no moví ningún recuadro): ${quedan === 0 ? 'no quedó ningún tamaño para revisar.' : `${quedan === 1 ? 'quedó 1 tamaño' : `quedaron ${quedan} tamaños`} para revisar (botón “Para revisar”).`}`,
+            marcas > 0 ? `En ${marcas === 1 ? '1 tamaño el modelo decía' : `${marcas} tamaños el modelo decía`} «el arte ya trae el recuadro» pero en ${marcas === 1 ? 'ese tamaño' : 'esos tamaños'} no lo encontré: ahí ahora lo dibuja el programa. ${marcas === 1 ? 'Está' : 'Están'} en esa lista para que ${marcas === 1 ? 'lo' : 'los'} mires.` : '',
+          ].filter(Boolean).join('\n'),
+        });
+      } catch (e) {
+        setFeedback({ kind: 'err', text: `No se pudo revisar los modelos ya cargados (${e.message || 'sin detalle'}). No se cambió nada.` });
+      } finally {
+        estado.corriendo = false;
+        setMedicion(null);
+      }
+    })();
+  }, [open, api, models, lote, draft]);
 
   // Guardar la carpeta compartida → recargar el catálogo desde la base nueva.
   const saveSharedDir = useCallback(async () => {
@@ -432,14 +599,16 @@ export default function RotulosManagerModal({ open, onClose }) {
   // (resumenPublicacion: qué se subió, qué no hizo falta, con qué caché quedó,
   // qué archivos faltan en esta PC y qué queda en la web que acá ya no está).
   // `apagar` = ids de los modelos que el operador confirmó apagar en la web.
-  const publicarAhora = useCallback(async (apagar) => {
+  // `confirmaMuchos` = eran muchos y lo confirmó aparte (sin eso el programa no
+  // los apaga). `sinApagar` = eligió "Publicar sin apagar".
+  const publicarAhora = useCallback(async (apagar, { confirmaMuchos = false, sinApagar = false } = {}) => {
     setSeApagan(null);
     setPublishing(true);
     setFeedback({ kind: 'ok', text: 'Publicando a la web…' });
     try {
-      const r = await api.publishWeb({ apagar });
+      const r = await api.publishWeb({ apagar, confirmaMuchos });
       if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudo publicar.' }); return; }
-      const res = resumenPublicacion(r);
+      const res = resumenPublicacion(r, { sinApagar });
       setFeedback({ kind: res.kind, text: res.text });
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo publicar.' });
@@ -520,10 +689,17 @@ export default function RotulosManagerModal({ open, onClose }) {
     if (!open) return undefined;
     // Con una carpeta en revisión, Escape no cierra la ventana (se perdería lo
     // revisado): solo vuelve del editor a la lista.
-    const onKey = (e) => { if (e.key === 'Escape') { if (draft) setDraft(null); else if (!lote) handleClose(); } };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (draft) setDraft(null);
+      else if (lote) return;
+      else if (traer) setTraer(null);
+      else if (vista !== 'lista') setVista('lista');
+      else handleClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, draft, lote, handleClose]);
+  }, [open, draft, lote, traer, vista, handleClose]);
 
   if (!open) return null;
 
@@ -547,10 +723,11 @@ export default function RotulosManagerModal({ open, onClose }) {
   // --- Modelos ---
   const newModel = () => {
     setFeedback(null);
-    setDraft({ nombre: '', arteIncluyeRecuadro: false, slots: { grande: null, intermedio: null, chico: null } });
+    setDraft({ nombre: '', slots: { grande: null, intermedio: null, chico: null } });
   };
 
-  const editModel = async (m) => {
+  // `revisar` = el tamaño que se viene a mirar desde la lista "Para revisar".
+  const editModel = async (m, { revisar = null } = {}) => {
     setBusy(true);
     setFeedback(null);
     try {
@@ -560,17 +737,22 @@ export default function RotulosManagerModal({ open, onClose }) {
         if (s?.arteFile) {
           const r = await api.readImage({ modelId: m.id, arteFile: s.arteFile });
           if (r?.ok) {
+            const incluye = incluyeRecuadroDe(m, key);
             slots[key] = {
               dataUrl: r.dataUrl,
               ext: s.ext || 'png',
               wPx: s.wPx || null,
               hPx: s.hPx || null,
               textBox: s.textBox || defaultBox(sizeDef(key).cutW, sizeDef(key).cutH),
+              incluye,
+              deteccion: s.deteccion || null,
+              // Como está guardado: para saber, al guardar, qué tocó el operador.
+              guardado: s.textBox ? { textBox: s.textBox, incluye } : null,
             };
           }
         }
       }
-      setDraft({ id: m.id, nombre: m.nombre, arteIncluyeRecuadro: !!m.arteIncluyeRecuadro, slots });
+      setDraft({ id: m.id, nombre: m.nombre, revisar, slots });
     } finally { setBusy(false); }
   };
 
@@ -586,8 +768,9 @@ export default function RotulosManagerModal({ open, onClose }) {
         const p = await prepararArte(original.dataUrl, sizeKey, { giro: 'auto', ext: original.ext });
         setDraft((prev) => {
           if (!prev) return prev;
-          const slots = { ...prev.slots, [sizeKey]: slotDeArte(p, original, prev.slots[sizeKey]?.textBox) };
-          return { ...prev, slots, ...recuadroSolo(prev, slots) };
+          const antes = prev.slots[sizeKey];
+          const slots = { ...prev.slots, [sizeKey]: { ...(antes || {}), ...slotDeArte(p, original, antes), alterna: null } };
+          return { ...prev, slots: marcasSolas(prev, slots, sizeKey) };
         });
       } catch (e) {
         setFeedback({ kind: 'err', text: e.message || 'No se pudo leer la imagen.' });
@@ -615,7 +798,13 @@ export default function RotulosManagerModal({ open, onClose }) {
   const girarSlot = (sizeKey) => conTamano(sizeKey, async (s) => {
     const f = s.fuente || { dataUrl: s.dataUrl, ext: s.ext, giro: 0 };
     const p = await prepararArte(f.dataUrl, sizeKey, { giro: ((f.giro || 0) + 90) % 360, ext: f.ext });
-    setDraft((prev) => (prev ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], ...slotDeArte(p, f) } } } : prev));
+    // (el recuadro se busca de nuevo; la marca del tamaño queda como estaba,
+    // salvo en un modelo nuevo donde todavía la pone el programa)
+    setDraft((prev) => {
+      if (!prev?.slots?.[sizeKey]) return prev;
+      const slots = { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], ...slotDeArte(p, f, { incluye: !!prev.slots[sizeKey].incluye }), alterna: null } };
+      return { ...prev, slots: marcasSolas(prev, slots, sizeKey) };
+    });
   });
   const buscarRecuadro = (sizeKey) => conTamano(sizeKey, async (s) => {
     let p;
@@ -628,8 +817,36 @@ export default function RotulosManagerModal({ open, onClose }) {
       const vertical = rot === -90 ? 'izq' : (rot === 90 ? 'der' : null);
       p = await prepararArte(s.dataUrl, sizeKey, { giro: 0, ext: s.ext, vertical, sangrado: false });
     }
-    changeBox(sizeKey, p.textBox);
+    // Se pone el que encontró y el que había queda a la vista, en verde
+    // punteado, para poder volver a él. La marca del tamaño no se toca.
+    setDraft((prev) => {
+      const cur = prev?.slots?.[sizeKey];
+      if (!cur) return prev;
+      const hallado = { textBox: p.textBox, incluye: !!cur.incluye };
+      const habia = { textBox: cur.textBox, incluye: !!cur.incluye };
+      return {
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [sizeKey]: {
+            ...cur, ...hallado, tipo: p.tipo, confianza: p.confianza, detectado: hallado,
+            alterna: igualQue(hallado, habia) ? null : { ...habia, nombre: EL_DE_ANTES },
+          },
+        },
+      };
+    });
   });
+  // Cambia el recuadro puesto por el otro (el de la línea verde punteada).
+  const usarAlterna = (sizeKey) => setDraft((prev) => {
+    const s = prev?.slots?.[sizeKey];
+    if (!s?.alterna) return prev;
+    const queda = { textBox: s.textBox, incluye: !!s.incluye, nombre: s.alterna.nombre === EL_DE_ANTES ? EL_NUEVO : EL_DE_ANTES };
+    return { ...prev, slots: { ...prev.slots, [sizeKey]: { ...s, textBox: s.alterna.textBox, incluye: !!s.alterna.incluye, alterna: queda } } };
+  });
+  // La marca "el arte ya trae el recuadro" de UN tamaño.
+  const cambiarIncluye = (sizeKey, incluye) => setDraft((prev) => (prev?.slots?.[sizeKey]
+    ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], incluye: !!incluye, incluyeTocada: true } } }
+    : prev));
 
   // ---------- Cargar carpeta: muchos modelos de una vez ----------
   const cargarCarpeta = async () => {
@@ -675,6 +892,16 @@ export default function RotulosManagerModal({ open, onClose }) {
   const cambiarItem = (numero, patch) => {
     setLote((l) => (l ? { ...l, items: l.items.map((it) => (it.numero === numero ? { ...it, ...patch } : it)) } : l));
   };
+  // Lo mismo con una función (elegir recuadro, volver a detectar, "no es el
+  // mismo modelo"). Los modelos de antes que no vienen en la carpeta se vuelven
+  // a contar: al separar uno, el que ya estaba pasa a ser de esos.
+  const cambiarItemCon = (numero, fn) => {
+    setLote((l) => {
+      if (!l) return l;
+      const items = l.items.map((it) => (it.numero === numero ? fn(it) : it));
+      return { ...l, items, sinPar: sinParDe(items, models) };
+    });
+  };
 
   // Abre un modelo de la carpeta en el editor de siempre, para corregirlo.
   const abrirItem = async (numero) => {
@@ -687,14 +914,25 @@ export default function RotulosManagerModal({ open, onClose }) {
       for (const key of CLAVES_TAMANO) {
         const s = it.slots[key];
         if (!s) continue;
-        if (s.dataUrl) { slots[key] = { ...s }; continue; }
-        const a = await materializarSlot({ api, slot: s, key, preparar: prepararArte });
-        slots[key] = {
-          ...s, dataUrl: a.dataUrl, ext: a.ext, wPx: a.wPx, hPx: a.hPx,
-          fuente: { dataUrl: a.original.dataUrl, ext: a.original.ext, giro: s.giro },
-        };
+        let slot = { ...s };
+        if (!s.dataUrl) {
+          const a = await materializarSlot({ api, slot: s, key, preparar: prepararArte });
+          slot = {
+            ...s, dataUrl: a.dataUrl, ext: a.ext, wPx: a.wPx, hPx: a.hPx,
+            fuente: { dataUrl: a.original.dataUrl, ext: a.original.ext, giro: s.giro },
+          };
+        }
+        // Modelo que ya estaba: el otro recuadro (el de antes o el que encontró
+        // el programa en el dibujo nuevo) queda a la vista para poder elegirlo.
+        slot.alterna = null;
+        if (s.anterior && !s.aMano) {
+          const puesto = { textBox: slot.textBox, incluye: !!slot.incluye };
+          if (!igualQue(puesto, s.anterior)) slot.alterna = { textBox: s.anterior.textBox, incluye: !!s.anterior.incluye, nombre: EL_DE_ANTES };
+          else if (!igualQue(s.anterior, s.detectado)) slot.alterna = { textBox: s.detectado.textBox, incluye: !!s.detectado.incluye, nombre: EL_NUEVO };
+        }
+        slots[key] = slot;
       }
-      setDraft({ lote: numero, nombre: it.numero, arteIncluyeRecuadro: !!it.arteIncluyeRecuadro, recuadroTocado: true, slots });
+      setDraft({ lote: numero, nombre: it.numero, quedan: it.quedan || [], slots });
     } catch (e) {
       setFeedback({ kind: 'err', text: e.message || 'No se pudo abrir el modelo.' });
     } finally {
@@ -707,9 +945,19 @@ export default function RotulosManagerModal({ open, onClose }) {
   const aplicarItem = () => {
     if (!draft?.lote) return;
     const slots = {};
-    for (const key of CLAVES_TAMANO) slots[key] = draft.slots[key] ? { ...draft.slots[key] } : null;
+    for (const key of CLAVES_TAMANO) {
+      const s = draft.slots[key];
+      if (!s) { slots[key] = null; continue; }
+      const { alterna: _otra, ...resto } = s;
+      // ¿Con cuál se quedó? El de antes, el que encontró el programa, o uno
+      // acomodado a mano (ese ya no es ninguno de los dos).
+      const puesto = { textBox: s.textBox, incluye: !!s.incluye };
+      if (s.anterior && igualQue(puesto, s.anterior)) slots[key] = { ...resto, eleccion: 'anterior', aMano: false };
+      else if (igualQue(puesto, s.detectado)) slots[key] = { ...resto, eleccion: s.anterior ? 'detectado' : null, aMano: false };
+      else slots[key] = { ...resto, aMano: true };
+    }
     if (!CLAVES_TAMANO.some((k) => slots[k])) { setFeedback({ kind: 'err', text: 'El modelo quedó sin ninguna imagen.' }); return; }
-    cambiarItem(draft.lote, { slots, arteIncluyeRecuadro: !!draft.arteIncluyeRecuadro, revisado: true, incluir: true, fallas: [] });
+    cambiarItem(draft.lote, { slots, revisado: true, incluir: true, fallas: [] });
     setDraft(null);
     setFeedback(null);
   };
@@ -732,8 +980,10 @@ export default function RotulosManagerModal({ open, onClose }) {
     setFeedback(null);
     const aviso = [
       `Vas a guardar ${aCargar} modelo(s) en el catálogo.`,
-      r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está.` : '',
-      r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se actualizan.` : '',
+      r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está y quedan en la lista «Para revisar».` : '',
+      r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se les cambia SOLO el dibujo. El recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban.` : '',
+      r0.porElegir > 0 ? `En ${r0.porElegir} tamaño(s) el dibujo cambió donde iba el nombre y no elegiste recuadro: queda el de antes.` : '',
+      r0.renombrados.length > 0 ? `Cambian de nombre: ${r0.renombrados.map((x) => `el «${x.de}» pasa a llamarse «${x.a}»`).join(', ')}.` : '',
       borra > 0 ? `Se borran ${borra} modelo(s) de antes que no vienen en la carpeta. Siguen activos en la web hasta que publiques.` : '',
       models.length > 0 ? 'Antes se guarda una copia de los modelos de hoy.' : '',
       pedidos ? `\n${pedidos}\n` : '',
@@ -774,12 +1024,17 @@ export default function RotulosManagerModal({ open, onClose }) {
         return;
       }
       setLote(null);
+      // Termina diciendo cuántos quedaron para revisar, y lleva a esa vista.
+      if (r.paraRevisar > 0) { setTab('modelos'); setVista('revisar'); }
       setFeedback({
         kind: 'ok',
         text: [
           `Se guardaron ${r.guardados} modelos.`,
           r.borrados > 0 ? `Se borraron ${r.borrados} de antes.` : '',
           r.respaldo ? `\nCopia de los modelos de antes: ${r.respaldo}` : '',
+          r.paraRevisar > 0
+            ? `\n${r.paraRevisar === 1 ? 'Quedó 1 tamaño' : `Quedaron ${r.paraRevisar} tamaños`} para revisar: ${r.paraRevisar === 1 ? 'es el que está' : 'son los que están'} acá arriba.`
+            : '\nNo quedó ningún tamaño para revisar.',
           '\nCuando quieras, “Publicar a la web”.',
         ].filter(Boolean).join(' '),
       });
@@ -816,11 +1071,25 @@ export default function RotulosManagerModal({ open, onClose }) {
         if (pedidos && !window.confirm(`${pedidos}\n\n¿Guardar igual?`)) return;
       }
       const sizes = {};
+      const marcas = {};
       let thumbSrc = null;
       for (const key of SIZE_KEYS) {
         const slot = draft.slots[key];
         if (!slot?.dataUrl) continue;
         const def = sizeDef(key);
+        const puesto = { textBox: slot.textBox, incluye: !!slot.incluye };
+        // Lo que se anota del recuadro (lista "Para revisar"): lo que el operador
+        // movió o cambió acá queda como puesto a mano y visto. Lo que no tocó
+        // sigue como estaba, salvo el tamaño que vino a mirar desde la lista.
+        let deteccion;
+        if (slot.guardado && igualQue(slot.guardado, puesto)) {
+          deteccion = slot.deteccion ? { ...slot.deteccion, visto: !!slot.deteccion.visto || draft.revisar === key } : undefined;
+        } else if (!slot.guardado && igualQue(slot.detectado, puesto)) {
+          deteccion = { tipo: slot.tipo || 'nada', confianza: slot.confianza || 'baja', visto: true };
+        } else {
+          deteccion = { tipo: 'mano', confianza: 'alta', visto: true };
+        }
+        marcas[key] = puesto.incluye;
         sizes[key] = {
           dataUrl: slot.dataUrl,
           ext: slot.ext,
@@ -828,6 +1097,8 @@ export default function RotulosManagerModal({ open, onClose }) {
           hPx: slot.hPx,
           cutMm: { w: def.cutW, h: def.cutH, radius: def.radius },
           textBox: slot.textBox,
+          arteIncluyeRecuadro: puesto.incluye, // la marca de ESTE tamaño
+          deteccion,
         };
         if (!thumbSrc) thumbSrc = slot.dataUrl;
       }
@@ -839,7 +1110,8 @@ export default function RotulosManagerModal({ open, onClose }) {
       const r = await api.modelSave({
         id: draft.id,
         nombre: draft.nombre.trim() || 'Modelo',
-        arteIncluyeRecuadro: !!draft.arteIncluyeRecuadro,
+        // La marca del modelo entero (la que lee la web vieja): la mayoría de sus tamaños.
+        arteIncluyeRecuadro: marcaDelModelo(marcas),
         thumb,
         sizes,
       });
@@ -870,12 +1142,143 @@ export default function RotulosManagerModal({ open, onClose }) {
     } finally { ocupadoRef.current = false; }
   };
 
+  // ---------- Para revisar ----------
+  // "Está bien así": el tamaño sale de la lista (no cambia cómo se imprime).
+  const aceptarTamano = async (p) => {
+    const m = models.find((x) => x.id === p.id);
+    if (!m || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const r = await api.modelsAnotar([marcarVisto(m, p.key)], {});
+      if (!r?.ok) setFeedback({ kind: 'err', text: r?.error || 'No se pudo anotar.' });
+      await refresh();
+    } finally { setBusy(false); }
+  };
+  const corregirTamano = (p) => {
+    const m = models.find((x) => x.id === p.id);
+    if (m && !busy) editModel(m, { revisar: p.key });
+  };
+
+  // ---------- Respaldos ----------
+  const listarRespaldos = async () => {
+    const r = await api.respaldosListar();
+    if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudieron leer los respaldos.' }); return false; }
+    setRespaldos(r.respaldos || []);
+    return true;
+  };
+  const abrirRespaldos = async () => {
+    setFeedback(null);
+    setTraer(null);
+    if (await listarRespaldos()) setVista('respaldos');
+  };
+
+  // Volver a poner un respaldo entero: el catálogo queda como estaba ese día.
+  // Antes se guarda una copia del de hoy. Lo que la web tenga de más se apaga
+  // recién al publicar.
+  const restaurarRespaldo = async (resp) => {
+    if (ocupadoRef.current) return;
+    ocupadoRef.current = true;
+    try {
+      setFeedback(null);
+      const leido = await api.respaldoLeer(resp.nombre);
+      if (!leido?.ok) { setFeedback({ kind: 'err', text: leido?.error || 'No se pudo leer ese respaldo.' }); return; }
+      const delRespaldo = new Set(leido.modelos.map((m) => m.id));
+      const seVan = models.filter((m) => !delRespaldo.has(m.id));
+      const cambian = models.filter((m) => delRespaldo.has(m.id));
+      setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
+      const pedidos = await avisoDePedidos({
+        borrar: seVan.map((m) => ({ id: m.id, nombre: m.nombre })),
+        reemplazar: cambian.map((m) => ({ id: m.id, nombre: m.nombre })),
+      });
+      setFeedback(null);
+      const nombres = seVan.slice(0, 12).map((m) => `«${m.nombre}»`).join(', ') + (seVan.length > 12 ? '…' : '');
+      const pregunta = [
+        `Vas a volver al catálogo del ${fechaDeRespaldo(resp.fecha)}: ${leido.modelos.length} modelo(s).`,
+        `Hoy hay ${models.length}. Antes de cambiar nada se guarda una copia del catálogo de hoy (queda en esta misma lista, para volver).`,
+        seVan.length > 0 ? `${seVan.length} modelo(s) de hoy no están en ese respaldo y dejan de estar en el catálogo: ${nombres}. En la web siguen activos hasta que toques «Publicar a la web» (ahí se apagan).` : '',
+        pedidos ? `\n${pedidos}\n` : '',
+        '¿Restaurar?',
+      ].filter(Boolean).join('\n');
+      if (!window.confirm(pregunta)) return;
+      setBusy(true);
+      const r = await api.respaldoRestaurar(resp.nombre);
+      if (!r?.ok) { setFeedback({ kind: 'err', text: `${r?.error || 'No se pudo restaurar.'}` }); return; }
+      medicionRef.current.intentados = new Set(); // el catálogo es otro: se vuelve a mirar
+      await refresh();
+      await listarRespaldos();
+      setVista('lista');
+      setFeedback({
+        kind: 'ok',
+        text: [
+          `Listo: el catálogo volvió a como estaba el ${fechaDeRespaldo(resp.fecha)} (${r.modelos} modelos).`,
+          `\nCopia de lo que había hoy: ${r.copiaDeHoy}`,
+          `\nCuando quieras, “Publicar a la web”${r.quitados > 0 ? `: ahí se apagan ${r.quitados === 1 ? 'el modelo' : `los ${r.quitados} modelos`} que la web tiene de más` : ''}.`,
+        ].join(' '),
+      });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo restaurar.' });
+    } finally {
+      ocupadoRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  // Traer de un respaldo solo los recuadros (los dibujos de hoy no se tocan).
+  const abrirTraer = async (resp) => {
+    setFeedback(null);
+    const leido = await api.respaldoLeer(resp.nombre);
+    if (!leido?.ok) { setFeedback({ kind: 'err', text: leido?.error || 'No se pudo leer ese respaldo.' }); return; }
+    const difs = diferenciasConRespaldo(models, leido.modelos);
+    if (difs.length === 0) {
+      setFeedback({ kind: 'aviso', text: 'En ese respaldo no hay ningún recuadro distinto a los de hoy (de los modelos que siguen cargados).' });
+      return;
+    }
+    setTraer({ respaldo: resp, difs, elegidos: [] });
+  };
+  const traerElegidos = async () => {
+    if (!traer || ocupadoRef.current) return;
+    const elegidos = traer.difs.filter((d) => traer.elegidos.includes(`${d.id}/${d.key}`));
+    if (elegidos.length === 0) return;
+    ocupadoRef.current = true;
+    try {
+      const porId = new Map(elegidos.map((d) => [d.id, { id: d.id, nombre: d.nombre }]));
+      setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
+      const pedidos = await avisoDePedidos({ reemplazar: [...porId.values()] });
+      setFeedback(null);
+      const pregunta = [
+        `Vas a volver a poner en ${elegidos.length} tamaño(s) el recuadro del nombre que tenían el ${fechaDeRespaldo(traer.respaldo.fecha)}.`,
+        'Los dibujos no cambian. Antes se guarda una copia de la lista de modelos.',
+        pedidos ? `\n${pedidos}\n` : '',
+        '¿Continuar?',
+      ].filter(Boolean).join('\n');
+      if (!window.confirm(pregunta)) return;
+      setBusy(true);
+      const r = await api.modelsAnotar(cambiosDesdeRespaldo(elegidos, models), { copia: true });
+      if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudieron traer los recuadros.' }); return; }
+      await refresh();
+      setTraer(null);
+      setFeedback({
+        kind: 'ok',
+        text: `Listo: ${elegidos.length === 1 ? '1 recuadro volvió' : `${elegidos.length} recuadros volvieron`} a como ${elegidos.length === 1 ? 'estaba' : 'estaban'} el ${fechaDeRespaldo(traer.respaldo.fecha)}.${r.copia ? `\nCopia de la lista de modelos de antes: ${r.copia}` : ''}\nCuando quieras, “Publicar a la web”.`,
+      });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudieron traer los recuadros.' });
+    } finally {
+      ocupadoRef.current = false;
+      setBusy(false);
+    }
+  };
+
   const fbColor = feedback?.kind === 'ok' ? 'text-green-300' : feedback?.kind === 'err' ? 'text-red-300' : feedback?.kind === 'aviso' ? 'text-amber-300' : 'text-sky-300';
   const slotsFilled = draft ? SIZE_KEYS.filter((k) => draft.slots[k]).length : 0;
+  const porRevisar = pendientes(models);
+  const enModelos = tab === 'modelos' && !draft && !lote;
+  const vistaAncha = !!lote || (tab === 'modelos' && !draft && vista !== 'lista');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className={`flex max-h-[92vh] ${lote ? 'w-[76rem]' : 'w-[52rem]'} max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl`}>
+      <div className={`flex max-h-[92vh] ${vistaAncha ? 'w-[76rem]' : 'w-[52rem]'} max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl`}>
         <div className="flex items-center justify-between border-b border-ink-700 p-4">
           <div>
             <h3 className="text-sm font-semibold text-ink-100">Rótulos escolares</h3>
@@ -904,7 +1307,7 @@ export default function RotulosManagerModal({ open, onClose }) {
 
         <div className="flex-1 overflow-y-auto p-4">
           {/* ---------------- CARPETA COMPARTIDA ---------------- */}
-          <div className={`mb-4 rounded border border-ink-700 bg-ink-950/40 p-3 ${lote ? 'hidden' : ''}`}>
+          <div className={`mb-4 rounded border border-ink-700 bg-ink-950/40 p-3 ${vistaAncha ? 'hidden' : ''}`}>
             <span className="mb-1 block text-xs font-medium text-ink-200">Carpeta compartida del catálogo</span>
             <div className="flex gap-2">
               <input
@@ -953,11 +1356,24 @@ export default function RotulosManagerModal({ open, onClose }) {
                     <span key={seApagan.ids[i]} data-se-apaga={seApagan.ids[i]} className="rounded border border-amber-500/40 bg-ink-900/60 px-1.5 py-0.5 text-amber-100">{nombre}</span>
                   ))}
                 </div>
-                <div className="mt-1.5 text-amber-200/80">{seApagan.detalle}</div>
-                <div className="mt-2 flex gap-2">
-                  <button type="button" data-accion="publicar-y-apagar" disabled={publishing} onClick={() => publicarAhora(seApagan.ids)}
-                    className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
+                <div className="mt-1.5 text-amber-200/80">{seApagan.detalle} {seApagan.detalleSinApagar}</div>
+                {seApagan.alerta && (
+                  <div data-alerta="rotulos-muchos" className="mt-1.5 rounded border border-red-500/50 bg-red-500/10 px-2 py-1 font-medium text-red-200">{seApagan.alerta}</div>
+                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {/* Siendo muchos, el botón de apagar deja de ser el principal y pregunta aparte. */}
+                  <button type="button" data-accion="publicar-y-apagar" disabled={publishing}
+                    onClick={() => { const d = decidirApagar(seApagan, (t) => window.confirm(t)); if (d.publicar) publicarAhora(d.apagar, { confirmaMuchos: d.confirmaMuchos }); }}
+                    className={seApagan.muchos
+                      ? 'rounded border border-red-500/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-500/10 disabled:opacity-40'
+                      : 'rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40'}>
                     {seApagan.boton}
+                  </button>
+                  <button type="button" data-accion="publicar-sin-apagar" disabled={publishing} onClick={() => publicarAhora([], { sinApagar: true })}
+                    className={seApagan.muchos
+                      ? 'rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40'
+                      : 'rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40'}>
+                    {seApagan.sinApagar}
                   </button>
                   <button type="button" disabled={publishing} onClick={() => { setSeApagan(null); setFeedback({ kind: 'aviso', text: 'No se publicó nada.' }); }}
                     className="rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
@@ -1020,16 +1436,65 @@ export default function RotulosManagerModal({ open, onClose }) {
               onListo={(numero, revisado) => cambiarItem(numero, { revisado })}
               onFiltro={(filtro) => setLote((l) => (l ? { ...l, filtro } : l))}
               onBorrarLosDemas={(v) => setLote((l) => (l ? { ...l, borrarLosDemas: v } : l))}
+              onElegir={(numero, key, cual) => cambiarItemCon(numero, (it) => elegirRecuadro(it, key, cual))}
+              onVolverADetectar={(numero) => cambiarItemCon(numero, pedirElegir)}
+              onSeparar={(numero) => cambiarItemCon(numero, separarDelCargado)}
             />
           )}
 
-          {tab === 'modelos' && !draft && !lote && (
+          {/* ---------------- MODELOS: para revisar / respaldos ---------------- */}
+          {enModelos && vista === 'revisar' && (
+            <RotulosParaRevisar
+              api={api}
+              models={models}
+              ocupado={busy}
+              onCorregir={corregirTamano}
+              onAceptar={aceptarTamano}
+              onVolver={() => setVista('lista')}
+            />
+          )}
+          {enModelos && vista === 'respaldos' && (
+            <RotulosRespaldos
+              api={api}
+              models={models}
+              respaldos={respaldos}
+              traer={traer}
+              ocupado={busy}
+              onRestaurar={restaurarRespaldo}
+              onAbrirTraer={abrirTraer}
+              onTildar={(id, v) => setTraer((t) => (t ? { ...t, elegidos: v ? [...new Set([...t.elegidos, id])] : t.elegidos.filter((x) => x !== id) } : t))}
+              onTildarTodos={(v) => setTraer((t) => (t ? { ...t, elegidos: v ? t.difs.map((d) => `${d.id}/${d.key}`) : [] } : t))}
+              onTraer={traerElegidos}
+              onCerrarTraer={() => setTraer(null)}
+              onVolver={() => setVista('lista')}
+            />
+          )}
+
+          {enModelos && vista === 'lista' && (
             <div>
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-xs text-ink-400">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-[14rem] flex-1 text-xs text-ink-400">
                   Un modelo = 3 imágenes (grande, intermedio, chico) con la zona del nombre marcada. Con “Cargar carpeta” entran muchos de una vez.
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-accion="para-revisar"
+                    onClick={() => { setFeedback(null); setVista('revisar'); }}
+                    title="Los tamaños donde el programa no encontró un lugar claro para el nombre, para mirarlos de a uno"
+                    className={`rounded border px-3 py-1.5 text-xs font-medium ${porRevisar.length > 0 ? 'border-amber-500/70 text-amber-200 hover:bg-amber-500/10' : 'border-ink-700 text-ink-300 hover:bg-ink-800'}`}
+                  >
+                    Para revisar ({porRevisar.length})
+                  </button>
+                  <button
+                    type="button"
+                    data-accion="respaldos"
+                    onClick={abrirRespaldos}
+                    title="Las copias del catálogo que se guardaron antes de cada carga de carpeta: volver a una, o traer solo sus recuadros"
+                    className="rounded border border-ink-700 px-3 py-1.5 text-xs text-ink-200 hover:bg-ink-800"
+                  >
+                    Respaldos…
+                  </button>
                   <button
                     type="button"
                     onClick={cargarCarpeta}
@@ -1047,6 +1512,11 @@ export default function RotulosManagerModal({ open, onClose }) {
                   </button>
                 </div>
               </div>
+              {medicion && (
+                <div data-midiendo className="mb-3 rounded border border-ink-700 bg-ink-950/40 px-3 py-2 text-[11px] text-ink-300">
+                  Mirando los modelos ya cargados para armar la lista “Para revisar” (no se mueve ningún recuadro)… {medicion.hecho} de {medicion.total}
+                </div>
+              )}
               {models.length === 0 ? (
                 <p className="rounded border border-dashed border-ink-700 py-8 text-center text-xs text-ink-500">
                   Todavía no hay modelos. Creá uno con “Nuevo modelo”.
@@ -1055,6 +1525,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                 <ul className="grid grid-cols-2 gap-3">
                   {models.map((m) => {
                     const keys = SIZE_KEYS.filter((k) => m.sizes?.[k]);
+                    const suyos = porRevisar.filter((p) => p.id === m.id).length;
                     return (
                       <li key={m.id} className="flex gap-3 rounded-lg border border-ink-800 bg-ink-950/40 p-3">
                         <div className="h-16 w-24 shrink-0 overflow-hidden rounded border border-ink-700 bg-white">
@@ -1066,7 +1537,10 @@ export default function RotulosManagerModal({ open, onClose }) {
                         </div>
                         <div className="flex min-w-0 flex-1 flex-col">
                           <div className="truncate text-sm font-medium text-ink-100" title={m.nombre}>{m.nombre}</div>
-                          <div className="mt-0.5 text-[11px] text-ink-400">{keys.length} tamaño(s): {keys.join(' · ')}</div>
+                          <div className="mt-0.5 text-[11px] text-ink-400">
+                            {keys.length} tamaño(s): {keys.join(' · ')}
+                            {suyos > 0 && <span className="text-amber-300"> · {suyos} para revisar</span>}
+                          </div>
                           <div className="mt-auto flex gap-2 pt-2">
                             <button
                               type="button"
@@ -1116,21 +1590,11 @@ export default function RotulosManagerModal({ open, onClose }) {
                 </p>
               </div>
 
-              <label className="mb-3 flex cursor-pointer items-start gap-2 rounded border border-ink-800 bg-ink-950/40 px-3 py-2 text-xs text-ink-200">
-                <input
-                  type="checkbox"
-                  checked={!!draft.arteIncluyeRecuadro}
-                  onChange={(e) => setDraft((p) => ({ ...p, arteIncluyeRecuadro: e.target.checked, recuadroTocado: true }))}
-                  className="mt-0.5 h-4 w-4 accent-accent-500"
-                />
-                <span>
-                  <span className="font-medium text-ink-100">El arte ya incluye el recuadro del nombre</span>
-                  <span className="block text-[11px] text-ink-400">
-                    Dejalo destildado si el arte es solo el fondo (el programa dibuja el recuadro, con el
-                    color que elijas al armar la plancha). Tildalo solo si el recuadro blanco ya viene pegado en la imagen.
-                  </span>
-                </span>
-              </label>
+              <div className="mb-3 rounded border border-ink-800 bg-ink-950/40 px-3 py-2 text-[11px] leading-snug text-ink-400">
+                <span className="font-medium text-ink-200">“El arte ya trae el recuadro del nombre” se marca en cada tamaño</span> (abajo de cada imagen).
+                Dejalo destildado si en ese tamaño el arte es solo el fondo: el programa dibuja el recuadro, con el color que elijas al armar la plancha.
+                Tildalo solo si el recuadro blanco ya viene pegado en esa imagen.
+              </div>
 
               <div className="flex flex-col gap-4">
                 {SIZES.map((s) => (
@@ -1138,8 +1602,12 @@ export default function RotulosManagerModal({ open, onClose }) {
                     key={s.key}
                     size={s}
                     slot={draft.slots[s.key]}
+                    aviso={avisoDeTamano(draft, s.key)}
+                    notaVacio={draft.lote && (draft.quedan || []).includes(s.key) ? 'Este tamaño no vino en la carpeta: queda como estaba. Si subís una imagen acá, lo reemplaza.' : null}
                     onPick={(file) => pickImage(s.key, file)}
                     onChangeBox={(box) => changeBox(s.key, box)}
+                    onIncluye={(v) => cambiarIncluye(s.key, v)}
+                    onUsarAlterna={() => usarAlterna(s.key)}
                     onGirar={() => girarSlot(s.key)}
                     onBuscar={() => buscarRecuadro(s.key)}
                     ocupado={!!slotOcupado}

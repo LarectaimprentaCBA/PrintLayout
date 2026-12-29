@@ -245,8 +245,10 @@ async function main() {
 
     // La fila es la de siempre, salvo las direcciones.
     const filaA = falso.tablas.modelos_rotulos.get('rot_a');
+    // (y la marca por tamaño, que es nueva: contrato §16.1; se prueba en P)
     const sinUrl = (f) => JSON.parse(JSON.stringify(f, (k, v) => (k === 'arte_url' ? undefined : v)));
-    igual(sinUrl(filaA), sinUrl(filaAntes), 'la fila del modelo no cambia en nada más (textBox, cutMm, nombre, orden…)');
+    const sinMarcaPorTamano = (f) => ({ ...f, sizes: Object.fromEntries(Object.entries(f.sizes).map(([k, s]) => { const { arte_incluye_recuadro: _, ...resto } = s; return [k, resto]; })) });
+    igual(sinMarcaPorTamano(sinUrl(filaA)), sinUrl(filaAntes), 'la fila del modelo no cambia en nada más (textBox, cutMm, nombre, orden…)');
     const filaB = falso.tablas.modelos_rotulos.get('rot_b');
     igual([filaB.numero, filaB.nombre, filaB.orden, filaB.activo, filaB.arte_incluye_recuadro, Object.keys(filaB.sizes).sort()], ['51-B', '51', 1, true, false, ['chico', 'grande']], 'modelo de 2 tamaños: fila correcta');
     const fy = falso.tablas.tipografias_rotulos.get('font_y');
@@ -1098,7 +1100,7 @@ async function main() {
     // L1: antes de publicar, la comparación dice cuáles se apagan (con nombre) y no escribe nada.
     falso.limpiarRegistro();
     let c = await comparar();
-    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], catalogoVacio: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
+    igual(c, { enCatalogo: 2, activosEnLaWeb: 4, seApagan: [{ id: 'rot_y', nombre: '9' }, { id: 'rot_z', nombre: '86' }], muchos: true, catalogoVacio: false }, 'comparar: los activos de la web que esta PC no tiene, con nombre y en orden (el apagado no figura)');
     ok(falso.registro.length > 0 && falso.registro.every((x) => x.op === 'leer'), 'comparar solo lee');
 
     // L2: publicar SIN confirmar no apaga nada; lo informa.
@@ -1109,7 +1111,7 @@ async function main() {
     // L3: confirmado uno → ese queda con activo = false. La fila no se borra, sus archivos tampoco.
     const zAntes = copia(falso.tablas.modelos_rotulos.get('rot_z'));
     falso.limpiarRegistro();
-    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_z'] });
     igual([r.apagados, r.activosSinApagar, r.errores], [[{ id: 'rot_z', nombre: '86' }], [{ id: 'rot_y', nombre: '9' }], []], 'confirmado «86»: se apaga ese y solo ese');
     igual([activo('rot_z'), falso.tablas.modelos_rotulos.has('rot_z'), falso.tablas.modelos_rotulos.size], [false, true, 5], 'queda con activo = false; la fila NO se borra');
     igual(falso.tablas.modelos_rotulos.get('rot_z'), { ...zAntes, activo: false }, 'y de la fila no cambia nada más');
@@ -1118,13 +1120,13 @@ async function main() {
     igual([activo('rot_a'), activo('rot_b'), activo('rot_y'), activo('rot_x')], [true, true, true, false], 'los demás quedan como estaban');
     falso.avanzar(25 * HORA);
     falso.limpiarRegistro();
-    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_z'] });
     igual([r.apagados, r.activosSinApagar, falso.registro.some((x) => x.op === 'tabla' && x.id === 'rot_z')], [[], [{ id: 'rot_y', nombre: '9' }], false], 'publicar de nuevo: el que ya está apagado no se vuelve a tocar');
     igual([(await cacheDe(falso.tablas.modelos_rotulos.get('rot_z').sizes.grande.arte_url)).status, borrados(falso)], [200, []], 'pasado el día sus archivos siguen arriba (la fila los sigue nombrando)');
     igual((await comparar()).seApagan, [{ id: 'rot_y', nombre: '9' }], 'la comparación ya no lo muestra');
 
     // L4: nunca apaga un modelo que está en el catálogo de esta PC, aunque venga en la lista.
-    r = await publicar(cat6, anot, { apagar: ['rot_a', 'rot_b', 'rot_y', 'rot_nadie'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_a', 'rot_b', 'rot_y', 'rot_nadie'] });
     igual([r.apagados, r.activosSinApagar, activo('rot_a'), activo('rot_b'), activo('rot_y')], [[{ id: 'rot_y', nombre: '9' }], [], true, true, false], 'un modelo que esta PC tiene no se apaga aunque venga en la lista');
 
     // L5: si el modelo vuelve al catálogo, publicar lo prende de nuevo.
@@ -1139,16 +1141,16 @@ async function main() {
     const vacio = { ...cat6.store, listModels: () => [], listFonts: () => [] };
     c = await comparar(vacio);
     igual([c.catalogoVacio, c.seApagan, c.activosEnLaWeb], [true, [], 3], 'comparar con el catálogo vacío: no propone apagar nada');
-    r = await pw.publicarRotulos({ supabase, cfg, store: vacio, anotador: anot, apagar: ['rot_a', 'rot_b', 'rot_z'] });
+    r = await pw.publicarRotulos({ supabase, cfg, store: vacio, anotador: anot, confirmaMuchos: true, apagar: ['rot_a', 'rot_b', 'rot_z'] });
     igual([r.apagados, r.catalogoVacio, r.activosSinApagar.map((x) => x.id), activo('rot_a'), activo('rot_b'), activo('rot_z')], [[], true, ['rot_a', 'rot_b', 'rot_z'], true, true, true], 'publicar con el catálogo vacío: no apaga nada aunque estuviera confirmado');
 
     // L7: falla el apagado → error con nombre; sigue activo y se reintenta la próxima vez.
     falso.limpiarRegistro();
     falso.fallar({ metodo: 'PATCH', ruta: /\/rest\/v1\/modelos_rotulos$/ });
-    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_z'] });
     ok(r.errores.length === 1 && /86 \(no se pudo apagar en la web\)/.test(r.errores[0].nombre) && activo('rot_z') === true, 'falla el apagado: error con nombre y el modelo sigue activo');
     igual([r.apagados, r.activosSinApagar], [[], [{ id: 'rot_z', nombre: '86' }]], 'y queda informado como activo sin apagar');
-    r = await publicar(cat6, anot, { apagar: ['rot_z'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_z'] });
     igual([r.apagados, r.errores, activo('rot_z')], [[{ id: 'rot_z', nombre: '86' }], [], false], 'la publicación siguiente lo apaga');
 
     // L8: si lo de ESTA PC no quedó publicado entero, no se apaga nada (la web no puede quedar sin modelos).
@@ -1158,32 +1160,32 @@ async function main() {
     fs.writeFileSync(cat6.archivo('models', 'rot_b', 'chico.png'), arte('rot_b chico que no sube'));
     falso.limpiarRegistro();
     falso.fallar({ metodo: 'POST', ruta: /\/storage\/v1\/object\/rotulos-modelos\/rot_b\/chico-/ });
-    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.errores.length, r.apagados, r.activosSinApagar, activo('rot_v')], [1, [], [{ id: 'rot_v', nombre: '77' }], true], 'un modelo de esta PC no se pudo publicar: NO se apaga el confirmado');
     ok(r.sinApagarPorque === 'errores' && !falso.registro.some((x) => x.op === 'tabla' && x.id === 'rot_v'), `y dice por qué: "${r.sinApagarPorque}" (no escribió nada en esa fila)`);
     fs.writeFileSync(cat6.archivo('models', 'rot_b', 'chico.png'), chicoB);
     const medianoA = fs.readFileSync(cat6.archivo('models', 'rot_a', 'intermedio.png'));
     fs.rmSync(cat6.archivo('models', 'rot_a', 'intermedio.png'));
-    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.errores, r.faltanArchivos.length, r.apagados, activo('rot_v')], [[], 1, [], true], 'a un modelo de esta PC le falta un archivo: tampoco se apaga');
     igual(r.sinApagarPorque, 'faltan', 'y dice por qué');
     fs.writeFileSync(cat6.archivo('models', 'rot_a', 'intermedio.png'), medianoA);
     // Ningún modelo de esta PC llega a publicarse (todas las subidas fallan): la web queda como estaba.
     const sinArchivos = { ...cat6.store, modelDir: (id) => path.join(TMP, 'no-existe', id) };
-    r = await pw.publicarRotulos({ supabase, cfg, store: sinArchivos, anotador: anot, apagar: ['rot_v'] });
+    r = await pw.publicarRotulos({ supabase, cfg, store: sinArchivos, anotador: anot, confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.publicados, r.apagados, activo('rot_v'), activo('rot_a'), activo('rot_b')], [0, [], true, true, true], 'la carpeta del catálogo no se puede leer: no se publica ni se apaga nada');
     // Un modelo que entró al catálogo MIENTRAS se publicaba ya no es "uno que esta PC no tiene".
     let lecturas = 0;
     const entraDespues = { ...cat6.store, listModels: () => { lecturas += 1; const base = cat6.store.listModels(); return lecturas === 1 ? base : [...base, { id: 'rot_v', nombre: '77', sizes: {} }]; } };
-    r = await pw.publicarRotulos({ supabase, cfg, store: entraDespues, anotador: anot, apagar: ['rot_v'] });
+    r = await pw.publicarRotulos({ supabase, cfg, store: entraDespues, anotador: anot, confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.apagados, r.activosSinApagar, activo('rot_v'), r.errores], [[], [], true, []], 'el modelo que entró al catálogo durante la publicación no se apaga');
     // Ningún modelo de esta PC tiene arte (no hay nada que publicar): tampoco se apaga.
     const sinArte = { ...cat6.store, listModels: () => cat6.store.listModels().map((m) => ({ ...m, sizes: {} })) };
-    r = await pw.publicarRotulos({ supabase, cfg, store: sinArte, anotador: anot, apagar: ['rot_v'] });
+    r = await pw.publicarRotulos({ supabase, cfg, store: sinArte, anotador: anot, confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.publicados, r.errores, r.faltanArchivos.filter((f) => f.tipo === 'modelo'), r.apagados, activo('rot_v')], [0, [], [], [], true], 'ningún modelo de esta PC llegó a publicarse (sin errores ni archivos que falten): no se apaga nada');
     igual(r.sinApagarPorque, 'nada', 'y dice por qué');
     // Con todo publicado, sí.
-    r = await publicar(cat6, anot, { apagar: ['rot_v'] });
+    r = await publicar(cat6, anot, { confirmaMuchos: true, apagar: ['rot_v'] });
     igual([r.errores, r.faltanArchivos, r.apagados, activo('rot_v'), r.avisos, r.sinApagarPorque], [[], [], [{ id: 'rot_v', nombre: '77' }], false, [], null], 'con todo lo de esta PC publicado, la publicación siguiente lo apaga');
     igual([falso.roturas, falso.tablas.modelos_rotulos.size], [[], 6], 'sin roturas; las 6 filas siguen en la tabla');
     ok(!falso.registro.some((x) => x.op === 'desconocido' || x.op === 'tabla-borrar'), 'no se pidió nada raro ni se borró ninguna fila');
@@ -1355,6 +1357,182 @@ async function main() {
     falso.ponerFila('modelos_rotulos', { id: 'rot_zz', numero: '99', nombre: '99', activo: true, orden: 5, sizes: {} });
     igual((await pw.compararConLaWeb({ supabase, cfg, store: cat9.store })).seApagan, [{ id: 'rot_zz', nombre: '99' }], 'PUNTO 2b: un modelo activo más allá de la fila 1.000 también se ve');
     igual([falso.roturas, falso.registro.some((x) => x.op === 'desconocido')], [[], false], 'sin roturas ni pedidos desconocidos');
+  }
+
+  // ================================================================ P
+  console.log('\nP) ORDEN 29/12 PUNTO 4: la marca "el arte ya trae el recuadro" se publica POR TAMAÑO (contrato §16.1)');
+  {
+    const { falso, publicar } = await mundo('m10');
+    const cat = armarCatalogo('cat10');
+    // rot_a: el modelo dice "sí"; el mediano dice "no" (en ese tamaño no se encontró placa)
+    // y el chico no tiene marca propia (modelo guardado antes de esta versión).
+    cat.modelos[0].sizes.grande.arteIncluyeRecuadro = true;
+    cat.modelos[0].sizes.intermedio.arteIncluyeRecuadro = false;
+    // rot_b: el modelo dice "no"; el chico dice "sí".
+    cat.modelos[1].sizes.chico.arteIncluyeRecuadro = true;
+    r = await publicar(cat);
+    igual([r.publicados, r.errores], [2, []], 'se publican los 2 modelos');
+    const a = falso.tablas.modelos_rotulos.get('rot_a');
+    const b = falso.tablas.modelos_rotulos.get('rot_b');
+    igual([a.sizes.grande.arte_incluye_recuadro, a.sizes.intermedio.arte_incluye_recuadro, a.sizes.chico.arte_incluye_recuadro], [true, false, true], 'cada tamaño lleva su marca en sizes[k].arte_incluye_recuadro: el mediano "no" aunque el modelo diga "sí"; el que no tiene la suya, la del modelo');
+    igual([b.sizes.grande.arte_incluye_recuadro, b.sizes.chico.arte_incluye_recuadro], [false, true], 'y al revés: un tamaño "sí" en un modelo que dice "no"');
+    igual([a.arte_incluye_recuadro, b.arte_incluye_recuadro], [true, false], 'la columna del modelo se sigue publicando igual, para la web vieja');
+    igual([Object.keys(a.sizes.intermedio).sort(), a.sizes.intermedio.textBox, a.sizes.intermedio.cutMm], [['arte_incluye_recuadro', 'arte_url', 'cutMm', 'textBox'], { x: 5, y: 6, w: 7, h: 8 }, { w: 40, h: 20 }], 'y lo demás del tamaño no cambia');
+    // El tamaño cuyo archivo falta en esta PC queda como está publicado (no se le inventa una marca).
+    const publicadoAntes = copia(a.sizes.chico);
+    fs.rmSync(cat.archivo('models', 'rot_a', 'chico.png'));
+    cat.modelos[0].sizes.chico.arteIncluyeRecuadro = false;
+    r = await publicar(cat);
+    igual(falso.tablas.modelos_rotulos.get('rot_a').sizes.chico, publicadoAntes, 'el tamaño cuyo archivo falta en esta PC queda tal cual estaba publicado');
+    igual(falso.roturas, [], 'sin roturas');
+  }
+
+  // ================================================================ Q
+  console.log('\nQ) AGREGADO A: una tabla que llega VACÍA no habilita a borrar');
+  {
+    // Q1: quién avisa que su tabla llegó sin filas.
+    const { falso, cfg, anot, publicar } = await mundo('m11');
+    igual([(await pw.usoDeRotulos(supabase, cfg, 'rotulos-modelos')).vacias, (await pw.usoDeMazos(supabase, cfg)).vacias], [['modelos de rótulos', 'tipografías de rótulos'], ['mazos']], 'con las tablas sin filas: las tres quedan anotadas como vacías');
+    igual(pw.usoDe('rotulos-modelos', []).vacias, [], 'usoDe solo arma la forma: las vacías las anotan los que leen las tablas');
+    const cat = armarCatalogo('cat11');
+    cat.modelos.push({ id: 'rot_z', nombre: '86', sizes: { grande: { arteFile: 'grande.png', ext: 'png', textBox: { x: 1, y: 1, w: 1, h: 1 }, cutMm: { w: 60, h: 40 } } } });
+    fs.mkdirSync(cat.archivo('models', 'rot_z'), { recursive: true });
+    fs.writeFileSync(cat.archivo('models', 'rot_z', 'grande.png'), arte('rot_z grande'));
+    r = await publicar(cat);
+    igual([r.publicados, r.errores, (await pw.usoDeRotulos(supabase, cfg, 'rotulos-modelos')).vacias], [3, [], []], 'con todo publicado ninguna está vacía');
+
+    // Q2: rótulos, de punta a punta. El «86» deja de estar en esta PC y se apaga: su fila
+    // sigue nombrando su arte (que subió esta app). Después la tabla de modelos empieza a
+    // llegar vacía —contesta bien, sin filas— en DOS publicaciones separadas por más de un día.
+    cat.modelos.pop();
+    r = await publicar(cat, anot, { apagar: ['rot_z'], confirmaMuchos: true });
+    igual(r.apagados.map((x) => x.nombre), ['86'], 'el «86» queda apagado (su fila sigue nombrando su arte)');
+    const arteDelApagado = falso.tablas.modelos_rotulos.get('rot_z').sizes.grande.arte_url;
+    const enUsoAntes = urlsDeLasTablas(falso);
+    const registroAntes = fs.readFileSync(m11Archivo(), 'utf8');
+    function m11Archivo() { return path.join(TMP, 'm11', 'pc-a-web-archivos-viejos.json'); }
+    falso.estado.vacia = ['modelos_rotulos'];
+    const avisos = [];
+    for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); falso.limpiarRegistro(); r = await publicar(cat); avisos.push(r.avisos.filter((x) => /vacía/.test(x))); }
+    igual([borrados(falso), r.archivosBorrados, await estados(enUsoAntes)], [[], 0, Array(enUsoAntes.length).fill(200)], 'dos publicaciones con la tabla de modelos vacía, separadas por más de un día: no se borra NADA (ni el arte del modelo apagado)');
+    igual((await cacheDe(arteDelApagado)).status, 200, 'el arte del modelo apagado sigue en la web');
+    ok(avisos.every((a) => a.length === 1 && /la web devolvió vacía la lista de modelos de rótulos/.test(a[0]) && /no se borra nada/.test(a[0])), `y lo avisa, una sola vez por publicación: "${avisos[0][0]}"`);
+    falso.estado.vacia = ['tipografias_rotulos'];
+    falso.avanzar(25 * HORA); falso.limpiarRegistro();
+    r = await publicar(cat);
+    igual([borrados(falso), r.avisos.filter((x) => /vacía/.test(x)).map((x) => /tipografías de rótulos/.test(x))], [[], [true]], 'lo mismo si la que llega vacía es la de tipografías: no se borra nada en ninguno de los dos depósitos');
+    falso.estado.vacia = ['modelos_rotulos', 'tipografias_rotulos'];
+    falso.avanzar(25 * HORA); falso.limpiarRegistro();
+    r = await publicar(cat);
+    ok(borrados(falso).length === 0 && r.avisos.filter((x) => /vacía/.test(x)).length === 1 && /modelos de rótulos y la de tipografías de rótulos/.test(r.avisos.find((x) => /vacía/.test(x))), 'las dos vacías: nombra las dos, en un solo aviso');
+    // Cuando la tabla vuelve a llegar bien, todo sigue en uso: no hay nada para borrar y no hay aviso.
+    falso.estado.vacia = [];
+    for (let i = 0; i < 2; i++) { falso.avanzar(25 * HORA); falso.limpiarRegistro(); r = await publicar(cat); }
+    igual([borrados(falso), r.avisos.filter((x) => /vacía/.test(x)), (await cacheDe(arteDelApagado)).status, falso.roturas], [[], [], 200, []], 'la tabla vuelve a llegar bien: sin aviso, nada borrado, sin roturas');
+    ok(typeof registroAntes === 'string' && registroAntes.length > 2, '(el registro de esta PC tenía anotado lo que subió)');
+
+    // Q3: la limpieza sola, con el registro a la vista: una pasada con una tabla vacía no borra
+    // NI ANOTA (la cuenta del día no puede empezar por una lectura que no trajo filas).
+    const BM = 'rotulos-modelos';
+    const Z = 'rot_q/grande-0000000000aa.png';
+    falso.ponerArchivo(BM, Z, arte('suelto de esta app'), 'image/png');
+    const enUso = () => pw.usoDeRotulos(supabase, cfg, BM); // lo que nombran las tablas de verdad
+    const limpiar = (extra) => pw.limpiarBucket({ supabase, cfg, anotador: anot, bucket: BM, recien: new Set(), nombradas: enUso, ...extra });
+    await limpiar({ subidos: [Z] }); // entra al registro y empieza a esperar
+    const esperandoAntes = esperando(anot, cfg, BM);
+    ok(esperandoAntes.includes(Z), 'un archivo que subió esta app y nadie nombra: empieza a esperar su día');
+    falso.avanzar(25 * HORA);
+    const antesDeLaVacia = JSON.stringify(anot.leer(cfg, BM));
+    falso.limpiarRegistro();
+    let res = await limpiar({ nombradas: async () => ({ ...(await enUso()), vacias: ['modelos de rótulos'] }) });
+    igual([res.borrados, borrados(falso), falso.objetos.has(`${BM}/${Z}`), JSON.stringify(anot.leer(cfg, BM)) === antesDeLaVacia], [0, [], true, true], 'pasado el día, con una tabla vacía: no borra y el registro queda exactamente como estaba');
+    ok(/vacía la lista de modelos de rótulos/.test(res.aviso), `y devuelve el aviso: "${res.aviso}"`);
+    // … y si la tabla llega vacía justo antes de borrar (la segunda lectura), tampoco.
+    let llamadas = 0;
+    res = await limpiar({ nombradas: async () => { llamadas += 1; const u = await enUso(); return llamadas >= 2 ? { ...u, vacias: ['modelos de rótulos'] } : u; } });
+    ok(res.borrados === 0 && /vacía/.test(res.aviso) && falso.objetos.has(`${BM}/${Z}`) && llamadas === 2, 'la tabla llega vacía justo antes de borrar: no borra');
+    res = await limpiar({});
+    igual([res.borrados, res.aviso, falso.objetos.has(`${BM}/${Z}`), falso.roturas], [1, '', false, []], 'con las tablas llegando bien (y el archivo de verdad sin uso), se borra como siempre: ese y solo ese');
+
+    // Q4: mazos. Tres mazos publicados; después la tabla de mazos llega vacía en dos
+    // publicaciones separadas por más de un día (lo que hizo perder 2 de 3 imágenes).
+    const con = (extra) => ({ supabase, cfg, anotador: anot, ...extra });
+    const fila = (id, extra = {}) => ({ id, nombre: `Mazo ${id}`, descripcion: '', precio_id: null, activo: true, orden: 0, ...extra });
+    const imagenes = [];
+    for (const id of ['uno', 'dos', 'tres']) imagenes.push((await pw.publicarMazo(con({ fila: fila(id), buf: arte(`mazo ${id}`) }))).previewUrl);
+    igual(await estados(imagenes), [200, 200, 200], 'tres mazos publicados, con su imagen');
+    falso.estado.vacia = ['mazos_busca2'];
+    const limpiezas = [];
+    for (let i = 0; i < 2; i++) {
+      falso.avanzar(25 * HORA); falso.limpiarRegistro();
+      limpiezas.push((await pw.publicarMazo(con({ fila: fila('uno'), buf: arte('mazo uno') }))).limpieza);
+    }
+    igual([await estados(imagenes), borrados(falso), limpiezas.map((l) => l.borrados)], [[200, 200, 200], [], [0, 0]], 'dos publicaciones con la tabla de mazos vacía, separadas por más de un día: las tres imágenes siguen');
+    ok(limpiezas.every((l) => /la web devolvió vacía la lista de mazos/.test(l.aviso)), `y lo avisa: "${limpiezas[0].aviso}"`);
+    falso.estado.vacia = [];
+    falso.avanzar(25 * HORA);
+    const despues = (await pw.publicarMazo(con({ fila: fila('uno'), buf: arte('mazo uno') }))).limpieza;
+    igual([despues.borrados, despues.aviso, await estados(imagenes)], [0, '', [200, 200, 200]], 'la tabla vuelve a llegar bien: sin aviso y nada borrado');
+  }
+
+  // ================================================================ R
+  console.log('\nR) AGREGADO B: apagar MUCHOS modelos de una no puede ser un clic');
+  {
+    igual([
+      pw.sonMuchos(0, 10), pw.sonMuchos(5, 100), pw.sonMuchos(6, 100), pw.sonMuchos(91, 91),
+      pw.sonMuchos(1, 4), pw.sonMuchos(2, 8), pw.sonMuchos(3, 8), pw.sonMuchos(1, 3), pw.sonMuchos(5, 20), pw.sonMuchos(5, 19), pw.sonMuchos(1, 0),
+    ], [false, false, true, true, false, false, true, true, false, true, true], 'muchos = más de 5, o más de la cuarta parte de los activos (justo la cuarta parte, o 5, todavía no)');
+
+    const { falso, cfg, anot, publicar } = await mundo('m12');
+    const cat = armarCatalogo('cat12'); // esta PC: «50» y «51»
+    await publicar(cat);
+    const filaWeb = (id, nombre) => ({
+      id, numero: nombre, nombre, activo: true, orden: 9, arte_incluye_recuadro: false,
+      sizes: { grande: { arte_url: falso.ponerArchivo('rotulos-modelos', `${id}/grande.png`, arte(`${id} grande`), 'image/png'), textBox: { x: 1, y: 1, w: 1, h: 1 }, cutMm: { w: 60, h: 40 } } },
+    });
+    // La web tiene además 18 modelos de OTRA PC (un catálogo distinto, no vacío).
+    const otros = Array.from({ length: 18 }, (_, i) => `rot_o${String(i + 1).padStart(2, '0')}`);
+    otros.forEach((id, i) => falso.ponerFila('modelos_rotulos', filaWeb(id, String(100 + i))));
+    const activos = () => [...falso.tablas.modelos_rotulos.values()].filter((f) => f.activo !== false).length;
+    const comparar = () => pw.compararConLaWeb({ supabase, cfg, store: cat.store });
+
+    // R1: la comparación dice que son muchos.
+    let c = await comparar();
+    igual([c.seApagan.length, c.activosEnLaWeb, c.muchos], [18, 20, true], 'comparar: se apagarían 18 de 20 → son muchos');
+
+    // R2: publicar con la lista entera pero SIN la confirmación aparte no apaga ninguno.
+    falso.limpiarRegistro();
+    r = await publicar(cat, anot, { apagar: otros });
+    igual([r.apagados, r.activosSinApagar.length, r.sinApagarPorque, activos(), r.errores], [[], 18, 'muchos', 20, []], 'sin la confirmación aparte: no se apaga NINGUNO y dice por qué');
+    ok(!falso.registro.some((x) => x.op === 'tabla' && x.fila && x.fila.activo === false), 'a la web no se le mandó ningún "apagar"');
+    r = await publicar(cat, anot, { apagar: otros, confirmaMuchos: 'sí' });
+    igual([r.apagados.length, r.sinApagarPorque, activos()], [0, 'muchos', 20], 'la confirmación tiene que ser un sí de verdad (true), no cualquier valor');
+
+    // R3: "Publicar sin apagar" (la lista vacía) siempre se puede: publica lo de esta PC y deja los demás.
+    r = await publicar(cat, anot, { apagar: [] });
+    igual([r.publicados, r.apagados, r.activosSinApagar.length, r.sinApagarPorque, activos(), r.errores], [2, [], 18, null, 20, []], '"Publicar sin apagar": publica lo de esta PC, no apaga nada y no es un freno (sinApagarPorque vacío)');
+
+    // R4: pocos (5 de 20: ni más de 5, ni más de la cuarta parte) no piden la confirmación aparte.
+    r = await publicar(cat, anot, { apagar: otros.slice(0, 5) });
+    igual([r.apagados.length, r.sinApagarPorque, activos()], [5, null, 15], '5 de 20 activos: se apagan con la confirmación común');
+    // … pero 4 de los 15 que quedan ya son más de la cuarta parte.
+    r = await publicar(cat, anot, { apagar: otros.slice(5, 9) });
+    igual([r.apagados.length, r.sinApagarPorque, activos(), (await comparar()).muchos], [0, 'muchos', 15, true], '4 de 15 activos: más de la cuarta parte → sin la confirmación aparte no se apagan');
+    r = await publicar(cat, anot, { apagar: otros.slice(5, 8) });
+    igual([r.apagados.length, r.sinApagarPorque, activos()], [3, null, 12], '3 de 15 (la quinta parte): se apagan');
+
+    // R5: con la confirmación aparte, sí: todos los que quedan.
+    c = await comparar();
+    igual([c.seApagan.length, c.activosEnLaWeb, c.muchos], [10, 12, true], 'quedan 10 de 12: muchos');
+    r = await publicar(cat, anot, { apagar: c.seApagan.map((x) => x.id), confirmaMuchos: true });
+    igual([r.apagados.length, r.activosSinApagar, r.sinApagarPorque, activos(), r.errores], [10, [], null, 2, []], 'con la confirmación aparte se apagan los 10; quedan activos los 2 de esta PC');
+    igual([falso.tablas.modelos_rotulos.size, falso.roturas, borrados(falso)], [20, [], []], 'no se borró ninguna fila ni ningún archivo; sin roturas');
+    // Si lo de esta PC no queda publicado entero, manda ese motivo (no "muchos").
+    for (const id of otros) falso.ponerFila('modelos_rotulos', { ...falso.tablas.modelos_rotulos.get(id), activo: true });
+    falso.fallar({ metodo: 'POST', ruta: /\/rest\/v1\/modelos_rotulos$/, veces: 99 });
+    r = await publicar(cat, anot, { apagar: otros });
+    falso.sinFallas();
+    igual([r.apagados, r.sinApagarPorque, activos()], [[], 'errores', 20], 'si además lo de esta PC no se publicó, el motivo que se dice es ese');
   }
 
   for (const m of mundos) await m.falso.cerrar();

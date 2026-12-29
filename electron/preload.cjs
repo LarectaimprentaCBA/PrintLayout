@@ -61,6 +61,11 @@ contextBridge.exposeInMainWorld('printlayout', {
     carpetaLeer: (rel) => ipcRenderer.invoke('rotulos:carpeta-leer', rel),
     modelsRespaldar: () => ipcRenderer.invoke('rotulos:models-respaldar'),
     modelsOrdenar: (ids) => ipcRenderer.invoke('rotulos:models-ordenar', ids),
+    // Anotar en tamaños de modelos (marca por tamaño, "Para revisar", recuadros de un respaldo).
+    modelsAnotar: (cambios, opts) => ipcRenderer.invoke('rotulos:models-anotar', { cambios, copia: !!opts?.copia }),
+    respaldosListar: () => ipcRenderer.invoke('rotulos:respaldos-listar'),
+    respaldoLeer: (nombre) => ipcRenderer.invoke('rotulos:respaldo-leer', nombre),
+    respaldoRestaurar: (nombre) => ipcRenderer.invoke('rotulos:respaldo-restaurar', nombre),
     readImage: (arg) => ipcRenderer.invoke('rotulos:read-image', arg),
     readFont: (id) => ipcRenderer.invoke('rotulos:read-font', id),
     savePdf: (defaultName, bytes) => ipcRenderer.invoke('rotulos:save-pdf', { defaultName, bytes }),

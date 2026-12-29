@@ -3,6 +3,7 @@ import { resolveSizeLayout, resolveScaledOverlay, effectivePad, DEFAULT_BOX_PAD_
 import { makeCanvasMeasure, drawRotuloOverlay } from '../rotulos/drawOverlay.js';
 import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
+import { dibujaRecuadro, incluyeRecuadroDe } from '../rotulos/marcaRecuadro.js';
 
 // Armador de plancha de rótulos. Preview en vivo (canvas) de los 3 rótulos:
 // fondo + recuadro dinámico (o sin fondo) + nombre (líneas por tamaño, contorno
@@ -326,7 +327,12 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   );
   const missingSizes = useMemo(() => usedSizes.filter((k) => !hasSize(k)), [usedSizes, hasSize]);
   const modelComplete = !!selectedModel && missingSizes.length === 0;
-  const drawBox = !selectedModel?.arteIncluyeRecuadro && !noBox;
+  // El recuadro lo dibuja el programa solo en los tamaños donde el arte no lo
+  // trae (la marca va por tamaño). `drawBox` = lo dibuja en alguno de los que usa
+  // esta plancha (habilita el color del recuadro).
+  const drawBoxDe = useCallback((key) => dibujaRecuadro(selectedModel, key, noBox), [selectedModel, noBox]);
+  const conRecuadroPropio = useMemo(() => usedSizes.filter((k) => hasSize(k) && incluyeRecuadroDe(selectedModel, k)), [usedSizes, hasSize, selectedModel]);
+  const drawBox = selectedModel ? usedSizes.some((k) => hasSize(k) && drawBoxDe(k)) : !noBox;
 
   // Recuadro efectivo = ajuste de la plancha o, si no hay, el del modelo (saneado).
   const effTextBox = useCallback(
@@ -518,7 +524,8 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
             </label>
             <ColorControl label="Color del recuadro" value={boxColor} onChange={setBoxColor} palette={palette} onAdd={() => addToPalette(boxColor)}
               disabled={!drawBox}
-              hint={selectedModel?.arteIncluyeRecuadro ? 'Este modelo ya trae el recuadro en el arte.' : (noBox ? 'Sin recuadro activado.' : null)} />
+              hint={noBox ? 'Sin recuadro activado.' : (conRecuadroPropio.length === 0 ? null
+                : (drawBox ? `En ${conRecuadroPropio.map((k) => SIZE_LABEL[k].toLowerCase()).join(' y ')} el arte ya trae el recuadro: ahí no se dibuja.` : 'Este modelo ya trae el recuadro en el arte.'))} />
             {drawBox && <p className="text-[10px] text-ink-500">El “Aire” (espacio entre el texto y el recuadro) se ajusta por tamaño en cada tarjeta del preview.</p>}
 
             {/* Contorno del texto */}
@@ -577,7 +584,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                   return (
                     <PlanchaSizePreview key={key} sizeKey={key} cutMm={s.cutMm} textBox={effTextBox(key)}
                       arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={boxColor}
-                      drawBox={drawBox} padMm={padForSize(boxPadMm, key)}
+                      drawBox={drawBoxDe(key)} padMm={padForSize(boxPadMm, key)}
                       onPadChange={(v) => setBoxPadMm((prev) => ({ ...normalizePads(prev), [key]: v }))}
                       text={debouncedText} mode={lineModes[key]} outline={outline}
                       onModeChange={(m) => setLineModes((prev) => ({ ...prev, [key]: m }))}

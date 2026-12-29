@@ -10,6 +10,7 @@ import { MM_TO_PT } from './vendor/fitText.js';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize } from './textLayout.js';
 import { makeCanvasMeasure, renderOverlayPng } from './drawOverlay.js';
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
+import { dibujaRecuadro } from './marcaRecuadro.js';
 import { drawCornerMarks, drawQr } from '../lib/exportPdf.js';
 
 const SIZE_KEYS = ['grande', 'intermedio', 'chico'];
@@ -43,7 +44,10 @@ export function centerCoverRect(iw, ih, cellW, cellH) {
   return { x: (iw - cw) / 2, y: (ih - ch) / 2, w: cw, h: ch };
 }
 
-// model = { arteIncluyeRecuadro?, sizes:{ grande:{dataUrl,wPx,hPx,textBox,cutMm}, ... } }
+// model = { arteIncluyeRecuadro?, sizes:{ grande:{dataUrl,wPx,hPx,textBox,cutMm,arteIncluyeRecuadro?}, ... } }
+// La marca "el arte ya trae el recuadro" se lee POR TAMAÑO (si un tamaño no
+// tiene la suya, vale la del modelo): el recuadro se dibuja solo donde el arte
+// no lo trae.
 // family = familia de la fuente ya cargada como FontFace en el documento (para el canvas).
 export async function buildRotulosPlanchaPdf({
   model,
@@ -68,7 +72,6 @@ export async function buildRotulosPlanchaPdf({
   const { pageWidthMm, pageHeightMm, celdas } = planchaCeldas(planchaId);
   const pageWpt = pageWidthMm * MM_TO_PT;
   const pageHpt = pageHeightMm * MM_TO_PT;
-  const drawBox = !model.arteIncluyeRecuadro && !noBox;
   const measurePt = makeCanvasMeasure(family);
   const hasText = String(text ?? '').trim().length > 0;
 
@@ -83,6 +86,7 @@ export async function buildRotulosPlanchaPdf({
     if (!s) continue;
     const cutW = s.cutMm?.w;
     const cutH = s.cutMm?.h;
+    const drawBox = dibujaRecuadro(model, key, noBox);
 
     let arteImg = null;
     if (s.dataUrl && s.wPx && s.hPx && cutW && cutH) {

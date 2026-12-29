@@ -43,7 +43,9 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   let fallas = []; // fallas a pedido: { metodo, ruta: RegExp, status, veces, saltear, si }
   let trampas = []; // cosas que pasan "en el medio": { metodo, ruta, si, veces, saltear, hacer }
   // sinTabla: nombres de tablas que "no existen" (contesta 404 PGRST205, como Supabase).
-  const estado = { url: '', ignorarCache: false, ahora: null, maxFilas: 1000, sinTotal: false, sinTabla: [] };
+  // vacia: nombres de tablas que contestan BIEN pero sin ninguna fila (lo que
+  //   devuelve Supabase cuando la clave no tiene permiso de lectura sobre la tabla).
+  const estado = { url: '', ignorarCache: false, ahora: null, maxFilas: 1000, sinTotal: false, sinTabla: [], vacia: [] };
   let serie = 0;
 
   // La hora del servidor: la de mentira si se puso, si no la de verdad.
@@ -230,7 +232,7 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       const eq = /^eq\.(.*)$/.exec(u.searchParams.get('id') || '');
       const id = eq ? eq[1] : null;
       if (req.method === 'GET') {
-        let filas = [...t.values()];
+        let filas = estado.vacia.includes(nombre) ? [] : [...t.values()];
         if (id != null) filas = filas.filter((x) => String(x.id) === id);
         if (u.searchParams.get('procesado_printlayout') === 'is.false') filas = filas.filter((x) => x.procesado_printlayout === false);
         const orden = u.searchParams.get('order') || '';

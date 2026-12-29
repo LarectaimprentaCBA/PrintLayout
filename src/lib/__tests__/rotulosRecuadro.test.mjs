@@ -7,6 +7,7 @@
 import {
   PPM, SANGRADO_MM, TAMANOS, medidaDeTrabajo, formaDeImagen, mayorRectangulo, detectarRecuadro,
   firmaDeArte, distanciaFirmas, emparejarModelos, arteIncluyeRecuadroDe, motivosParaRevisar,
+  mapaDeArte, medirBajoCaja, cajaCaeBien, CAMBIO_DE_COLOR, MAS_DIBUJO,
 } from '../../rotulos/detectarRecuadro.js';
 
 let pass = 0; let fail = 0;
@@ -202,6 +203,54 @@ console.log('L. Rectángulo más grande');
   ok(r.area === 20 && r.w === 4 && r.h === 5 && r.x === 4 && r.y === 0, `esquiva el hueco: el costado derecho entero (${r.w}×${r.h} en ${r.x},${r.y})`);
   ok(mayorRectangulo(new Uint8Array(W * H), W, H).area === 0, 'máscara vacía: nada');
   ok(mayorRectangulo(new Uint8Array(W * H).fill(1), W, H).area === 40, 'máscara llena: todo');
+}
+
+console.log('Z. ¿El recuadro de antes sigue cayendo bien en el dibujo nuevo? (orden del 29/12, punto 3)');
+{
+  const mapa = (img) => mapaDeArte(img.d, img.W, img.H);
+  const caja = { x: 6, y: 26, w: 48, h: 10, rotation: 0 };
+  // El arte de antes: foto con una placa blanca donde va el nombre.
+  const antes = base('grande'); ruido(antes, ...todo('grande'), 7); rect(antes, 6, 26, 48, 10, [255, 255, 255]);
+  const mAntes = mapa(antes);
+  ok(mAntes.nx === 62 && mAntes.ny === 42 && mAntes.dibujo.length === 62 * 42 && mAntes.color.length === 62 * 42 * 3, 'el mapa del arte: una celda por milímetro (62×42 en el grande, con el sangrado)');
+
+  // El mismo arte vuelto a exportar (un píxel corrido): nada cambió bajo el recuadro.
+  const igualito = base('grande'); ruido(igualito, ...todo('grande'), 7); rect(igualito, 6.1, 26.1, 48, 10, [255, 255, 255]);
+  let m = medirBajoCaja(mAntes, mapa(igualito), caja);
+  ok(m.color < 3 && m.dibujoAntes < 0.1 && Math.abs(m.dibujoAhora - m.dibujoAntes) < 0.03 && cajaCaeBien(m), `mismo arte vuelto a exportar: no cambió (color ${m.color}, dibujo ${m.dibujoAntes} → ${m.dibujoAhora}) → el recuadro de antes queda sin preguntar`);
+
+  // Cambió el dibujo de alrededor pero la placa sigue ahí: el recuadro sigue cayendo bien.
+  const otroFondo = base('grande'); ruido(otroFondo, ...todo('grande'), 99); rect(otroFondo, 6, 26, 48, 10, [255, 255, 255]);
+  m = medirBajoCaja(mAntes, mapa(otroFondo), caja);
+  ok(cajaCaeBien(m), `cambió el dibujo de alrededor, la placa sigue en su lugar: queda (color ${m.color})`);
+
+  // La placa se mudó arriba: bajo el recuadro de antes ahora hay dibujo.
+  const mudada = base('grande'); ruido(mudada, ...todo('grande'), 7); rect(mudada, 6, 4, 48, 10, [255, 255, 255]);
+  m = medirBajoCaja(mAntes, mapa(mudada), caja);
+  ok(!cajaCaeBien(m) && m.dibujoAhora - m.dibujoAntes > MAS_DIBUJO && m.color > CAMBIO_DE_COLOR, `la placa se mudó: bajo el recuadro de antes ahora hay dibujo (${m.dibujoAntes} → ${m.dibujoAhora}, color ${m.color}) → se pregunta`);
+
+  // La placa se achicó (el arte ya no viene agrandado): el recuadro de antes pisa el borde del dibujo.
+  const chica = base('grande'); ruido(chica, ...todo('grande'), 7); rect(chica, 9, 28.5, 42, 5, [255, 255, 255]);
+  m = medirBajoCaja(mAntes, mapa(chica), caja);
+  ok(!cajaCaeBien(m), `la placa quedó más chica que el recuadro de antes: se pregunta (dibujo ${m.dibujoAhora}, color ${m.color})`);
+
+  // Sigue liso pero de otro color (placa blanca → azul oscuro): se pregunta.
+  const azul = base('grande'); ruido(azul, ...todo('grande'), 7); rect(azul, 6, 26, 48, 10, [20, 40, 120]);
+  m = medirBajoCaja(mAntes, mapa(azul), caja);
+  ok(!cajaCaeBien(m) && m.dibujoAhora < 0.1 && m.color > 100, `la placa cambió de color: se pregunta aunque no haya dibujo (color ${m.color})`);
+
+  // Recuadro girado (arte vertical): se mide su lugar real, no el del recuadro sin girar.
+  const vert = base('grande'); ruido(vert, ...todo('grande'), 7); rect(vert, 46, 4, 8, 32, [255, 255, 255]);
+  const girada = { x: 34, y: 16, w: 32, h: 8, rotation: -90 }; // parada: ocupa x 46..54, y 4..36
+  m = medirBajoCaja(mapa(vert), mapa(vert), girada);
+  ok(m.dibujoAntes < 0.1 && m.color === 0, `recuadro girado 90°: mide la franja parada donde está (dibujo ${m.dibujoAntes})`);
+  ok(medirBajoCaja(mapa(vert), mapa(vert), { ...girada, rotation: 0 }).dibujoAntes > 0.5, 'el mismo recuadro sin girar caería sobre el dibujo');
+
+  // Lo que no se puede medir no se da por bueno.
+  const mediano = base('intermedio');
+  ok(medirBajoCaja(mAntes, mapa(mediano), caja) === null && medirBajoCaja(null, mAntes, caja) === null && medirBajoCaja(mAntes, mAntes, { x: 0, y: 0, w: 0.6, h: 0.6 }) === null, 'mapas de distinto tamaño, sin mapa o recuadro sin lugar: no se puede medir');
+  ok(!cajaCaeBien({ color: 3, dibujoAntes: 0.02, dibujoAhora: 0.3 }) && cajaCaeBien({ color: 3, dibujoAntes: 0.3, dibujoAhora: 0.32 }) && cajaCaeBien({ color: 3, dibujoAntes: 0.4, dibujoAhora: 0.1 }), 'mismo color pero ahora hay dibujo donde antes no: se pregunta; si el dibujo ya estaba (o hay menos), no');
+  ok(cajaCaeBien(null) === false && cajaCaeBien({ color: 7.7, dibujoAntes: 0, dibujoAhora: 0 }) && !cajaCaeBien({ color: 17.3, dibujoAntes: 0, dibujoAhora: 0.14 }), 'sin medida se pregunta; con las medidas del catálogo real (23 mediano: 7,7 queda; 50 mediano: 17,3 se pregunta)');
 }
 
 console.log(`\n${pass} OK, ${fail} fallas`);

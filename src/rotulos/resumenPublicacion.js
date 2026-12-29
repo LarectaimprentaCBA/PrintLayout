@@ -54,7 +54,9 @@ const NO_SE_APAGO_PORQUE = {
 // Los modelos que la web tenía activos y esta PC no tiene: los que se apagaron
 // y, si quedó alguno activo, el aviso (no estaba confirmado, o lo de esta PC no
 // quedó publicado entero y por eso no se apagó nada).
-export function lineasApagados(r) {
+// `sinApagar` = el operador eligió "Publicar sin apagar": que queden activos es
+// lo que pidió (se dice igual, en una sola línea, sin tratarlo como una falla).
+export function lineasApagados(r, { sinApagar = false } = {}) {
   const out = [];
   const apagados = r.apagados || [];
   if (apagados.length) {
@@ -64,7 +66,22 @@ export function lineasApagados(r) {
       : `Se apagaron en la web ${apagados.length} modelos que esta PC ya no tiene: ${nombres}. El cliente deja de verlos. Sus fichas y archivos quedan guardados.`);
   }
   const sin = r.activosSinApagar || [];
+  if (sin.length && r.sinApagarPorque === 'muchos') {
+    // Eran muchos y no llegó la confirmación aparte: no se apagó ninguno.
+    const uno = sin.length === 1;
+    const nombres = enumerar(sin.map((x) => `«${x.nombre}»`));
+    out.push(`• Ojo: no se ${uno ? `apagó el modelo ${nombres}` : `apagó ninguno de los ${sin.length} modelos que esta PC no tiene (${nombres})`}: apagar tantos de una vez se confirma aparte y esa confirmación no llegó. ${uno ? 'Sigue ACTIVO' : 'Siguen ACTIVOS'} en la web. Tocá «Publicar a la web» de nuevo.`);
+    return out;
+  }
   const porque = NO_SE_APAGO_PORQUE[r.sinApagarPorque];
+  if (sin.length && !porque && sinApagar) {
+    const uno = sin.length === 1;
+    const nombres = enumerar(sin.map((x) => `«${x.nombre}»`));
+    out.push(uno
+      ? `Publicaste sin apagar: el modelo ${nombres} sigue ACTIVO en la web y esta PC no lo tiene. Un cliente lo puede pedir y ese pedido no se va a poder armar en esta PC.`
+      : `Publicaste sin apagar: siguen ACTIVOS en la web ${sin.length} modelos que esta PC no tiene: ${nombres}. Un cliente los puede pedir y esos pedidos no se van a poder armar en esta PC.`);
+    return out;
+  }
   if (sin.length && porque) {
     const uno = sin.length === 1;
     const nombres = enumerar(sin.map((x) => `«${x.nombre}»`));
@@ -79,9 +96,10 @@ export function lineasApagados(r) {
 
 // → { kind: 'ok' | 'aviso' | 'err', text }
 //   err   = algo no quedó publicado como se pidió (o quedó un modelo activo en
-//           la web que esta PC no tiene)
-//   aviso = se publicó bien, pero hay algo para mirar (la limpieza no terminó)
-export function resumenPublicacion(r) {
+//           la web que esta PC no tiene, sin que el operador lo haya elegido)
+//   aviso = se publicó bien, pero hay algo para mirar (la limpieza no terminó,
+//           o se eligió "Publicar sin apagar" y quedaron modelos activos)
+export function resumenPublicacion(r, { sinApagar = false } = {}) {
   const parts = [`${r.publicados} modelo(s)`];
   if (r.saltados?.length) parts.push(`${r.saltados.length} saltado(s) sin arte`);
   if (r.errores?.length) parts.push(`${r.errores.length} con error`);
@@ -92,7 +110,7 @@ export function resumenPublicacion(r) {
     `Publicación a la web: ${parts.join(', ')}.`,
     resumenArchivos(r),
     lineaEnEspera(r.archivosEnEspera),
-    ...lineasApagados(r),
+    ...lineasApagados(r, { sinApagar }),
     ...lineasFaltan(r.faltanArchivos),
     ...(r.errores || []).map((e) => `• ${e.nombre}: ${e.error}`),
     ...(r.fuentesErrores || []).map((e) => `• fuente ${e.familia}: ${e.error}`),
@@ -100,7 +118,9 @@ export function resumenPublicacion(r) {
     ...(r.avisos || []).map((a) => `• ${a}`),
     ...(r.soloEnLaWeb || []).filter((x) => x.tipo !== 'modelo').map((x) => `• Ojo: la tipografía «${x.nombre}» está en la web pero no en el catálogo de esta PC (quedó publicada como estaba).`),
   ].filter(Boolean);
-  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length || r.activosSinApagar?.length);
-  const kind = hayFalla ? 'err' : ((r.avisos || []).length ? 'aviso' : 'ok');
+  const quedaronActivos = (r.activosSinApagar || []).length > 0;
+  const loEligio = sinApagar && !r.sinApagarPorque; // quedaron activos porque lo pidió
+  const hayFalla = !!(r.errores?.length || r.fuentesErrores?.length || r.sinCacheLargo?.length || r.faltanArchivos?.length || (quedaronActivos && !loEligio));
+  const kind = hayFalla ? 'err' : (((r.avisos || []).length || quedaronActivos) ? 'aviso' : 'ok');
   return { kind, text: lineas.join('\n') };
 }

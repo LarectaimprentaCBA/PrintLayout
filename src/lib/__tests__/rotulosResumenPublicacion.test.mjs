@@ -102,6 +102,21 @@ console.log('E. PUNTO 2b: modelos que la web tenía activos y esta PC no tiene')
   ok(faltan.text.includes('• Ojo: no se apagó en la web el modelo «12», que esta PC no tiene. Antes tienen que quedar publicados todos los modelos de esta PC, y esta vez faltan archivos (está más abajo). Sigue ACTIVO: un cliente lo puede pedir y ese pedido no se va a poder armar.'), 'no se apagó porque faltan archivos (uno solo, en singular)');
   ok(lineasApagados(base({ activosSinApagar: [tres[0]], sinApagarPorque: 'nada' }))[0].includes('y esta vez no se publicó ninguno. Sigue ACTIVO'), 'no se apagó porque no se publicó ningún modelo');
   ok(lineasApagados(base({ sinApagarPorque: 'errores' })).length === 0, 'si al final no quedó ninguno activo, no dice nada');
+  // AGREGADO B. Eligió "Publicar sin apagar": que queden activos es lo que pidió.
+  const elegido = resumenPublicacion(base({ activosSinApagar: tres }), { sinApagar: true });
+  ok(elegido.kind === 'aviso' && elegido.text.includes('Publicaste sin apagar: siguen ACTIVOS en la web 3 modelos que esta PC no tiene: «12», «201» y «202». Un cliente los puede pedir y esos pedidos no se van a poder armar en esta PC.'), '"Publicar sin apagar": lo dice en una sola línea, con los nombres, y no como una falla');
+  ok(!/Ojo:/.test(elegido.text) && (elegido.text.match(/ACTIVOS/g) || []).length === 1, 'sin una línea por modelo');
+  const elegidoUno = resumenPublicacion(base({ activosSinApagar: [tres[0]] }), { sinApagar: true });
+  ok(elegidoUno.kind === 'aviso' && elegidoUno.text.includes('Publicaste sin apagar: el modelo «12» sigue ACTIVO en la web y esta PC no lo tiene.'), 'en singular');
+  ok(resumenPublicacion(base({ activosSinApagar: tres, errores: [{ nombre: '12', error: 'no subió' }] }), { sinApagar: true }).kind === 'err', 'si además hubo un error, sigue siendo una falla');
+  ok(resumenPublicacion(base(), { sinApagar: true }).kind === 'ok', 'y si no quedó ninguno activo, todo bien');
+  const frenadoIgual = resumenPublicacion(base({ activosSinApagar: tres, sinApagarPorque: 'nada' }), { sinApagar: true });
+  ok(frenadoIgual.kind === 'err' && !/Publicaste sin apagar/.test(frenadoIgual.text), 'si el programa dice que algo lo frenó, vale eso y no "lo elegiste vos"');
+  ok(resumenPublicacion(base({ activosSinApagar: tres })).kind === 'err', 'sin haberlo elegido, que queden activos sigue siendo una falla');
+  // Eran muchos y no llegó la confirmación aparte: no se apagó ninguno.
+  const muchos = resumenPublicacion(base({ activosSinApagar: tres, sinApagarPorque: 'muchos' }));
+  ok(muchos.kind === 'err' && muchos.text.includes('• Ojo: no se apagó ninguno de los 3 modelos que esta PC no tiene («12», «201» y «202»): apagar tantos de una vez se confirma aparte y esa confirmación no llegó. Siguen ACTIVOS en la web.'), 'muchos sin la confirmación aparte: dice que no se apagó ninguno y por qué');
+  ok((muchos.text.match(/Ojo:/g) || []).length === 1, 'en una sola línea');
   ok(lineasApagados(base()).length === 0, 'si no hay ninguno, no dice nada');
   ok(typeof modulo.resumenQuitar === 'undefined', 'se fue el texto de "quitar de la web" (ahora se apaga)');
 }
@@ -109,7 +124,7 @@ console.log('E. PUNTO 2b: modelos que la web tenía activos y esta PC no tiene')
 console.log('F. La ventana usa estos textos');
 {
   const fuente = fs.readFileSync(new URL('../../components/RotulosManagerModal.jsx', import.meta.url), 'utf8');
-  ok(/const res = resumenPublicacion\(r\);/.test(fuente) && /setFeedback\(\{ kind: res\.kind, text: res\.text \}\)/.test(fuente), 'RotulosManagerModal arma el resultado con resumenPublicacion');
+  ok(/const res = resumenPublicacion\(r, \{ sinApagar \}\);/.test(fuente) && /setFeedback\(\{ kind: res\.kind, text: res\.text \}\)/.test(fuente), 'RotulosManagerModal arma el resultado con resumenPublicacion');
   ok(/feedback\?\.kind === 'aviso' \? 'text-amber-300'/.test(fuente), 'y el aviso tiene su color (ámbar), distinto del error y del "todo bien"');
   ok(!/webQuitarModelo|rotulos-sobran-web|resumenQuitar/.test(fuente), 'ya no ofrece quitar (borrar) un modelo de la web');
 }

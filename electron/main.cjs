@@ -21,6 +21,7 @@ const { syncPullTemplates, marcarEdicionLocal } = require('./templates-pull.cjs'
 const rotulosStore = require('./rotulos-store.cjs');
 const rotulosConfig = require('./rotulos-config-store.cjs');
 const rotulosCarpeta = require('./rotulos-carpeta.cjs');
+const rotulosModelo = require('./rotulos-modelo.cjs');
 const intakeService = require('./intake/service.cjs');
 const supabase = require('./intake/supabase.cjs');
 const publicarWeb = require('./intake/publicar-web.cjs');
@@ -1167,34 +1168,13 @@ ipcMain.handle('rotulos:model-save', async (_evt, payload) => {
     // nuevo la carpeta no existe y no hay carrera. Por eso: mkdir si falta,
     // writeFile PISA el archivo existente (truncate, sin recrear la entrada de
     // directorio) y al final se podan los artes viejos que ya no correspondan.
-    fs.mkdirSync(dir, { recursive: true });
-
-    const savedSizes = {};
-    const keepFiles = new Set();
-    for (const [key, s] of Object.entries(sizes)) {
-      if (!s || !s.dataUrl) continue;
-      const ext = (s.ext || 'png').toLowerCase();
-      const arteFile = `${key}.${ext}`;
-      await writeFileRetry(path.join(dir, arteFile), dataUrlToBuffer(s.dataUrl));
-      keepFiles.add(arteFile);
-      savedSizes[key] = {
-        arteFile,
-        artePath: path.join(dir, arteFile),
-        ext,
-        wPx: s.wPx || null,
-        hPx: s.hPx || null,
-        cutMm: s.cutMm || null,     // {w,h,radius} fijo del tamaño
-        textBox: s.textBox || null, // {x,y,w,h,rotation} en mm/grados, relativa al rótulo
-      };
-    }
-    // Podar artes viejos que ya no van (tamaño quitado, o cambió el formato
-    // png<->jpg). Son nombres DISTINTOS a los recién escritos, así que borrarlos no
-    // recrea nada → sin carrera de "borrado pendiente".
-    try {
-      for (const f of fs.readdirSync(dir)) {
-        if (!keepFiles.has(f)) { try { fs.rmSync(path.join(dir, f), { force: true }); } catch (_) { /* noop */ } }
-      }
-    } catch (_) { /* noop */ }
+    // (rotulos-modelo.cjs: escribe cada tamaño —o conserva el que no cambia—,
+    // anota su marca "el arte ya trae el recuadro" y lo que se sabe de la
+    // detección, y poda los artes viejos que ya no van.)
+    const previo = reqId ? (rotulosStore.listModels().find((m) => m.id === reqId) || null) : null;
+    const { savedSizes } = await rotulosModelo.escribirTamanos({
+      dir, sizes, previo, escribir: writeFileRetry, aBuffer: dataUrlToBuffer,
+    });
     if (Object.keys(savedSizes).length === 0) {
       return { ok: false, error: 'No se pudo leer ninguna imagen del modelo.' };
     }
@@ -1268,6 +1248,53 @@ ipcMain.handle('rotulos:models-respaldar', () => {
   try {
     const r = rotulosCarpeta.respaldarModelos(rotulosStore.rotulosDir());
     return { ok: true, carpeta: r?.carpeta || null, modelos: r?.modelos || 0 };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Anotar datos en tamaños de modelos sin tocar sus artes: la marca por tamaño,
+// lo que se sabe de la detección ("Para revisar") o un recuadro traído de un
+// respaldo. Con `copia`, antes se guarda una copia de la lista de modelos.
+ipcMain.handle('rotulos:models-anotar', (_evt, { cambios, copia = false } = {}) => {
+  try {
+    const lista = Array.isArray(cambios) ? cambios : [];
+    if (lista.length === 0) return { ok: true, tocados: 0 };
+    const copiaEn = copia ? rotulosCarpeta.respaldarIndice(rotulosStore.rotulosDir()) : null;
+    const r = rotulosStore.anotarModelos(lista);
+    return { ok: true, tocados: r.tocados, copia: copiaEn };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Los respaldos de modelos que hay (<catálogo>/respaldos/modelos-<fecha>-<hora>).
+ipcMain.handle('rotulos:respaldos-listar', () => {
+  try {
+    return { ok: true, respaldos: rotulosCarpeta.listarRespaldos(rotulosStore.rotulosDir()) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Los modelos de un respaldo (su lista), para comparar con el catálogo de hoy.
+ipcMain.handle('rotulos:respaldo-leer', (_evt, nombre) => {
+  try {
+    return { ok: true, modelos: rotulosCarpeta.leerRespaldo(rotulosStore.rotulosDir(), nombre) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Volver a poner un respaldo: el catálogo queda como estaba ese día (antes se
+// guarda una copia del de hoy).
+ipcMain.handle('rotulos:respaldo-restaurar', (_evt, nombre) => {
+  try {
+    rotulosStore.ensureDirs();
+    const r = rotulosCarpeta.restaurarRespaldo(rotulosStore.rotulosDir(), nombre, {
+      escribirIndice: (lista) => rotulosStore.reemplazarModelos(lista),
+    });
+    return { ok: true, ...r };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1375,7 +1402,9 @@ ipcMain.handle('rotulos:publish-web', async (_evt, opts) => {
       return { ok: false, error: 'Configurá Supabase (URL + service key) en el panel de entrada de pedidos.' };
     }
     const apagar = Array.isArray(opts?.apagar) ? opts.apagar.map(String) : [];
-    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), apagar });
+    // Apagar "muchos" de una vez: solo si la pantalla lo confirmó aparte.
+    const confirmaMuchos = opts?.confirmaMuchos === true;
+    const result = await publicarWeb.publicarRotulos({ supabase, cfg, store: rotulosStore, anotador: anotadorWeb(), apagar, confirmaMuchos });
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message };

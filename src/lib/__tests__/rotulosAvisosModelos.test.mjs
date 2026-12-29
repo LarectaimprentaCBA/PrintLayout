@@ -13,7 +13,7 @@
 // Correr: node src/lib/__tests__/rotulosAvisosModelos.test.mjs
 
 import fs from 'node:fs';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan } from '../../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, decidirApagar } from '../../rotulos/avisosModelos.js';
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
@@ -54,9 +54,38 @@ console.log('B. PUNTO 2b: "se apaga en la web", con nombre, antes de publicar');
   ok(/await api\.webComparar\(\)/.test(publicar) && /avisoSeApagan\(c\)/.test(publicar), 'la ventana compara con la web ANTES de publicar');
   ok(/if \(cartel\) \{ setSeApagan\(cartel\); return; \}/.test(publicar), 'si hay modelos para apagar muestra el cartel y NO publica todavía');
   ok(/no se publicó nada/.test(publicar) && !/api\.publishWeb/.test(publicar), 'si no se puede leer la web, no publica (y esa función nunca publica por su cuenta)');
-  ok(/onClick=\{\(\) => publicarAhora\(seApagan\.ids\)\}/.test(modal) && /api\.publishWeb\(\{ apagar \}\)/.test(modal), 'el botón del cartel publica con la lista confirmada');
+  ok(/const d = decidirApagar\(seApagan, \(t\) => window\.confirm\(t\)\); if \(d\.publicar\) publicarAhora\(d\.apagar, \{ confirmaMuchos: d\.confirmaMuchos \}\);/.test(modal) && /api\.publishWeb\(\{ apagar, confirmaMuchos \}\)/.test(modal), 'el botón del cartel publica con la lista confirmada (y, si eran muchos, con la confirmación aparte)');
   ok(/data-aviso="rotulos-se-apagan"/.test(modal) && /seApagan\.nombres\.map/.test(modal) && /\{seApagan\.titulo\}/.test(modal), 'el cartel muestra el título y cada nombre');
   ok(/setSeApagan\(null\); setFeedback\(\{ kind: 'aviso', text: 'No se publicó nada\.' \}\)/.test(modal), '"Cancelar" cierra el cartel sin publicar');
+}
+
+console.log('B2. AGREGADO B: apagar muchos de una no puede ser un clic');
+{
+  const lista = (n) => Array.from({ length: n }, (_, i) => ({ id: `rot_${i}`, nombre: String(i + 1) }));
+  // Pocos: como antes, más la opción de no apagar.
+  const pocos = avisoSeApagan({ seApagan: lista(2), activosEnLaWeb: 91, muchos: false });
+  ok(pocos.sinApagar === 'Publicar sin apagar' && /sube lo de esta PC y deja esos modelos como están en la web/.test(pocos.detalleSinApagar), 'siempre existe "Publicar sin apagar", y dice qué hace');
+  ok(pocos.muchos === false && pocos.alerta === '' && pocos.confirmar === '', 'pocos: sin alerta ni confirmación aparte');
+  const uno = avisoSeApagan({ seApagan: lista(1), activosEnLaWeb: 91, muchos: false });
+  ok(uno.sinApagar === 'Publicar sin apagar' && /deja ese modelo como está en la web/.test(uno.detalleSinApagar), 'también con uno solo');
+  // Muchos: los 91 (una PC con otro catálogo).
+  const todos = avisoSeApagan({ seApagan: lista(91), activosEnLaWeb: 91, muchos: true });
+  ok(todos.muchos === true && /Son 91 de los 91 modelos que la web tiene activos/.test(todos.alerta) && /NO los apagues: usá «Publicar sin apagar»/.test(todos.alerta), `muchos: el cartel lo advierte ("${todos.alerta}")`);
+  ok(/Vas a APAGAR en la web 91 de los 91 modelos que la web tiene activos\./.test(todos.confirmar) && /¿Apagar los 91\?$/.test(todos.confirmar) && /hasta que se publiquen de nuevo desde una PC que los tenga/.test(todos.confirmar), 'la confirmación aparte NOMBRA LA CANTIDAD y dice qué pasa');
+  const unoDeTres = avisoSeApagan({ seApagan: lista(1), activosEnLaWeb: 3, muchos: true });
+  ok(/Es 1 de los 3 modelos que la web tiene activos/.test(unoDeTres.alerta) && /¿Apagar ese modelo\?$/.test(unoDeTres.confirmar), 'uno solo que es más de la cuarta parte: en singular');
+  // El botón de apagar: si son muchos pregunta aparte; si dicen que no, no publica.
+  const preguntas = [];
+  const dice = (respuesta) => (t) => { preguntas.push(t); return respuesta; };
+  ok(JSON.stringify(decidirApagar(pocos, dice(false))) === JSON.stringify({ publicar: true, apagar: ['rot_0', 'rot_1'], confirmaMuchos: false }) && preguntas.length === 0, 'pocos: publica y apaga sin preguntar de nuevo');
+  ok(JSON.stringify(decidirApagar(todos, dice(false))) === '{"publicar":false}' && preguntas.length === 1 && preguntas[0] === todos.confirmar, 'muchos y contesta que NO: no publica nada');
+  const si = decidirApagar(todos, dice(true));
+  ok(si.publicar === true && si.apagar.length === 91 && si.confirmaMuchos === true && preguntas.length === 2, 'muchos y contesta que SÍ: publica, apaga y manda la confirmación aparte');
+  ok(decidirApagar(null, dice(true)).publicar === false && decidirApagar({ ids: [] }, dice(true)).publicar === false, 'sin cartel no hay nada que apagar');
+  // La ventana.
+  ok(/data-accion="publicar-sin-apagar"/.test(modal) && /onClick=\{\(\) => publicarAhora\(\[\], \{ sinApagar: true \}\)\}/.test(modal) && /\{seApagan\.sinApagar\}/.test(modal), 'el cartel tiene el botón "Publicar sin apagar", que publica con la lista vacía');
+  ok(/\{seApagan\.alerta && \(/.test(modal) && /data-alerta="rotulos-muchos"/.test(modal), 'y muestra la alerta cuando son muchos');
+  ok(/const confirmaMuchos = opts\?\.confirmaMuchos === true;/.test(leer('../../../electron/main.cjs')), 'el programa solo toma la confirmación aparte si es un sí de verdad');
 }
 
 console.log('C. PUNTO 2c: pedidos sin armar que usan un modelo que se borra o se cambia');
@@ -112,7 +141,7 @@ console.log('D. El puente con el programa (main / preload)');
   const preload = leer('../../../electron/preload.cjs');
   ok(/webComparar: \(\) => ipcRenderer\.invoke\('rotulos:web-comparar'\)/.test(preload) && /ipcMain\.handle\('rotulos:web-comparar'/.test(main), 'comparar con la web');
   ok(/pedidosSinArmar: \(ids\) => ipcRenderer\.invoke\('rotulos:pedidos-sin-armar', ids\)/.test(preload) && /ipcMain\.handle\('rotulos:pedidos-sin-armar'/.test(main), 'pedidos sin armar');
-  ok(/publishWeb: \(opts\) => ipcRenderer\.invoke\('rotulos:publish-web', opts\)/.test(preload) && /publicarRotulos\(\{ supabase, cfg, store: rotulosStore, anotador: anotadorWeb\(\), apagar \}\)/.test(main), 'publicar pasa la lista confirmada');
+  ok(/publishWeb: \(opts\) => ipcRenderer\.invoke\('rotulos:publish-web', opts\)/.test(preload) && /publicarRotulos\(\{ supabase, cfg, store: rotulosStore, anotador: anotadorWeb\(\), apagar, confirmaMuchos \}\)/.test(main), 'publicar pasa la lista confirmada y la confirmación aparte');
   ok(!/web-quitar-modelo|webQuitarModelo|deleteModeloRotulo|quitarModeloDeLaWeb/.test(main + preload + leer('../../../electron/intake/supabase.cjs') + leer('../../../electron/intake/publicar-web.cjs')), 'ya no existe el camino que BORRABA la fila de un modelo en la web');
 }
 

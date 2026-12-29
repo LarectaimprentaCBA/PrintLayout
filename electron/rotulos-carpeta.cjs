@@ -139,6 +139,126 @@ function respaldarModelos(rotulosDir, ahora = new Date()) {
   return { carpeta: destino, modelos: cuantos };
 }
 
+// Copia SOLO del índice de modelos (sin los artes), para antes de anotarle algo
+// que cambia cómo se imprime (un recuadro traído de un respaldo, la marca por
+// tamaño): <catálogo>/respaldos/indice-<fecha>-<hora>.json. → ruta, o null si
+// no había índice.
+function respaldarIndice(rotulosDir, ahora = new Date()) {
+  const indice = path.join(rotulosDir, 'models-index.json');
+  if (!fs.existsSync(indice)) return null;
+  const dir = path.join(rotulosDir, 'respaldos');
+  fs.mkdirSync(dir, { recursive: true });
+  let destino = path.join(dir, `indice-${sello(ahora)}.json`);
+  for (let i = 2; fs.existsSync(destino); i++) destino = path.join(dir, `indice-${sello(ahora)}-${i}.json`);
+  fs.copyFileSync(indice, destino);
+  if (!fs.readFileSync(indice).equals(fs.readFileSync(destino))) throw new Error('la copia del índice no quedó igual al original');
+  return destino;
+}
+
+// ---- Los respaldos, para volver a ponerlos ----
+const FORMA_RESPALDO = /^modelos-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?$/;
+
+// La carpeta de un respaldo, comprobando que el nombre sea de un respaldo y que
+// esté adentro de <catálogo>/respaldos (la pantalla no puede pedir otra carpeta).
+function carpetaDeRespaldo(rotulosDir, nombre) {
+  const n = String(nombre || '');
+  if (!FORMA_RESPALDO.test(n)) throw new Error('Ese no es un respaldo de modelos.');
+  const base = path.resolve(rotulosDir, 'respaldos');
+  const dir = path.resolve(base, n);
+  if (path.dirname(dir) !== base) throw new Error('Ese no es un respaldo de modelos.');
+  return dir;
+}
+
+// El índice de un respaldo. Tira error si no está o está dañado.
+function leerIndiceDeRespaldo(dir) {
+  let lista;
+  try { lista = JSON.parse(fs.readFileSync(path.join(dir, 'models-index.json'), 'utf8')); } catch (_) { lista = null; }
+  if (!Array.isArray(lista)) throw new Error('Ese respaldo está dañado: no se puede leer su lista de modelos.');
+  return lista;
+}
+
+// Los respaldos que hay, del más nuevo al más viejo.
+// → [{ nombre, fecha: 'AAAA-MM-DDTHH:MM:SS' (hora de esta PC), modelos }]
+// (modelos = null si su lista no se puede leer: se muestra, pero no se puede restaurar)
+function listarRespaldos(rotulosDir) {
+  const base = path.join(rotulosDir, 'respaldos');
+  let nombres = [];
+  try { nombres = fs.readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch (_) { return []; }
+  const out = [];
+  for (const nombre of nombres) {
+    const m = FORMA_RESPALDO.exec(nombre);
+    if (!m) continue;
+    let modelos = null;
+    try { modelos = leerIndiceDeRespaldo(path.join(base, nombre)).length; } catch (_) { modelos = null; }
+    out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos });
+  }
+  return out.sort((a, b) => (a.nombre < b.nombre ? 1 : -1));
+}
+
+// Los modelos de un respaldo (su índice), para comparar con el catálogo de hoy.
+function leerRespaldo(rotulosDir, nombre) {
+  return leerIndiceDeRespaldo(carpetaDeRespaldo(rotulosDir, nombre));
+}
+
+// Vuelve a poner un respaldo: el catálogo de modelos queda como estaba ese día.
+//   1. Se comprueba que al respaldo no le falte ningún archivo (si falta, no se
+//      toca nada).
+//   2. Se hace una copia del catálogo de HOY (si falla, no se toca nada).
+//   3. Se copian los artes del respaldo y, recién al final, se escribe la lista.
+//   4. Se quitan las carpetas de los modelos que ya no están en la lista.
+// `escribirIndice(lista)`: la escritura segura del catálogo (rotulos-store).
+// → { modelos, quitados, copiaDeHoy }
+function restaurarRespaldo(rotulosDir, nombre, { escribirIndice, ahora = new Date() } = {}) {
+  const origen = carpetaDeRespaldo(rotulosDir, nombre);
+  const lista = leerIndiceDeRespaldo(origen);
+  const modelsDir = path.join(rotulosDir, 'models');
+  const idSano = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id);
+  for (const m of lista) {
+    if (!m || !idSano(m.id)) throw new Error('Ese respaldo está dañado: tiene un modelo sin identificar.');
+    for (const s of Object.values(m.sizes || {})) {
+      if (!s?.arteFile) continue;
+      if (path.basename(s.arteFile) !== s.arteFile || !fs.existsSync(path.join(origen, 'models', m.id, s.arteFile))) {
+        throw new Error(`A ese respaldo le falta un archivo (modelo «${m.nombre || m.id}», ${s.arteFile}). No se cambió nada.`);
+      }
+    }
+  }
+
+  const copia = respaldarModelos(rotulosDir, ahora); // tira error si no se pudo → no se sigue
+  try {
+    fs.mkdirSync(modelsDir, { recursive: true });
+    const nueva = [];
+    for (const m of lista) {
+      const desde = path.join(origen, 'models', m.id);
+      const hasta = path.join(modelsDir, m.id);
+      fs.mkdirSync(hasta, { recursive: true });
+      const suyos = new Set();
+      const sizes = {};
+      for (const [key, s] of Object.entries(m.sizes || {})) {
+        if (!s?.arteFile) { sizes[key] = s; continue; }
+        fs.copyFileSync(path.join(desde, s.arteFile), path.join(hasta, s.arteFile));
+        suyos.add(s.arteFile);
+        sizes[key] = { ...s, artePath: path.join(hasta, s.arteFile) };
+      }
+      for (const f of fs.readdirSync(hasta)) {
+        if (!suyos.has(f)) { try { fs.rmSync(path.join(hasta, f), { recursive: true, force: true }); } catch (_) { /* queda un archivo de más: no molesta */ } }
+      }
+      nueva.push({ ...m, sizes });
+    }
+    escribirIndice(nueva);
+    // Las carpetas de los modelos que ya no están.
+    const quedan = new Set(nueva.map((m) => m.id));
+    let quitados = 0;
+    for (const e of fs.readdirSync(modelsDir, { withFileTypes: true })) {
+      if (!e.isDirectory() || quedan.has(e.name)) continue;
+      try { fs.rmSync(path.join(modelsDir, e.name), { recursive: true, force: true }); quitados += 1; } catch (_) { /* queda la carpeta suelta: no molesta */ }
+    }
+    return { modelos: nueva.length, quitados, copiaDeHoy: copia?.carpeta || null };
+  } catch (err) {
+    const donde = copia?.carpeta ? ` El catálogo de hoy quedó copiado en ${copia.carpeta}: restaurá ese respaldo para volver a como estaba.` : '';
+    throw new Error(`No se pudo terminar de restaurar (${err.message}).${donde}`);
+  }
+}
+
 // Reordena una lista de modelos: primero los de `ids`, en ese orden; después el
 // resto, como estaban. Un id que no está en la lista se ignora.
 function ordenarPorIds(lista, ids) {
@@ -159,5 +279,9 @@ module.exports = {
   rutasListadas,
   leerImagen,
   respaldarModelos,
+  respaldarIndice,
+  listarRespaldos,
+  leerRespaldo,
+  restaurarRespaldo,
   ordenarPorIds,
 };

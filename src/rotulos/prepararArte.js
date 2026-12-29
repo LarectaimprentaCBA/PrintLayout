@@ -12,7 +12,7 @@
 // Si no hace falta tocarlo, el archivo queda tal cual (los mismos bytes).
 
 import {
-  PPM, SANGRADO_MM, TAMANOS, medidaDeTrabajo, formaDeImagen, detectarRecuadro, firmaDeArte,
+  PPM, SANGRADO_MM, TAMANOS, medidaDeTrabajo, formaDeImagen, detectarRecuadro, firmaDeArte, mapaDeArte,
 } from './detectarRecuadro.js';
 
 function cargarImagen(dataUrl) {
@@ -93,13 +93,15 @@ function miniatura(canvas, ancho = 260) {
 //   ext: extensión del archivo original ('png' | 'jpg')
 //   vertical: 'izq' | 'der' | null para decir cómo se lee (si no, se deduce)
 //   sangrado: false = no agregarle sangrado (mirar un arte ya guardado tal cual)
+//   conMapa: true = devolver también `mapa` (mapaDeArte), para comparar con otro
+//            arte si el recuadro sigue cayendo en el mismo lugar
 // Devuelve:
 //   { dataUrl, ext, wPx, hPx }  el arte que se guarda (el original si no se tocó)
 //   giro, vertical              cómo quedó girado ('izq' | 'der' | null)
 //   textBox, tipo, confianza, incluyeRecuadro   lo que encontró el buscador
 //   notas: { girada, sangrado, rara }
 //   thumb, firma
-export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', vertical: verticalDado, sangrado: agregarSangrado = true } = {}) {
+export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', vertical: verticalDado, sangrado: agregarSangrado = true, conMapa = false } = {}) {
   const t = TAMANOS[key];
   if (!t) throw new Error(`tamaño desconocido: ${key}`);
   const img = await cargarImagen(dataUrl);
@@ -143,6 +145,7 @@ export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', v
     notas: { girada: g !== 0, sangrado, rara: forma.rara },
     thumb: miniatura(trabajo.canvas),
     firma: firmaDeArte(trabajo.rgba, trabajo.W, trabajo.H),
+    mapa: conMapa ? mapaDeArte(trabajo.rgba, trabajo.W, trabajo.H) : null,
   };
 }
 

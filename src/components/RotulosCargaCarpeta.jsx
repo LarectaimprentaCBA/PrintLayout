@@ -1,52 +1,81 @@
-import { CLAVES_TAMANO, SANGRADO_MM, TAMANOS } from '../rotulos/detectarRecuadro.js';
-import { estadoDe, motivosDe, ordenParaRevisar, resumenLote, NOMBRE_TAMANO } from '../rotulos/cargaCarpeta.js';
+import { CLAVES_TAMANO } from '../rotulos/detectarRecuadro.js';
+import {
+  estadoDe, motivosDe, ordenParaRevisar, resumenLote, lineasDeLoQueCambia, marcasDe, cambiaDeNombre,
+  usaDetectado, NOMBRE_TAMANO,
+} from '../rotulos/cargaCarpeta.js';
+import RotulosVistaRecuadros from './RotulosVistaRecuadros.jsx';
 
 // Pantalla de REVISIÓN de "Cargar carpeta" (Rótulos escolares → Modelos).
 // Muestra todos los modelos que se leyeron de la carpeta con el recuadro del
 // nombre ya puesto; los que hay que mirar van primero. El operador corrige los
 // que hagan falta (abre el editor de siempre) y guarda todos de una.
+//
+// En un modelo que YA estaba cargado entra solo el dibujo: el recuadro, la marca
+// y los tamaños que no vienen quedan como estaban. Donde el dibujo cambió justo
+// bajo el recuadro se ven los dos (el de antes en azul, el nuevo en verde) y se
+// elige con los dos botones de abajo de ese tamaño.
 // Solo dibuja: el estado y las acciones viven en RotulosManagerModal.
 
-// Un tamaño con su recuadro dibujado encima. `ancho` en px.
-function VistaTamano({ slot, tamKey, ancho, dudoso }) {
-  const t = TAMANOS[tamKey];
-  const totalW = t.cutW + 2 * SANGRADO_MM;
-  const totalH = t.cutH + 2 * SANGRADO_MM;
-  const alto = (ancho * totalH) / totalW;
-  const pct = (n, total) => `${(n / total) * 100}%`;
+// ¿En este tamaño hay dos recuadros para elegir?
+const hayDos = (slot) => !!slot && !!slot.anterior && slot.duda && !slot.aMano;
+
+function cajasDe(slot, dudoso) {
+  if (!slot) return [];
+  if (hayDos(slot)) {
+    const nuevo = slot.eleccion === 'detectado';
+    return [
+      { caja: slot.anterior.textBox, color: 'azul', elegida: !nuevo, rol: 'anterior' },
+      { caja: slot.detectado.textBox, color: 'verde', elegida: nuevo, rol: 'detectado' },
+    ];
+  }
+  return [{ caja: slot.textBox, color: dudoso ? 'ambar' : 'azul' }];
+}
+
+// Un tamaño de la tarjeta, con sus botones para elegir si hay dos recuadros.
+function Tamano({ item, tamKey, ancho, dudoso, onAbrir, onElegir }) {
+  const slot = item.slots[tamKey];
   if (!slot) {
+    const queda = (item.quedan || []).includes(tamKey);
     return (
-      <div
-        className="flex items-center justify-center rounded border border-dashed border-ink-700 text-[10px] text-ink-500"
-        style={{ width: `${ancho}px`, height: `${alto}px` }}
-      >
-        falta el {NOMBRE_TAMANO[tamKey]}
-      </div>
+      <RotulosVistaRecuadros
+        tamKey={tamKey}
+        ancho={ancho}
+        vacio={queda ? `el ${NOMBRE_TAMANO[tamKey]} no viene: queda como estaba` : `falta el ${NOMBRE_TAMANO[tamKey]}`}
+      />
     );
   }
-  const b = slot.textBox;
+  const dos = hayDos(slot);
+  // Cada botón lleva debajo una raya del color de su recuadro (azul = el de antes, verde = el nuevo).
+  const boton = (cual, texto, tono, raya) => {
+    const puesto = cual === 'detectado' ? slot.eleccion === 'detectado' : slot.eleccion === 'anterior';
+    return (
+      <button
+        type="button"
+        data-elegir={`${tamKey}-${cual}`}
+        data-puesto={puesto ? 'si' : 'no'}
+        onClick={() => onElegir(item.numero, tamKey, cual)}
+        className={`flex-1 whitespace-nowrap border-b-2 px-1 py-0.5 text-[10px] leading-tight ${raya} ${puesto ? tono : 'text-ink-200 hover:bg-ink-700'}`}
+      >
+        {texto}
+      </button>
+    );
+  };
   return (
-    <div className="relative overflow-hidden rounded bg-white" style={{ width: `${ancho}px`, height: `${alto}px` }}>
-      {slot.thumb && <img src={slot.thumb} alt="" draggable={false} className="absolute inset-0 h-full w-full" />}
-      {/* corte */}
-      <div
-        className="pointer-events-none absolute border border-red-500/70"
-        style={{ left: pct(SANGRADO_MM, totalW), top: pct(SANGRADO_MM, totalH), right: pct(SANGRADO_MM, totalW), bottom: pct(SANGRADO_MM, totalH), borderRadius: `${(t.radius / totalW) * ancho}px` }}
+    <div className="flex flex-col gap-1" style={{ width: `${ancho}px` }}>
+      <RotulosVistaRecuadros
+        tamKey={tamKey}
+        ancho={ancho}
+        imagen={slot.thumb}
+        cajas={cajasDe(slot, dudoso)}
+        onClick={() => onAbrir(item.numero)}
+        title="Abrir para corregir el recuadro"
       />
-      {/* recuadro del nombre */}
-      {b && (
-        <div
-          data-recuadro={tamKey}
-          className={`pointer-events-none absolute border-2 ${dudoso ? 'border-amber-400 bg-amber-400/25' : 'border-accent-500 bg-accent-500/20'}`}
-          style={{
-            left: pct(SANGRADO_MM + b.x, totalW),
-            top: pct(SANGRADO_MM + b.y, totalH),
-            width: pct(b.w, totalW),
-            height: pct(b.h, totalH),
-            transform: `rotate(${b.rotation || 0}deg)`,
-            transformOrigin: 'center',
-          }}
-        />
+      {dos && (
+        <div data-dos-recuadros={tamKey} className="flex overflow-hidden rounded border border-ink-700 bg-ink-800">
+          {boton('anterior', 'El de antes', 'bg-accent-600 text-white', 'border-accent-500')}
+          <span className="w-px bg-ink-700" />
+          {boton('detectado', 'El nuevo', 'bg-emerald-600 text-white', 'border-emerald-400')}
+        </div>
       )}
     </div>
   );
@@ -61,13 +90,27 @@ function Etiqueta({ color, children, title }) {
   return <span title={title} className={`rounded border px-1.5 py-0.5 text-[10px] leading-none ${tono}`}>{children}</span>;
 }
 
-function Tarjeta({ item, onAbrir, onIncluir, onListo }) {
+// "El arte ya trae el recuadro": en cuáles tamaños sí y en cuáles no.
+function textoDeMarcas(item) {
+  const marcas = marcasDe(item);
+  const claves = CLAVES_TAMANO.filter((k) => k in marcas);
+  const si = claves.filter((k) => marcas[k]);
+  const no = claves.filter((k) => !marcas[k]);
+  if (no.length === 0) return 'El arte ya trae el recuadro';
+  if (si.length === 0) return 'El recuadro lo dibuja el programa';
+  const lista = (ks) => ks.map((k) => NOMBRE_TAMANO[k]).join(' y ');
+  return `El arte trae el recuadro en el ${lista(si)}; en el ${lista(no)} lo dibuja el programa`;
+}
+
+function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolverADetectar, onSeparar }) {
   const estado = estadoDe(item);
   const motivos = motivosDe(item);
   const slots = CLAVES_TAMANO.map((k) => item.slots[k]).filter(Boolean);
   const girado = slots.some((s) => s.notas?.girada);
   const sangrado = slots.some((s) => s.notas?.sangrado);
-  const dudoso = (k) => estado === 'revisar' && item.slots[k]?.confianza === 'baja';
+  const dudoso = (k) => estado === 'revisar' && usaDetectado(item.slots[k]) && item.slots[k]?.confianza === 'baja';
+  const conAnterior = slots.some((s) => s.anterior);
+  const tam = (k, ancho) => <Tamano item={item} tamKey={k} ancho={ancho} dudoso={dudoso(k)} onAbrir={onAbrir} onElegir={onElegir} />;
   return (
     <li
       data-modelo={item.numero}
@@ -79,25 +122,28 @@ function Tarjeta({ item, onAbrir, onIncluir, onListo }) {
         {estado === 'listo' && <Etiqueta color="verde">{item.revisado ? 'Revisado' : 'Listo'}</Etiqueta>}
         {estado === 'revisar' && <Etiqueta color="ambar">Para revisar</Etiqueta>}
         {estado === 'fuera' && <Etiqueta color="gris">No se carga</Etiqueta>}
-        {item.idExistente && <Etiqueta color="gris" title="Es el mismo dibujo de un modelo que ya estaba cargado: se actualiza y conserva sus pedidos.">ya cargado</Etiqueta>}
+        {item.idExistente && <Etiqueta color="gris" title="Es el mismo dibujo de un modelo que ya estaba cargado: se le cambia solo el dibujo y conserva su recuadro, su marca y sus pedidos.">ya cargado</Etiqueta>}
         {girado && <Etiqueta color="gris" title="La imagen venía vertical: se giró para que entre en el rótulo.">girado</Etiqueta>}
         {sangrado && <Etiqueta color="gris" title="La imagen venía sin sangrado: se le agregó espejando el borde.">+ sangrado</Etiqueta>}
       </div>
-      <button
-        type="button"
-        onClick={() => onAbrir(item.numero)}
-        title="Abrir para corregir el recuadro"
-        className="flex items-start gap-2 rounded text-left hover:bg-ink-800/40"
-      >
-        <VistaTamano slot={item.slots.grande} tamKey="grande" ancho={196} dudoso={dudoso('grande')} />
+      {cambiaDeNombre(item) && (
+        <div data-cambia-nombre={item.numero} className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+          Hoy está cargado como «{item.nombreAnterior}» (mismo dibujo): pasa a llamarse «{item.numero}».
+        </div>
+      )}
+      {repetido && (
+        <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+          Ya hay cargado otro modelo «{item.numero}» con otro dibujo: van a quedar dos con ese número.
+        </div>
+      )}
+      <div className="flex items-start gap-2">
+        {tam('grande', 196)}
         <span className="flex flex-col gap-2">
-          <VistaTamano slot={item.slots.intermedio} tamKey="intermedio" ancho={144} dudoso={dudoso('intermedio')} />
-          <VistaTamano slot={item.slots.chico} tamKey="chico" ancho={144} dudoso={dudoso('chico')} />
-          <span className="text-[10px] text-ink-500">
-            {item.arteIncluyeRecuadro ? 'El arte ya trae el recuadro' : 'El recuadro lo dibuja el programa'}
-          </span>
+          {tam('intermedio', 144)}
+          {tam('chico', 144)}
         </span>
-      </button>
+      </div>
+      <div className="text-[10px] leading-snug text-ink-500">{textoDeMarcas(item)}</div>
       {estado === 'revisar' && motivos.length > 0 && (
         <div className="text-[10px] leading-snug text-amber-200">{motivos.join(' · ')}</div>
       )}
@@ -117,11 +163,27 @@ function Tarjeta({ item, onAbrir, onIncluir, onListo }) {
           {item.incluir ? 'No cargar' : 'Cargar'}
         </button>
       </div>
+      {item.idExistente && estado !== 'fuera' && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-ink-800 pt-1.5 text-[10px]">
+          {conAnterior && (
+            <button type="button" data-accion="volver-a-detectar" onClick={() => onVolverADetectar(item.numero)}
+              title="Mostrar en cada tamaño el recuadro de antes y el que encuentra el programa en el dibujo nuevo, para elegir"
+              className="text-accent-200 underline-offset-2 hover:underline">
+              Volver a detectar
+            </button>
+          )}
+          <button type="button" data-accion="no-es-el-mismo" onClick={() => onSeparar(item.numero)}
+            title="Cargarlo como un modelo nuevo. El que ya estaba queda como está, con su nombre."
+            className="text-ink-300 underline-offset-2 hover:underline">
+            No es el mismo modelo
+          </button>
+        </div>
+      )}
     </li>
   );
 }
 
-export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo, onFiltro, onBorrarLosDemas }) {
+export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo, onFiltro, onBorrarLosDemas, onElegir, onVolverADetectar, onSeparar }) {
   if (!lote) return null;
 
   if (lote.fase === 'analizando' || lote.fase === 'guardando') {
@@ -143,6 +205,8 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
   const r = resumenLote(lote.items);
   const visibles = ordenParaRevisar(lote.items).filter((it) => lote.filtro !== 'revisar' || estadoDe(it) === 'revisar');
   const sinPar = lote.sinPar || [];
+  // Modelo nuevo con el número de uno ya cargado que queda (otro dibujo).
+  const nombresQueQuedan = new Set(sinPar.map((m) => String(m.nombre).trim()));
   return (
     <div data-carga-carpeta="revision">
       <div className="mb-3 rounded-lg border border-ink-700 bg-ink-950/40 p-3">
@@ -165,9 +229,9 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
         <div className="mt-1 truncate text-[11px] text-ink-500" title={lote.carpeta}>{lote.carpeta}</div>
         <ul className="mt-2 space-y-0.5 text-[11px] text-ink-300">
           <li>El recuadro azul es donde va el nombre. Los que están en ámbar no tienen un lugar claro: tocá “Corregir” y acomodalo, o “Está bien así”.</li>
-          {r.yaCargados > 0 && (
-            <li>{r.yaCargados} {r.yaCargados === 1 ? 'modelo ya estaba cargado (mismo dibujo): se actualiza' : 'modelos ya estaban cargados (mismo dibujo): se actualizan'} con las imágenes y el recuadro nuevos. Antes se guarda una copia.</li>
-          )}
+          {lineasDeLoQueCambia(r).map((linea) => (
+            <li key={linea} data-lo-que-cambia>{linea}</li>
+          ))}
           {r.conSangrado > 0 && (
             <li>{r.conSangrado} {r.conSangrado === 1 ? 'modelo vino' : 'modelos vinieron'} sin sangrado: se lo agregué espejando el borde (antes la app los agrandaba y recortaba).</li>
           )}
@@ -201,7 +265,17 @@ export default function RotulosCargaCarpeta({ lote, onAbrir, onIncluir, onListo,
       ) : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {visibles.map((it) => (
-            <Tarjeta key={it.numero} item={it} onAbrir={onAbrir} onIncluir={onIncluir} onListo={onListo} />
+            <Tarjeta
+              key={it.numero}
+              item={it}
+              repetido={it.incluir && !it.idExistente && nombresQueQuedan.has(String(it.numero).trim()) && !lote.borrarLosDemas}
+              onAbrir={onAbrir}
+              onIncluir={onIncluir}
+              onListo={onListo}
+              onElegir={onElegir}
+              onVolverADetectar={onVolverADetectar}
+              onSeparar={onSeparar}
+            />
           ))}
         </ul>
       )}

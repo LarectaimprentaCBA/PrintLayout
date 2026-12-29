@@ -6,22 +6,30 @@
 
 import {
   analizarCarpeta, guardarLote, materializarSlot, motivosDe, estadoDe, ordenParaRevisar, resumenLote,
+  marcasDe, usaDetectado, faltaElegir, cambiaDeNombre, lineasDeLoQueCambia, sinParDe,
+  elegirRecuadro, pedirElegir, separarDelCargado, deteccionDe,
 } from '../../rotulos/cargaCarpeta.js';
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
 
 // ---- dobles de prueba ----
-// Una "imagen" es un texto:  "<dibujo>|<confianza>|<tipo>|<notas>"
+// Una "imagen" es un texto:  "<dibujo>|<confianza>|<tipo>|<notas>|<zona>"
 //   dibujo = un número: la firma del arte son 480 valores iguales a ese número.
-const img = (dibujo, confianza = 'alta', tipo = 'recuadro', notas = '') => `${dibujo}|${confianza}|${tipo}|${notas}`;
+//   zona   = el color que hay donde va el nombre (si falta, el mismo número del
+//            dibujo): dos artes con zona parecida "tienen lo mismo bajo el recuadro".
+const img = (dibujo, confianza = 'alta', tipo = 'recuadro', notas = '', zona = '') => `${dibujo}|${confianza}|${tipo}|${notas}|${zona}`;
 const firma = (n) => new Array(480).fill(Number(n));
+// El mapa del arte (el de verdad lo arma mapaDeArte): todo de un color, sin dibujo.
+const mapaLiso = (color) => ({ nx: 62, ny: 42, dibujo: new Uint8Array(62 * 42), color: new Uint8Array(62 * 42 * 3).fill(Number(color)) });
+// El recuadro que "encuentra" el buscador en cada tamaño.
+const CLAVES = ['grande', 'intermedio', 'chico'];
 const cajas = { grande: { x: 6, y: 26, w: 48, h: 10, rotation: 0 }, intermedio: { x: 4, y: 12, w: 32, h: 5, rotation: 0 }, chico: { x: 9, y: 1.5, w: 28, h: 4, rotation: 0 } };
 function crearPreparar() {
   const llamadas = [];
   const preparar = async (dataUrl, key, op = {}) => {
     llamadas.push({ dataUrl, key, ...op });
-    const [dibujo, confianza, tipo, notas] = String(dataUrl).split('|');
+    const [dibujo, confianza, tipo, notas, zona] = String(dataUrl).split('|');
     if (dibujo === 'ROTA') throw new Error('imagen dañada');
     const girada = /girada/.test(notas || '');
     return {
@@ -36,6 +44,7 @@ function crearPreparar() {
       notas: { girada, sangrado: /sangrado/.test(notas || ''), rara: /rara/.test(notas || '') },
       thumb: `mini(${dibujo})`,
       firma: firma(dibujo),
+      mapa: op.conMapa ? mapaLiso(zona || dibujo) : null,
     };
   };
   return { preparar, llamadas };
@@ -61,9 +70,10 @@ function crearMundo({ carpeta = {}, catalogo = [], fallaGuardar = [], respaldoFa
       if (!archivos.has(rel)) return { ok: false, error: 'no está' };
       return { ok: true, dataUrl: archivos.get(rel), ext: 'png' };
     },
-    readImage: async ({ modelId }) => {
-      const m = guardado.find((x) => x.id === modelId);
-      return m?.arte ? { ok: true, dataUrl: m.arte } : { ok: false };
+    readImage: async ({ modelId, arteFile }) => {
+      const m = catalogo.find((x) => x.id === modelId);
+      const arte = m?.artes?.[arteFile] || m?.arte;
+      return arte ? { ok: true, dataUrl: arte } : { ok: false };
     },
     modelsRespaldar: async () => {
       hechos.push('respaldo');
@@ -73,7 +83,10 @@ function crearMundo({ carpeta = {}, catalogo = [], fallaGuardar = [], respaldoFa
       if (fallaGuardar.includes(m.nombre)) { hechos.push(`falla:${m.nombre}`); return { ok: false, error: 'sin lugar en el disco' }; }
       const id = m.id || `nuevo${++serie}`;
       const i = guardado.findIndex((x) => x.id === id);
-      const fila = { ...m, id };
+      // (como el programa de verdad: el tamaño marcado "conservar" queda como estaba)
+      const sizes = {};
+      for (const [k, s] of Object.entries(m.sizes || {})) sizes[k] = s.conservar ? { ...(guardado[i]?.sizes?.[k] || {}), conservado: true } : s;
+      const fila = { ...m, sizes, id };
       if (i >= 0) guardado[i] = fila; else guardado.push(fila);
       hechos.push(`guarda:${m.nombre}`);
       return { ok: true, model: fila };
@@ -114,7 +127,8 @@ console.log('A. Analizar la carpeta');
   ok(estadoDe(it(1)) === 'listo' && motivosDe(it(1)).length === 0, 'el 1 (todo claro) queda listo');
   ok(estadoDe(it(2)) === 'revisar' && /chico/.test(motivosDe(it(2)).join(' ')), `el 2 queda para revisar y dice por qué (${motivosDe(it(2)).join(' | ')})`);
   ok(estadoDe(it(3)) === 'revisar' && /falta el mediano/.test(motivosDe(it(3)).join(' ')) && it(3).slots.intermedio === null, 'el 3 (falta el mediano) queda para revisar');
-  ok(it(1).arteIncluyeRecuadro === true && it(2).arteIncluyeRecuadro === false, '"el arte ya incluye el recuadro" sale de lo que se encontró');
+  ok(JSON.stringify(marcasDe(it(1))) === '{"grande":true,"intermedio":true,"chico":true}' && JSON.stringify(marcasDe(it(2))) === '{"grande":false,"intermedio":false,"chico":false}', 'PUNTO 4: "el arte ya trae el recuadro" sale de lo que se encontró, tamaño por tamaño');
+  ok(CLAVES.every((k) => usaDetectado(it(1).slots[k]) && it(1).slots[k].anterior === null && !it(1).slots[k].duda), 'en un modelo nuevo el recuadro es el que encontró el buscador');
   ok(it(41).slots.grande.giro === 270 && it(41).slots.grande.textBox.rotation === -90 && it(41).slots.grande.vertical === 'izq', 'el vertical llega girado, con la caja a -90°');
   ok(it(1).slots.grande.dataUrl === null && it(1).slots.grande.thumb === 'mini(10)' && it(1).slots.grande.rel === '1-grande.png', 'no guarda las imágenes enteras en memoria: la miniatura y de dónde sale');
   ok(llamadas.every((l) => l.giro === 'auto'), 'cada imagen se prepara con giro automático');
@@ -193,10 +207,9 @@ console.log('E. Lo que corrigió el operador');
   const { preparar, llamadas } = crearPreparar();
   const { items } = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, preparar });
   const it = items[0];
-  // En la revisión: movió la caja del grande, giró el mediano y tildó "el arte ya incluye el recuadro".
-  it.slots.grande = { ...it.slots.grande, textBox: { x: 1, y: 2, w: 30, h: 8, rotation: 0 } };
-  it.slots.intermedio = { ...it.slots.intermedio, giro: 90, dataUrl: 'arte-girado-a-mano', wPx: 498, hPx: 262, ext: 'png' };
-  it.arteIncluyeRecuadro = true;
+  // En la revisión: movió la caja del grande, giró el mediano y tildó "el arte ya trae el recuadro" en dos tamaños.
+  it.slots.grande = { ...it.slots.grande, textBox: { x: 1, y: 2, w: 30, h: 8, rotation: 0 }, aMano: true, incluye: true };
+  it.slots.intermedio = { ...it.slots.intermedio, giro: 90, dataUrl: 'arte-girado-a-mano', wPx: 498, hPx: 262, ext: 'png', incluye: true };
   it.revisado = true;
   llamadas.length = 0;
   const r = await guardarLote({ api: mundo.api, items, preparar });
@@ -205,7 +218,10 @@ console.log('E. Lo que corrigió el operador');
   ok(JSON.stringify(m.sizes.grande.textBox) === '{"x":1,"y":2,"w":30,"h":8,"rotation":0}', 'guarda la caja que puso el operador');
   ok(m.sizes.intermedio.dataUrl === 'arte-girado-a-mano' && m.sizes.intermedio.wPx === 498, 'y la imagen como la dejó (no la vuelve a armar)');
   ok(llamadas.length === 2 && llamadas.every((l) => l.key !== 'intermedio'), 'solo vuelve a armar las que no tocó');
-  ok(m.arteIncluyeRecuadro === true, 'respeta el tilde');
+  ok(m.sizes.grande.arteIncluyeRecuadro === true && m.sizes.intermedio.arteIncluyeRecuadro === true && m.sizes.chico.arteIncluyeRecuadro === false, 'PUNTO 4: respeta el tilde de cada tamaño');
+  ok(m.arteIncluyeRecuadro === true, 'y la marca del modelo (la que lee la web vieja) es la de la mayoría de sus tamaños');
+  ok(JSON.stringify(m.sizes.grande.deteccion) === '{"tipo":"mano","confianza":"alta","visto":true}', 'PUNTO 5: el que acomodó a mano queda anotado como visto');
+  ok(JSON.stringify(m.sizes.chico.deteccion) === '{"tipo":"nada","confianza":"baja","visto":true}' && r.paraRevisar === 0, 'PUNTO 5: el que no tenía lugar claro pero él dio por bueno ("Está bien así") queda visto: no va a la lista');
 
   const slot = { ...it.slots.chico, giro: 180 };
   llamadas.length = 0;
@@ -259,6 +275,170 @@ console.log('F. Si algo falla, no se borra nada');
   items.find((i) => i.numero === '15').incluir = false;
   const r = await guardarLote({ api: mundo.api, items, modelosCargados: mundo.catalogo, borrarLosDemas: true, preparar });
   ok(r.guardados === 1 && r.borrados === 1 && mundo.guardado.some((m) => m.id === 'rot_15') && !mundo.guardado.some((m) => m.id === 'rot_99'), '"No cargar" sobre uno que ya estaba lo deja como estaba (no lo borra)');
+}
+
+// ---- ENTREGA 2: los que ya estaban conservan lo que se les ajustó a mano ----
+// Un modelo cargado, con su recuadro puesto a mano en cada tamaño.
+const aMano = { grande: { x: 5, y: 20, w: 49, h: 16, rotation: 0 }, intermedio: { x: 3, y: 6, w: 33, h: 10, rotation: 0 }, chico: { x: 3, y: 1, w: 35, h: 5, rotation: 0 } };
+const cargado = (id, nombre, dibujo, extra = {}) => ({
+  id, nombre, arteIncluyeRecuadro: false,
+  arte: img(dibujo),
+  sizes: Object.fromEntries(CLAVES.map((k) => [k, { arteFile: `${k}.png`, ext: 'png', textBox: aMano[k] }])),
+  ...extra,
+});
+
+console.log('G. PUNTO 3: el modelo que ya estaba conserva recuadro, marca y tamaños');
+{
+  const viejo50 = cargado('rot_50', '50', 44, { arteIncluyeRecuadro: true });
+  viejo50.sizes.intermedio.arteIncluyeRecuadro = false; // en el mediano, la marca propia
+  viejo50.sizes.grande.deteccion = { tipo: 'mano', confianza: 'alta', visto: true };
+  const mundo = crearMundo({
+    carpeta: { 50: { grande: img(40), intermedio: img(40) } }, // el chico NO viene
+    catalogo: [viejo50],
+  });
+  const { preparar, llamadas } = crearPreparar();
+  const r = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: mundo.catalogo, preparar });
+  const it = r.items[0];
+  ok(it.idExistente === 'rot_50' && it.nombreAnterior === '50' && !cambiaDeNombre(it), 'es el que ya estaba (mismo número)');
+  ok(JSON.stringify(it.slots.grande.textBox) === JSON.stringify(aMano.grande) && JSON.stringify(it.slots.intermedio.textBox) === JSON.stringify(aMano.intermedio), 'el recuadro que queda es el de antes, no el detectado');
+  ok(JSON.stringify(it.slots.grande.detectado.textBox) === JSON.stringify(cajas.grande) && it.slots.grande.eleccion === 'anterior' && !it.slots.grande.duda && !usaDetectado(it.slots.grande), 'lo detectado queda guardado al costado, sin usarse');
+  ok(it.slots.grande.incluye === true && it.slots.intermedio.incluye === false, 'la marca que queda es la de antes (la del modelo, o la propia del tamaño)');
+  ok(JSON.stringify(it.quedan) === '["chico"]' && it.slots.chico === null && it.marcasQueQuedan.chico === true, 'el chico no vino en la carpeta: queda anotado como "se conserva"');
+  ok(estadoDe(it) === 'listo' && motivosDe(it).length === 0, 'y NO queda para revisar por "falta el chico"');
+  const viejas = llamadas.filter((l) => l.sangrado === false);
+  ok(viejas.length === 2 && viejas.every((l) => l.giro === 0 && l.conMapa === true), 'el arte de antes se mira tal cual se imprimía (sin girarlo ni agregarle sangrado)');
+  const res = resumenLote(r.items);
+  ok(res.yaCargados === 1 && res.porElegir === 0 && res.quedan === 1 && res.renombrados.length === 0, 'resumen: 1 ya cargado, nada por elegir, 1 tamaño que queda');
+  const lineas = lineasDeLoQueCambia(res);
+  ok(lineas.length === 1 && lineas[0] === '1 modelo ya estaba cargado (mismo dibujo). Se le cambia SOLO el dibujo: el recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban. Antes se guarda una copia.', `la pantalla dice exactamente qué se conserva y qué se cambia: "${lineas[0]}"`);
+
+  const g = await guardarLote({ api: mundo.api, items: r.items, modelosCargados: mundo.catalogo, preparar });
+  const m = mundo.guardado[0];
+  ok(g.guardados === 1 && m.id === 'rot_50' && g.paraRevisar === 0, 'se guarda sobre el mismo modelo');
+  ok(m.sizes.grande.dataUrl === `arte(${img(40)})` && JSON.stringify(m.sizes.grande.textBox) === JSON.stringify(aMano.grande), 'cambia el dibujo; el recuadro queda');
+  ok(m.sizes.grande.arteIncluyeRecuadro === true && m.sizes.intermedio.arteIncluyeRecuadro === false, 'la marca de cada tamaño queda');
+  ok(m.sizes.chico.conservado === true && JSON.stringify(m.sizes.chico.textBox) === JSON.stringify(aMano.chico) && m.sizes.chico.arteFile === 'chico.png', 'el chico (que no vino) queda como estaba: se manda "conservar", no se quita');
+  ok(m.arteIncluyeRecuadro === true, 'la marca del modelo: la mayoría de sus tamaños (grande y chico sí, mediano no)');
+  ok(JSON.stringify(m.sizes.grande.deteccion) === '{"tipo":"mano","confianza":"alta","visto":true}' && m.sizes.intermedio.deteccion === null, 'lo que se sabía de cada recuadro se conserva (y del que no se sabía nada, nada)');
+}
+
+console.log('H. PUNTO 3: el dibujo cambió donde iba el nombre → se muestran los dos y elige');
+{
+  const mundo = crearMundo({
+    // mismo número y dibujo parecido (firma 40 contra 44), pero bajo el recuadro ahora hay otra cosa
+    carpeta: { 50: { grande: img(40, 'alta', 'recuadro', '', 200), intermedio: img(40, 'alta', 'recuadro', '', 44), chico: img(40, 'baja', 'nada', '', 120) } },
+    catalogo: [cargado('rot_50', '50', 44)],
+  });
+  const { preparar } = crearPreparar();
+  const r = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: mundo.catalogo, preparar });
+  let it = r.items[0];
+  ok(it.slots.grande.duda && faltaElegir(it.slots.grande) && it.slots.grande.cambio.color > 100, `en el grande el color bajo el recuadro cambió (${it.slots.grande.cambio.color}): hay que elegir`);
+  ok(!it.slots.intermedio.duda && it.slots.intermedio.cambio.color === 0, 'en el mediano no cambió: queda el de antes sin preguntar');
+  ok(it.slots.chico.duda, 'en el chico también cambió');
+  ok(JSON.stringify(it.slots.grande.textBox) === JSON.stringify(aMano.grande), 'mientras no elija, queda el de antes');
+  ok(estadoDe(it) === 'revisar' && motivosDe(it).join(' | ') === 'grande: el dibujo cambió donde iba el nombre, elegí qué recuadro queda | chico: el dibujo cambió donde iba el nombre, elegí qué recuadro queda', `queda para revisar y dice por qué (${motivosDe(it).join(' | ')})`);
+  const res = resumenLote(r.items);
+  ok(res.porElegir === 2 && /En 2 tamaños el dibujo cambió justo donde iba el nombre/.test(lineasDeLoQueCambia(res)[1]) && /Si no elegís, queda el de antes/.test(lineasDeLoQueCambia(res)[1]), 'la pantalla dice cuántos hay que elegir y qué pasa si no elige');
+
+  // Sin elegir nada y guardando igual: queda el de antes, anotado para mirarlo.
+  let g = await guardarLote({ api: mundo.api, items: r.items, modelosCargados: mundo.catalogo, preparar });
+  let m = mundo.guardado[0];
+  ok(JSON.stringify(m.sizes.grande.textBox) === JSON.stringify(aMano.grande) && JSON.stringify(m.sizes.grande.deteccion) === '{"tipo":"cambio","confianza":"baja","visto":false}', 'sin elegir: se guarda el de antes y queda anotado "cambió el dibujo"');
+  ok(g.paraRevisar === 2, `PUNTO 5: el resultado dice cuántos tamaños quedaron para revisar (${g.paraRevisar})`);
+
+  // Elige el detectado en el grande y el de antes en el chico.
+  it = elegirRecuadro(it, 'grande', 'detectado');
+  ok(JSON.stringify(it.slots.grande.textBox) === JSON.stringify(cajas.grande) && it.slots.grande.incluye === true && usaDetectado(it.slots.grande) && !faltaElegir(it.slots.grande), 'eligió el detectado: va ese recuadro, con su marca (encontró una placa → "trae el recuadro")');
+  it = elegirRecuadro(it, 'chico', 'anterior');
+  ok(JSON.stringify(it.slots.chico.textBox) === JSON.stringify(aMano.chico) && it.slots.chico.incluye === false && !usaDetectado(it.slots.chico), 'eligió el de antes: queda ese, con la marca de antes');
+  ok(estadoDe(it) === 'listo', 'con todo elegido queda listo (el chico no avisa "sin lugar claro": no se usa lo detectado)');
+  ok(elegirRecuadro(it, 'grande', 'otro') === it && elegirRecuadro(it, 'nada', 'anterior') === it, 'una elección que no existe no cambia nada');
+  g = await guardarLote({ api: mundo.api, items: [it], modelosCargados: mundo.catalogo, preparar });
+  m = mundo.guardado[0];
+  ok(JSON.stringify(m.sizes.grande.deteccion) === '{"tipo":"recuadro","confianza":"alta","visto":false}' && JSON.stringify(m.sizes.chico.deteccion) === '{"tipo":"mano","confianza":"alta","visto":true}' && g.paraRevisar === 0, 'lo elegido queda anotado: el detectado con su confianza, el de antes como visto');
+
+  // "Volver a detectar": muestra los dos en todos los tamaños.
+  const otra = pedirElegir(it);
+  ok(CLAVES.every((k) => faltaElegir(otra.slots[k]) && JSON.stringify(otra.slots[k].textBox) === JSON.stringify(aMano[k])) && estadoDe(otra) === 'revisar', '"Volver a detectar": en los tres tamaños se muestran los dos y hay que elegir (mientras, queda el de antes)');
+  // El mediano no había cambiado de dibujo: se pidió mirarlo, nada más. No se cuenta ni se dice como cambio de dibujo.
+  ok(resumenLote([otra]).porElegir === 2 && motivosDe(otra).join(' | ') === 'grande: el dibujo cambió donde iba el nombre, elegí qué recuadro queda | mediano: elegí qué recuadro queda (el de antes o el nuevo) | chico: el dibujo cambió donde iba el nombre, elegí qué recuadro queda', `"Volver a detectar" no se cuenta como cambio de dibujo: lo dice con otras palabras (${motivosDe(otra).join(' | ')})`);
+}
+
+console.log('I. PUNTO 3: cuando no se puede comparar, se pregunta');
+{
+  const sinArte = cargado('rot_7', '7', 60);
+  sinArte.artes = { 'grande.png': img(60) }; delete sinArte.arte; // el mediano y el chico de antes no se pueden leer
+  const girado = cargado('rot_41', '41', 200);
+  girado.sizes.grande.textBox = { x: 20, y: 5, w: 30, h: 6, rotation: -90 }; // el arte de antes era vertical
+  const mundo = crearMundo({ carpeta: { 7: tres(60), 41: tres(200) }, catalogo: [sinArte, girado] });
+  const { preparar } = crearPreparar();
+  const r = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: mundo.catalogo, preparar });
+  const it = (n) => r.items.find((i) => i.numero === String(n));
+  ok(!it(7).slots.grande.duda && it(7).slots.intermedio.duda && it(7).slots.intermedio.cambio === null, 'el arte de antes no se puede leer: no se da por bueno, se pregunta');
+  ok(it(41).slots.grande.duda && !it(41).slots.intermedio.duda, 'recuadro girado (arte vertical) sobre un arte que ahora viene apaisado: se pregunta');
+}
+
+console.log('J. PUNTO 3: el modelo que cambia de nombre se muestra antes de aplicar');
+{
+  const mundo = crearMundo({ carpeta: { 92: tres(80), 15: tres(40) }, catalogo: [cargado('rot_86', '86', 80), cargado('rot_15', '15', 44), cargado('rot_99', '99', 250)] });
+  const { preparar } = crearPreparar();
+  const r = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: mundo.catalogo, preparar });
+  const it92 = r.items.find((i) => i.numero === '92');
+  ok(it92.idExistente === 'rot_86' && it92.nombreAnterior === '86' && cambiaDeNombre(it92) && !cambiaDeNombre(r.items.find((i) => i.numero === '15')), 'el «86» de antes es el 92 de la carpeta: cambia de nombre');
+  const res = resumenLote(r.items);
+  ok(JSON.stringify(res.renombrados) === '[{"de":"86","a":"92"}]', 'el resumen lo trae');
+  ok(lineasDeLoQueCambia(res).some((l) => l === 'Un modelo cambia de nombre porque es el mismo dibujo con otro número: el «86» pasa a llamarse «92». Si no es el mismo, tocá “No es el mismo modelo” en su tarjeta.'), 'y la pantalla lo dice con los dos nombres');
+  ok(r.sinPar.map((m) => m.nombre).join(',') === '99', 'el «86» no figura entre los que no vienen');
+
+  // "No es el mismo modelo": se carga como nuevo y el de antes queda como estaba.
+  const suelto = separarDelCargado(it92);
+  ok(suelto.idExistente === null && !cambiaDeNombre(suelto) && CLAVES.every((k) => suelto.slots[k].anterior === null && JSON.stringify(suelto.slots[k].textBox) === JSON.stringify(cajas[k]) && usaDetectado(suelto.slots[k])), '"No es el mismo modelo": pasa a ser un modelo nuevo, con lo que encontró el buscador');
+  const items = r.items.map((i) => (i.numero === '92' ? suelto : i));
+  ok(sinParDe(items, mundo.catalogo).map((m) => m.nombre).join(',') === '86,99' && resumenLote(items).renombrados.length === 0, 'y el «86» pasa a ser uno de los de antes que no vienen en la carpeta');
+  const g = await guardarLote({ api: mundo.api, items, modelosCargados: mundo.catalogo, preparar });
+  ok(g.guardados === 2 && mundo.guardado.some((m) => m.id === 'rot_86' && m.nombre === '86') && mundo.guardado.some((m) => m.nombre === '92' && m.id !== 'rot_86'), 'al guardar, el «86» sigue con su nombre y el 92 entra aparte');
+  ok(separarDelCargado(suelto) === suelto, 'separar uno que ya es nuevo no cambia nada');
+}
+
+console.log('K. PUNTO 5: qué se anota de cada recuadro al guardar');
+{
+  // "Volver a detectar" sin elegir no es un cambio de dibujo: no se anota como tal.
+  const pedido = { tipo: 'libre', confianza: 'media', anterior: { textBox: {}, deteccion: { tipo: 'mano', confianza: 'alta', visto: true } }, duda: true, eleccion: null, cambioDeDibujo: false };
+  ok(JSON.stringify(deteccionDe({ revisado: false }, pedido)) === '{"tipo":"mano","confianza":"alta","visto":true}' && deteccionDe({ revisado: false }, { ...pedido, anterior: { textBox: {}, deteccion: null } }) === null, 'pidió "volver a detectar" y no eligió: el recuadro sigue como estaba, sin anotarle un cambio de dibujo');
+  ok(deteccionDe({ revisado: false }, { ...pedido, cambioDeDibujo: true }).tipo === 'cambio', 'en cambio, si el dibujo cambió y no eligió, sí queda anotado');
+}
+{
+  const it = { revisado: false };
+  const nuevo = { tipo: 'libre', confianza: 'baja', anterior: null };
+  ok(JSON.stringify(deteccionDe(it, nuevo)) === '{"tipo":"libre","confianza":"baja","visto":false}', 'recuadro del buscador con poca confianza: queda para revisar');
+  ok(deteccionDe({ revisado: true }, nuevo).visto === true, 'si el operador dio el modelo por bueno, queda visto');
+  ok(deteccionDe(it, { ...nuevo, aMano: true }).tipo === 'mano', 'acomodado a mano: visto');
+  const conAntes = { tipo: 'nada', confianza: 'baja', anterior: { textBox: {}, deteccion: { tipo: 'libre', confianza: 'baja', visto: false } }, eleccion: 'anterior', duda: false };
+  ok(JSON.stringify(deteccionDe(it, conAntes)) === '{"tipo":"libre","confianza":"baja","visto":false}', 'el de antes que se conserva sigue como estaba: si estaba para revisar, sigue para revisar');
+}
+
+console.log('L. PUNTO 4: la marca "el arte ya trae el recuadro" que pone SOLO el programa, por tamaño');
+{
+  const mundo = crearMundo({
+    carpeta: {
+      34: { grande: img(34, 'alta', 'recuadro'), intermedio: img(34, 'baja', 'nada'), chico: img(34, 'media', 'recuadro') }, // el mediano no trae la placa
+      36: { grande: img(36, 'baja', 'nada'), intermedio: img(36, 'baja', 'nada'), chico: img(36, 'alta', 'recuadro') }, // la placa solo en el chico
+      60: { grande: img(60, 'alta', 'recuadro'), intermedio: img(60, 'alta', 'recuadro'), chico: img(60, 'alta', 'recuadro') },
+      61: { grande: img(61, 'alta', 'recuadro'), intermedio: img(61, 'media', 'libre') }, // dos tamaños, uno y uno
+    },
+  });
+  const { preparar } = crearPreparar();
+  const r = await analizarCarpeta({ api: mundo.api, listado: mundo.listado, modelosCargados: [], preparar });
+  const de = (n) => r.items.find((i) => i.numero === String(n));
+  const marcas = (n) => CLAVES.filter((k) => de(n).slots[k]).map((k) => (de(n).slots[k].incluye ? 'sí' : 'no')).join(' ');
+  ok(marcas(34) === 'sí no sí', `el tamaño donde no se encontró placa NO hereda el "sí" de los otros (34: ${marcas(34)})`);
+  ok(marcas(36) === 'no no no', `una placa encontrada en un solo tamaño no apaga el recuadro del programa (36: ${marcas(36)})`);
+  ok(marcas(60) === 'sí sí sí' && marcas(61) === 'no no', `todos con placa: sí en todos; empate: no (60: ${marcas(60)} · 61: ${marcas(61)})`);
+  ok(CLAVES.every((k) => de(34).slots[k].detectado.incluye === de(34).slots[k].incluye), 'y esa es la marca del recuadro "detectado" (la que va si el operador elige el nuevo)');
+  await guardarLote({ api: mundo.api, items: r.items, modelosCargados: [], preparar });
+  const g = (n) => mundo.guardado.find((m) => m.nombre === String(n));
+  ok(JSON.stringify(CLAVES.map((k) => g(34).sizes[k].arteIncluyeRecuadro)) === '[true,false,true]' && g(34).arteIncluyeRecuadro === true, 'se guarda por tamaño, y la del modelo entero (web vieja) es la mayoría: 34 → sí');
+  ok(CLAVES.every((k) => g(36).sizes[k].arteIncluyeRecuadro === false) && g(36).arteIncluyeRecuadro === false, 'el 36 queda "no" en todos y en el modelo');
 }
 
 console.log(`\n${pass} OK, ${fail} fallas`);

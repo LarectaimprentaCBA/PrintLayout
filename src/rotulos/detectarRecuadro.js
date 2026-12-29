@@ -362,6 +362,90 @@ export function detectarRecuadro(rgba, W, H, key, { vertical = null } = {}) {
   };
 }
 
+// ---------- ¿el recuadro de antes sigue cayendo bien en el dibujo nuevo? ----------
+//
+// Al volver a cargar un modelo que ya estaba, el recuadro que Mariano puso a
+// mano se conserva. Salvo que el dibujo haya cambiado justo ahí: entonces la
+// pantalla muestra el de antes y el detectado, y él elige.
+//
+// Medido con el respaldo del 29/12/2026 (7 modelos) contra la carpeta nueva,
+// bajo el recuadro de antes:
+//   mismo dibujo vuelto a exportar → color cambia 0 a 7,7 y el dibujo no crece;
+//   dibujo cambiado (50, 15, 23 grande) → color 17 a 42;
+//   arte de OTRO modelo → color 19 a 194 (salvo fondos igual de lisos).
+
+// Mapa chico del arte: por cada milímetro, cuánto dibujo hay (0-255) y su color.
+// `rgba` es la imagen de trabajo (W×H a PPM, con el sangrado).
+export function mapaDeArte(rgba, W, H) {
+  const mag = bordes(suavizar(rgba, W, H), W, H);
+  const borde = new Uint8Array(W * H);
+  for (let i = 0; i < mag.length; i++) borde[i] = mag[i] > 6 ? 1 : 0;
+  quitarMotas(borde, W, H, 5);
+  const ocupado = engrosar(borde, W, H);
+  const nx = Math.floor(W / PPM); const ny = Math.floor(H / PPM);
+  const dibujo = new Uint8Array(nx * ny); const color = new Uint8Array(nx * ny * 3);
+  const n = PPM * PPM;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      let o = 0; let r = 0; let g = 0; let b = 0;
+      for (let dy = 0; dy < PPM; dy++) {
+        for (let dx = 0; dx < PPM; dx++) {
+          const k = (j * PPM + dy) * W + (i * PPM + dx);
+          o += ocupado[k]; r += rgba[k * 4]; g += rgba[k * 4 + 1]; b += rgba[k * 4 + 2];
+        }
+      }
+      const c = j * nx + i;
+      dibujo[c] = Math.round((o / n) * 255);
+      color[c * 3] = Math.round(r / n); color[c * 3 + 1] = Math.round(g / n); color[c * 3 + 2] = Math.round(b / n);
+    }
+  }
+  return { nx, ny, dibujo, color };
+}
+
+// Lo que hay bajo una caja (mm, relativa al corte) en el arte de antes y en el
+// de ahora. Se le saca medio milímetro de borde a la caja (el filo del recuadro
+// pintado no cuenta). → { dibujoAntes, dibujoAhora, color } o null si no se
+// puede medir (caja sin lugar, mapas de distinto tamaño).
+//   dibujoAntes / dibujoAhora: parte de la caja tapada por dibujo (0 a 1)
+//   color: cuánto cambió el color, en promedio (0 a 255)
+export function medirBajoCaja(antes, ahora, caja, borde = 0.5) {
+  if (!antes || !ahora || !caja || antes.nx !== ahora.nx || antes.ny !== ahora.ny) return null;
+  const girada = Math.abs(Math.round(caja.rotation || 0)) % 180 === 90;
+  const w = girada ? caja.h : caja.w; const h = girada ? caja.w : caja.h;
+  const cx = caja.x + caja.w / 2; const cy = caja.y + caja.h / 2;
+  // En milímetros de la imagen de trabajo (el corte empieza en SANGRADO_MM).
+  const x0 = Math.max(0, cx - w / 2 + borde + SANGRADO_MM); const x1 = Math.min(antes.nx, cx + w / 2 - borde + SANGRADO_MM);
+  const y0 = Math.max(0, cy - h / 2 + borde + SANGRADO_MM); const y1 = Math.min(antes.ny, cy + h / 2 - borde + SANGRADO_MM);
+  if (!(x1 > x0) || !(y1 > y0)) return null;
+  let peso = 0; let da = 0; let dn = 0; let col = 0;
+  for (let j = Math.floor(y0); j < Math.ceil(y1); j++) {
+    const py = Math.min(y1, j + 1) - Math.max(y0, j);
+    if (py <= 0) continue;
+    for (let i = Math.floor(x0); i < Math.ceil(x1); i++) {
+      const p = (Math.min(x1, i + 1) - Math.max(x0, i)) * py;
+      if (p <= 0) continue;
+      const c = j * antes.nx + i;
+      peso += p;
+      da += p * antes.dibujo[c]; dn += p * ahora.dibujo[c];
+      col += p * (Math.abs(antes.color[c * 3] - ahora.color[c * 3])
+        + Math.abs(antes.color[c * 3 + 1] - ahora.color[c * 3 + 1])
+        + Math.abs(antes.color[c * 3 + 2] - ahora.color[c * 3 + 2])) / 3;
+    }
+  }
+  if (!(peso > 0)) return null;
+  return { dibujoAntes: r2(da / peso / 255), dibujoAhora: r2(dn / peso / 255), color: r2(col / peso) };
+}
+
+// Desde cuánto cambio se le pregunta al operador (ver las medidas de arriba).
+export const CAMBIO_DE_COLOR = 12; // de 0 a 255
+export const MAS_DIBUJO = 0.08; // 8 % más de la caja tapada por dibujo
+
+// ¿El recuadro de antes sigue cayendo en un lugar razonable? `medida` = lo que
+// devolvió medirBajoCaja. Sin medida (no se pudo comparar) → no: se pregunta.
+export function cajaCaeBien(medida) {
+  return !!medida && medida.color < CAMBIO_DE_COLOR && (medida.dibujoAhora - medida.dibujoAntes) < MAS_DIBUJO;
+}
+
 // ---------- ¿es el mismo dibujo? ----------
 
 // Firma chica del arte (16×10 colores promedio de la zona del corte), para

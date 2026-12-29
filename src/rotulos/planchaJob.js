@@ -119,7 +119,7 @@ export async function buildRotulosSheet(spec) {
   for (const size of inputs.usedSizes) {
     const si = inputs.sizesInput[size];
     if (!si) continue;
-    const png = await composeSizePng({ ...si, size }, spec, inputs.family, inputs.drawBox, measurePt);
+    const png = await composeSizePng({ ...si, size }, spec, inputs.family, si.drawBox, measurePt);
     const id = `rot_${size}`;
     idBySize[size] = id;
     images.push({
@@ -143,7 +143,7 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estrict
   for (const size of inputs.usedSizes) {
     const si = inputs.sizesInput[size];
     if (!si) continue;
-    sizes[size] = { dataUrl: si.arteDataUrl, wPx: si.wPx, hPx: si.hPx, textBox: si.textBox, cutMm: si.cutMm };
+    sizes[size] = { dataUrl: si.arteDataUrl, wPx: si.wPx, hPx: si.hPx, textBox: si.textBox, cutMm: si.cutMm, arteIncluyeRecuadro: si.arteIncluyeRecuadro };
   }
 
   // Sin marcas de corte no tiene sentido el QR (no hay corte que pedir) → se
