@@ -18,6 +18,9 @@
 //     pueden armar (por ejemplo, porque cambió su dibujo);
 //   - lo AJENO: activo en la web y desconocido en esta PC. Sólo si se confirmó.
 // La web nunca queda sin tipografías.
+//
+// Con una lista leída de su copia anterior (.bak) no se publica NADA: puede faltarle lo
+// último, y publicarla prendería lo que alguien había apagado. Se confirma en la pantalla.
 const fs = require('node:fs');
 const W = require('./publicar-web.cjs');
 const { cargarMotor } = require('../sellos/motor.cjs');
@@ -59,9 +62,12 @@ async function leerLocal(catalogo) {
     sugeridos: catalogo.todosLosSugeridos().map((x) => ({ x })),
     // '' se puede armar · un motivo · null no se puede saber
     motivo: (s) => catalogo.motivoNoEntra(s, motor, { letras, dibujos }),
+    motivoComun: (s) => catalogo.motivoNoEntra(s, motor, { letras, dibujos, nombre: motor.NOMBRE_COMUN }),
+    nombreComun: motor.NOMBRE_COMUN,
   };
   // Un archivo que no aparece puede ser la red que se cortó: si las listas tampoco están, lanza.
   if ([...local.dibujos, ...local.tipografias].some((l) => l.falta)) { catalogo.listar(); catalogo.tipografias(); catalogo.todosLosSugeridos(); }
+  local.deCopia = catalogo.listasDeCopia();
   return local;
 }
 
@@ -163,7 +169,11 @@ async function compararSellos({ supabase, cfg, catalogo }) {
   const clave = (a) => `${a.tipo}/${a.id}`; const ya = new Set([...p.apagan, ...p.ajenos].map(clave));
   const arrastran = planear(datos).apagan.filter((a) => !ya.has(clave(a)));
   const seVan = new Set(p.apagan.map(clave));
+  // Los que se publican pero son sólo para nombres cortos: se avisa, no se frena.
+  const no = new Set(p.noSePublican.map((x) => x.id));
+  const soloCortos = datos.local.sugeridos.map(({ x }) => x).filter((x) => x.activo !== false && !no.has(x.id) && datos.local.motivoComun(x)).map((x) => ({ id: x.id, nombre: x.nombre }));
   return {
+    deCopia: datos.local.deCopia, soloCortos, nombreComun: datos.local.nombreComun,
     nuevos: p.nuevos, cambian: p.cambian, prenden: p.prenden, arrastran, iguales: p.iguales, apagan: p.apagan, ajenos: p.ajenos.filter((a) => !seVan.has(clave(a))), muchos: p.muchos,
     noSePublican: p.noSePublican, faltan: p.faltan, sinTipografias: p.sinTipografias,
   };
@@ -193,6 +203,7 @@ async function publicarSellos({ supabase, cfg, catalogo, anotador = W.crearAnota
   };
   const frenar = (motivo, errores = []) => ({ ...res, motivo, errores });
 
+  if (local.deCopia.length) return frenar(`Hay una lista dañada en la galería (${local.deCopia.map((q) => (q === 'tipografias' ? 'tipografías' : q)).join(', ')}) y se está usando la copia anterior: no se publicó nada. Revisala y confirmala, o volvé a un respaldo.`);
   const antes = await leerWeb(supabase, cfg);
   let plan = planCon(antes);
   if (plan.sinTipografias) return frenar(SIN_TIPOGRAFIAS);

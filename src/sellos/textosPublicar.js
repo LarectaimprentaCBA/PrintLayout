@@ -6,6 +6,14 @@ const nombres = (l) => enumerar([...l.slice(0, TOPE).map((x) => `«${x.nombre}»
 const contar = (l) => enumerar(Object.keys(TIPO).map((t) => l.filter((x) => x.tipo === t).length && `${l.filter((x) => x.tipo === t).length} ${TIPO[t][l.filter((x) => x.tipo === t).length === 1 ? 0 : 1]}`).filter(Boolean));
 const conTipo = (l) => l.map((x) => ({ nombre: `${TIPO[x.tipo][0]} ${x.nombre}` }));
 
+/** Listas dañadas que se leyeron de su copia anterior. '' si están todas sanas. */
+export function avisoDeCopia(deCopia) {
+  const l = (deCopia || []).map((t) => TIPO[t][1]);
+  if (!l.length) return '';
+  const una = l.length === 1;
+  return `${una ? `La lista de ${l[0]} está dañada` : `Las listas de ${enumerar(l)} están dañadas`} y se ve la copia anterior: puede faltar lo último que se cambió. Por ejemplo, algo que habías apagado puede figurar prendido. Hasta que lo revises no se puede cambiar ${una ? 'esa lista' : 'esas listas'} ni publicar. Si está bien, confirmalo; si no, volvé a un respaldo.`;
+}
+
 /** Antes: qué va a cambiar. → { nada, bloqueo, lineas, ajenos: { ids, texto, muchos } | null } */
 export function planDePublicacion(c) {
   const lineas = [
@@ -14,13 +22,14 @@ export function planDePublicacion(c) {
     c.prenden.length ? `Se vuelven a prender (estaban apagados en la web): ${nombres(conTipo(c.prenden))}.` : '',
     c.apagan.length ? `Se apagan (el cliente deja de verlos; no se borra nada): ${nombres(conTipo(c.apagan))}.` : '',
     ...c.noSePublican.map((x) => `El sugerido «${x.nombre}» no se publica: ${x.porque}.`),
+    c.soloCortos?.length ? `Ojo, sólo para nombres cortos: con «${c.nombreComun}» no ${c.soloCortos.length === 1 ? 'entra el sugerido' : 'entran los sugeridos'} ${nombres(c.soloCortos)}. ${c.soloCortos.length === 1 ? 'Se publica' : 'Se publican'} igual.` : '',
     c.faltan.length ? `Falta el archivo en esta PC de ${nombres(conTipo(c.faltan))}: en la web queda como está.` : '',
     c.iguales ? `${c.iguales} ya ${c.iguales === 1 ? 'está igual' : 'están iguales'}: no se vuelven a subir.` : '',
   ].filter(Boolean);
   const n = c.ajenos.length;
   return {
     nada: !c.nuevos.length && !c.cambian.length && !c.prenden.length && !c.apagan.length,
-    bloqueo: c.sinTipografias ? 'La web quedaría sin ninguna tipografía de sellos. Prendé al menos una para poder publicar.' : '',
+    bloqueo: c.deCopia?.length ? 'No se puede publicar: primero hay que revisar la lista dañada (el cartel rojo de arriba).' : c.sinTipografias ? 'La web quedaría sin ninguna tipografía de sellos. Prendé al menos una para poder publicar.' : '',
     lineas,
     ajenos: n ? {
       ids: c.ajenos.map((a) => `${a.tipo}/${a.id}`), muchos: !!c.muchos,

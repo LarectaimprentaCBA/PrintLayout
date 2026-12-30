@@ -49,16 +49,28 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
   const indice = path.join(base, 'dibujos-index.json');
   const carpeta = path.join(base, 'dibujos');
 
+  // Las listas que en la última lectura salieron de su copia anterior (.bak): puede faltarles
+  // lo último. No se escriben hasta que alguien las dé por buenas o vuelva a un respaldo.
+  const deCopia = new Set();
+
   // Una lista dañada y sin copia, o que no se pudo leer, no es "catálogo vacío": se frena,
   // para no pisarla. null = no está.
   function leerLista(archivo, que) {
     try { insistir(() => fs.readFileSync(archivo)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const r = leerJson(archivo, { validar: Array.isArray, etiqueta: `sellos-${que}` });
+    const leer = () => leerJson(archivo, { validar: Array.isArray, etiqueta: `sellos-${que}` });
+    let r = leer();
+    // Mientras otra PC guarda, por un instante sólo está la copia: eso no es un daño.
+    for (let i = 0; i < 5 && r.estado === 'bak'; i += 1) { pausa(80); r = leer(); }
+    if (r.estado === 'bak') deCopia.add(que); else deCopia.delete(que);
     if (r.estado === 'roto') throw new Error(`la lista de ${que} de sellos está dañada: no se cambió nada. Se puede volver a un respaldo`);
     if (r.estado === 'nada' && exigir) throw new Error(`no se pudo leer la lista de ${que} en ${base}: no se cambió nada. Revisá la red; si la carpeta está, se puede volver a un respaldo`);
     return r.estado === 'nada' ? null : r.datos;
   }
-  const escribir = (archivo, lista, que) => { pulso(); insistir(() => escribirJson(archivo, lista, { espacios: 2, etiqueta: `sellos-${que}` })); };
+  const escribirYa = (archivo, lista, que) => { pulso(); insistir(() => escribirJson(archivo, lista, { espacios: 2, etiqueta: `sellos-${que}` })); };
+  const escribir = (archivo, lista, que) => {
+    if (deCopia.has(que)) throw new Error(`la lista de ${que} está dañada y se está viendo la copia anterior: no se cambió nada. Primero revisala y confirmala, o volvé a un respaldo`);
+    escribirYa(archivo, lista, que);
+  };
   // Los archivos llevan la huella en el nombre: uno que ya está es el mismo.
   function guardarArchivo(dir, archivo, contenido) {
     pulso();
@@ -177,6 +189,15 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
   const todosLosSugeridos = () => (leerLista(indiceS, 'sugeridos') || []).sort(porOrden);
   const sugeridos = () => todosLosSugeridos().filter((s) => !s.borrado);
   const rutaDeTipografia = (t) => path.join(carpetaT, path.basename(String(t.archivo)));
+  const LAS_TRES = [[indice, 'dibujos'], [indiceT, 'tipografias'], [indiceS, 'sugeridos']];
+  /** Vuelve a leer las tres. → ['dibujos', ...] las que salieron de la copia anterior */
+  const listasDeCopia = () => LAS_TRES.filter(([a, que]) => { leerLista(a, que); return deCopia.has(que); }).map(([, que]) => que);
+  /** Alguien las revisó: la copia pasa a ser la lista. La dañada queda aparte (.roto-<fecha>). */
+  function darPorBuenas() {
+    const hechas = [];
+    for (const [a, que] of LAS_TRES) { const l = leerLista(a, que); if (deCopia.has(que)) { escribirYa(a, l, que); deCopia.delete(que); hechas.push(que); } }
+    return hechas;
+  }
   const siguiente = (l) => l.reduce((m, x) => Math.max(m, Number(x.orden) || 0), 0) + 1;
 
   function guardarFuente(id, bytes) {
@@ -233,16 +254,17 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
   const medidas = new Map(); // archivo → lo que mide la tipografía
   /**
    * Por qué un sugerido no se puede armar; '' = se puede; null = no se puede saber
-   * (falta el archivo de su tipografía o la ficha de su dibujo). `motor` = cargarMotor().
+   * (falta el archivo de su tipografía o la ficha de su dibujo). `motor` = cargarMotor();
+   * `nombre` = con qué nombre se prueba (si no, el corto).
    */
-  function motivoNoEntra(s, motor, { letras = tipografias(), dibujos = listar() } = {}) {
+  function motivoNoEntra(s, motor, { letras = tipografias(), dibujos = listar(), nombre } = {}) {
     const t = letras.find((x) => x.id === s.tipografia_id); const d = s.dibujo_id ? dibujos.find((x) => x.id === s.dibujo_id) : null;
     if (!t || (s.dibujo_id && !d)) return null;
     if (!medidas.has(t.archivo)) {
       let buf; try { buf = insistir(() => fs.readFileSync(rutaDeTipografia(t))); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
       medidas.set(t.archivo, motor.leerMetricas(buf));
     }
-    return motor.motivoDeSugerido({ sugerido: s, metricas: medidas.get(t.archivo), medidas: d && { ancho: d.ancho, alto: d.alto } });
+    return motor.motivoDeSugerido({ sugerido: s, metricas: medidas.get(t.archivo), medidas: d && { ancho: d.ancho, alto: d.alto }, ...(nombre ? { nombre } : {}) });
   }
 
   /**
@@ -322,7 +344,7 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
   }
 
   return {
-    base, motivoNoEntra, sumarDe,
+    base, motivoNoEntra, sumarDe, listasDeCopia, darPorBuenas,
     listar, leerCarpeta, comparar, aplicar, editar, leerSvg, rutaDe,
     iniciar, tipografias, rutaDeTipografia, agregarTipografia, editarTipografia,
     sugeridos, todosLosSugeridos, guardarSugerido, borrarSugerido,

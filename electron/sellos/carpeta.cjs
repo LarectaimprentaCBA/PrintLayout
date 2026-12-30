@@ -84,7 +84,8 @@ function crearCarpeta({ rotulosCompartida, localBase, memoria, pc, redMs = RED_M
         escribirJson(marca, { creada: new Date().toISOString() }, { etiqueta: 'sellos-galeria' });
       });
     }
-    if (d.compartida && hayLocal() && m.llevado !== huellaDeListas(localBase)) {
+    if (d.compartida && hayLocal() && m.llevado !== huellaDeListas(localBase)
+      && (traido || !crearCatalogo(d.base, { exigir: true }).listasDeCopia().length)) { // con una lista dañada se suma después, cuando esté confirmada
       if (!traido) traido = await guardando(d.base, (c) => sumar(d.base, c.pulso));
       m.llevado = huellaDeListas(localBase);
     }

@@ -3,7 +3,7 @@ import { abrirTipografia } from '../sellos/pdfSello.js';
 import { leerDibujoSvg } from '../sellos/svgDibujo.js';
 import { motivoDeSugerido } from '../sellos/comprobarSugerido.js';
 import { letrasQueFaltan, nombreDeTipografia, vistaDeSugerido } from '../sellos/vistaSello.js';
-import { planDePublicacion, resumenSellos } from '../sellos/textosPublicar.js';
+import { avisoDeCopia, planDePublicacion, resumenSellos } from '../sellos/textosPublicar.js';
 import SellosDibujos, { prepararCarpeta } from './SellosDibujos.jsx';
 import SellosSugeridos from './SellosSugeridos.jsx';
 import { BOTON, BOTON_PRINCIPAL, Interruptor, SelloVista, TextoEditable } from './SellosPiezas.jsx';
@@ -45,7 +45,7 @@ export default function SellosManagerModal({ open, onClose }) {
       return r;
     } catch (e) { error(e); return null; } finally { setOcupado(false); }
   }, []);
-  const poner = (r) => setDatos({ dibujos: r.dibujos, tipografias: r.tipografias, sugeridos: r.sugeridos });
+  const poner = (r) => setDatos({ dibujos: r.dibujos, tipografias: r.tipografias, sugeridos: r.sugeridos, deCopia: r.deCopia || [] });
   const traerSvgs = useCallback(async () => { const r = await pedir(() => api.svgs()); if (r) setSvgs(r.svgs); }, [api, pedir]);
 
   useEffect(() => {
@@ -186,6 +186,11 @@ export default function SellosManagerModal({ open, onClose }) {
     if (r) setMensaje(resumenSellos(r.resultado));
   };
 
+  const confirmarListas = async () => {
+    if (!window.confirm('¿Ya miraste que esté todo como tiene que estar, sobre todo lo que habías apagado?\n\nEsta lista pasa a ser la buena para todas las PC. La web no cambia hasta que publiques.')) return;
+    const r = await pedir(() => api.listasConfirmar());
+    if (r) { poner(r); setPlan(null); setMensaje({ kind: 'ok', text: 'Lista confirmada. En la web todavía no cambió nada.' }); }
+  };
   const verRespaldos = async () => { setMensaje(null); const r = await pedir(() => api.respaldos()); if (r) setRespaldos(r.respaldos); };
   const volverA = async (x) => {
     if (!window.confirm(`¿Volver a la galería de sellos del ${fechaDe(x)}?\n\nVuelven los dibujos, las tipografías y los sugeridos tal como estaban, para todas las PC. Antes se guarda una copia de lo de ahora. La web no cambia hasta que publiques.`)) return;
@@ -211,6 +216,12 @@ export default function SellosManagerModal({ open, onClose }) {
             ))}
           </div>
         </div>
+        {datos?.deCopia.length > 0 && (
+          <div data-de-copia className="flex items-center gap-4 border-b border-red-500/50 bg-red-500/10 px-4 py-3 text-[11px] text-red-100">
+            <span className="flex-1">{avisoDeCopia(datos.deCopia)}</span>
+            <button type="button" data-accion="confirmar-listas" className={BOTON} disabled={ocupado || trabajando} onClick={confirmarListas}>Ya la revisé, está bien</button>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-4">
           {!datos && (
             <div data-sin-galeria className="py-16 text-center text-xs text-ink-300">

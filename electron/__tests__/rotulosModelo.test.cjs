@@ -158,28 +158,29 @@ try {
     }
     // Volver a poner una copia de la lista: recuadros y marcas, sin tocar dibujos ni modelos.
     {
+      // Fechas lejanas a propósito: la copia tiene que ser posterior a los dibujos recién creados.
       const escribirIndice = (l) => fs.writeFileSync(path.join(CAT, 'models-index.json'), JSON.stringify(l, null, 2));
       const original = leer(CAT, 'models-index.json');
       const antes = JSON.parse(original).map((m) => (m.id === 'rot_50' ? { ...m, arteIncluyeRecuadro: true } : m));
       escribirIndice(antes);
-      const copia = path.basename(respaldarIndice(CAT, new Date(2026, 11, 30, 9, 30, 0)));
+      const copia = path.basename(respaldarIndice(CAT, new Date(2099, 11, 30, 9, 30, 0)));
       // Después el programa cambió una marca y un recuadro; llegó un modelo y se fue otro.
       const caja2 = { x: 9, y: 9, w: 9, h: 9, rotation: 0 };
       const hoy = antes.filter((m) => m.id !== 'rot_86').map((m) => ({ ...m, nombre: '50 bis', sizes: { ...m.sizes, grande: { ...m.sizes.grande, dpi: 777, textBox: caja2, arteIncluyeRecuadro: false, deteccion: { tipo: 'libre', confianza: 'alta', visto: false, marcaCambiada: true } } } }));
       hoy.push({ id: 'rot_z', nombre: '99', sizes: { grande: { arteFile: 'grande.png', textBox: caja2 } } });
       escribirIndice(hoy);
-      const r2 = restaurarCopiaDeLista(CAT, copia, { escribirIndice, ahora: new Date(2026, 11, 30, 9, 40, 0) });
+      const r2 = restaurarCopiaDeLista(CAT, copia, { escribirIndice, ahora: new Date(2099, 11, 30, 9, 40, 0) });
       const queda = JSON.parse(leer(CAT, 'models-index.json'));
-      igual([r2.modelos, r2.quitados, r2.soloLista, path.basename(r2.copiaDeHoy)], [1, 0, true, 'indice-20261230-094000.json'], 'copia de la lista: cambia 1 modelo y antes copia la de hoy');
+      igual([r2.modelos, r2.quitados, r2.soloLista, path.basename(r2.copiaDeHoy)], [1, 0, true, 'indice-20991230-094000.json'], 'copia de la lista: cambia 1 modelo y antes copia la de hoy');
       igual([queda.map((m) => m.nombre), queda[0].sizes.grande.textBox, queda[0].sizes.grande.dpi], [['50 bis', '99'], caja, 777], 'vuelve el recuadro; no toca nombres ni dibujos, ni agrega ni quita modelos');
       igual([queda[0].sizes.grande.arteIncluyeRecuadro, queda[0].sizes.chico.arteIncluyeRecuadro, 'deteccion' in queda[0].sizes.grande, JSON.stringify(queda[1]) === JSON.stringify(hoy[1])], [true, true, false, true], 'vuelve la marca, escrita en cada tamaño para que la medición no la cambie sola otra vez');
       igual(JSON.parse(leer(r2.copiaDeHoy))[0].nombre, '50 bis', 'y la lista de hoy quedó copiada');
-      const otra = restaurarCopiaDeLista(CAT, copia, { escribirIndice: () => { throw new Error('no debía escribir'); }, ahora: new Date(2026, 11, 30, 9, 41, 0) });
+      const otra = restaurarCopiaDeLista(CAT, copia, { escribirIndice: () => { throw new Error('no debía escribir'); }, ahora: new Date(2099, 11, 30, 9, 41, 0) });
       igual(otra.modelos, 0, 'si ya está igual, no escribe nada');
       igual(leerRespaldo(CAT, copia).length, 2, 'y se puede leer, para traer solo algunos recuadros');
-      ok(/no es una copia/.test(tira(() => restaurarCopiaDeLista(CAT, '../models-index.json', {})) || '') && /no es un respaldo/.test(tira(() => leerRespaldo(CAT, '../indice-20261230-093000.json')) || ''), 'no se puede pedir un archivo de otro lado');
-      fs.writeFileSync(path.join(CAT, 'respaldos', 'indice-20261230-080000.json'), '[]');
-      ok(/ningún modelo/.test(tira(() => restaurarCopiaDeLista(CAT, 'indice-20261230-080000.json', { escribirIndice })) || ''), 'una copia vacía no se restaura');
+      ok(/no es una copia/.test(tira(() => restaurarCopiaDeLista(CAT, '../models-index.json', {})) || '') && /no es un respaldo/.test(tira(() => leerRespaldo(CAT, '../indice-20991230-093000.json')) || ''), 'no se puede pedir un archivo de otro lado');
+      fs.writeFileSync(path.join(CAT, 'respaldos', 'indice-20991230-080000.json'), '[]');
+      ok(/ningún modelo/.test(tira(() => restaurarCopiaDeLista(CAT, 'indice-20991230-080000.json', { escribirIndice })) || ''), 'una copia vacía no se restaura');
       const main = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8');
       ok(/esCopiaDeLista\(nombre\) \? rotulosCarpeta\.restaurarCopiaDeLista : rotulosCarpeta\.restaurarRespaldo/.test(main), 'el main elige según qué respaldo sea');
       escribirIndice(JSON.parse(original));

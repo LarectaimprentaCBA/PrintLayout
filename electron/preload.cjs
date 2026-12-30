@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('printlayout', {
     tipografiaLeer: (id) => ipcRenderer.invoke('sellos:tipografia-leer', id),
     sugeridoGuardar: (s) => ipcRenderer.invoke('sellos:sugerido-guardar', s),
     sugeridoBorrar: (id) => ipcRenderer.invoke('sellos:sugerido-borrar', id),
+    listasConfirmar: () => ipcRenderer.invoke('sellos:listas-confirmar'),
     respaldos: () => ipcRenderer.invoke('sellos:respaldos'),
     respaldoVolver: (nombre) => ipcRenderer.invoke('sellos:respaldo-volver', nombre),
     webComparar: () => ipcRenderer.invoke('sellos:web-comparar'),

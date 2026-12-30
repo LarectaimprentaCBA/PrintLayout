@@ -32,7 +32,7 @@ function registrar({ ipcMain, dialog, ultimasCarpetas, supabase, ventana, rotulo
     if (!cfg?.supabaseUrl || !cfg?.serviceKey) throw new Error('Configurá Supabase (URL + service key) en el panel de entrada de pedidos.');
     return cfg;
   };
-  const estado = (c) => ({ dibujos: c.listar(), tipografias: c.tipografias(), sugeridos: c.sugeridos() });
+  const estado = (c) => ({ dibujos: c.listar(), tipografias: c.tipografias(), sugeridos: c.sugeridos(), deCopia: c.listasDeCopia() });
 
   atender('estado', async () => {
     const a = await carpeta.abrir();
@@ -70,6 +70,9 @@ function registrar({ ipcMain, dialog, ultimasCarpetas, supabase, ventana, rotulo
   });
   cambiando('sugerido-guardar', (s, c, motor) => ({ sugerido: c.guardarSugerido(s, motor), ...estado(c) }));
   cambiando('sugerido-borrar', (id, c) => { c.borrarSugerido(String(id)); return estado(c); });
+
+  // Una lista dañada se lee de su copia anterior: quien la revisó la da por buena.
+  cambiando('listas-confirmar', (_a, c) => { c.darPorBuenas(); return estado(c); });
 
   atender('respaldos', async () => ({ respaldos: listarRespaldos((await carpeta.abrir()).base) }));
   atender('respaldo-volver', (nombre) => carpeta.escribir((c, base, pulso) => {

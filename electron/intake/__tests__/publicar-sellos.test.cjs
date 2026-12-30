@@ -149,6 +149,17 @@ let motor;
   { const f = path.join(e.base, 'sugeridos-index.json'); const l = JSON.parse(fs.readFileSync(f, 'utf8')); l.find((x) => x.id === usanChewy[0].id).nombre = 'Otro nombre'; fs.writeFileSync(f, JSON.stringify(l)); }
   r = await e.publicar({ catalogo: crearCatalogo(e.base) }); ok(r.noSePublican.some((x) => x.nombre === 'Otro nombre' && /como está/.test(x.porque)) && JSON.stringify(e.T('sugeridos')) === f0, 'si no se puede comprobar, lo publicado queda como está'); await e.fin();
 
+  console.log('D4. Sólo para nombres cortos');
+  { const { planDePublicacion, avisoDeCopia } = await import('../../../src/sellos/textosPublicar.js');
+    e = await escena([]); ok(!(await e.comparar()).soloCortos.length, 'los de siempre entran con un nombre común');
+    e.catalogo.guardarSugerido({ nombre: 'Vertical', aparato: '910', orientacion: 'vertical', tipografia_id: 'arimo', datos: [{ texto: 'Grado', relleno: 'puntos' }], dibujo_id: null }, motor);
+    c = await e.comparar(); const p = planDePublicacion(c); const l = p.lineas.find((x) => /nombres cortos/.test(x));
+    ok(c.soloCortos.length === 1 && /«Valentina» no entra el sugerido «Vertical»\. Se publica igual/.test(l) && !p.bloqueo, `lo nombra y no bloquea (${l})`);
+    r = await e.publicar(); ok(r.publicado && e.T('sugeridos').some((x) => x.nombre === 'Vertical'), 'y se publica');
+    c = await e.comparar(); ok(c.soloCortos.length === 1 && planDePublicacion(c).nada, 'avisa aunque ya esté publicado');
+    e.catalogo.guardarSugerido({ id: e.catalogo.sugeridos().find((x) => x.nombre === 'Vertical').id, activo: false }, motor); ok(!(await e.comparar()).soloCortos.length, 'apagado no se nombra');
+    ok(/bloq|No se puede publicar/.test(planDePublicacion({ ...c, deCopia: ['dibujos'] }).bloqueo) && /lista de dibujos está dañada/.test(avisoDeCopia(['dibujos'])) && /listas de dibujos y sugeridos están/.test(avisoDeCopia(['dibujos', 'sugeridos'])) && avisoDeCopia([]) === '', 'los textos de la lista dañada'); await e.fin(); }
+
   console.log('D3. Sin internet');
   e = await escena(); await e.web.cerrar();
   { let m = ''; try { await e.comparar(); } catch (x) { m = x.message; } ok(/no hay conexión con la web/.test(m) && !/fetch/i.test(m), `en castellano (${m})`); }

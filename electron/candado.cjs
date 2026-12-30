@@ -7,7 +7,8 @@
 //   cayó la red, a los VIEJO_MS sin renovarse otra lo puede tomar.
 // - La edad se mide con la hora de la carpeta (un archivo recién escrito ahí), no con la
 //   de cada PC: pueden no coincidir.
-// - `pulso()` va antes de cada escritura importante: si otra PC lo tomó, corta.
+// - `pulso()` va antes de cada escritura importante: si otra PC lo tomó, corta (code
+//   'PERDIDO'); si la carpeta no responde, lanza el error de la lectura.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -17,6 +18,7 @@ const VIEJO_MS = 60000;
 const LATIDO_MS = 10000;
 const mios = new Set(); // los que tiene abiertos este programa
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const esperar = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const pasajero = (e) => ['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(e.code);
 
 function leer(archivo) {
@@ -59,12 +61,24 @@ async function tomar(dir, nombre, { esperaMs = 10000, viejoMs = VIEJO_MS, latido
   mios.add(token);
   let ultimo = Date.now();
   const esMio = () => leer(archivo)?.token === token;
+  // ¿Sigue siendo mío? Si no se puede saber porque la carpeta no responde, lanza ese error:
+  // no es que otra PC lo haya tomado.
+  function comprobar() {
+    for (let i = 0; ; i += 1) {
+      let texto = null;
+      try { texto = fs.readFileSync(archivo, 'utf8'); } catch (e) {
+        if (e.code !== 'ENOENT' || !fs.existsSync(dir)) { if (i < 4) { esperar(60); continue; } throw e; }
+      }
+      let otro = null; try { otro = JSON.parse(texto); } catch (_) { /* a medio escribir por otra PC */ }
+      return otro?.token === token;
+    }
+  }
   const renovar = () => { fs.writeFileSync(archivo, cuerpo); ultimo = Date.now(); };
   const reloj = setInterval(() => { try { if (esMio()) renovar(); } catch (_) { /* se verá en el próximo pulso */ } }, latidoMs);
   reloj.unref?.();
   return {
     pulso() {
-      if (!esMio()) throw Object.assign(new Error('se perdió el turno para guardar'), { code: 'PERDIDO' });
+      if (!comprobar()) throw Object.assign(new Error('se perdió el turno para guardar'), { code: 'PERDIDO' });
       if (Date.now() - ultimo > latidoMs / 2) renovar();
     },
     soltar() {

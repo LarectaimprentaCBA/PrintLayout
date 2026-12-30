@@ -126,6 +126,38 @@ async function escena({ web = true } = {}) {
   const t1 = await tomar(e.sellos, '.guardando', { latidoMs: 60, viejoMs: 400 }); await new Promise((q) => setTimeout(q, 900)); m = ''; try { await tomar(e.sellos, '.guardando', { pc: 'B', viejoMs: 400, esperaMs: 100 }); } catch (x) { m = x.code; } ok(m === 'OCUPADO', 'mientras se renueva no vence, aunque tarde'); t1.soltar();
   const t2 = await tomar(e.sellos, '.guardando'); fs.writeFileSync(path.join(e.sellos, '.guardando'), JSON.stringify({ pc: 'B', token: 'b' })); m = ''; try { t2.pulso(); } catch (x) { m = x.code; } t2.soltar(); ok(m === 'PERDIDO' && fs.existsSync(path.join(e.sellos, '.guardando')), 'si otra lo tomó, no escribe ni le borra el candado'); fs.rmSync(path.join(e.sellos, '.guardando'));
 
+  console.log('E2. La red se cae justo al revisar el candado');
+  { const abre = fs.readFileSync; const existe = fs.existsSync; const lk = path.join(e.sellos, '.guardando');
+    for (const [code, dirCaido] of [['ENOENT', true], ['UNKNOWN', false], ['ENETUNREACH', true]]) {
+      let caida = false;
+      fs.readFileSync = (f, ...a) => { if (caida && String(f) === lk) throw Object.assign(new Error(`${code}: open`), { code, syscall: 'open' }); return abre(f, ...a); };
+      fs.existsSync = (f) => (caida && dirCaido && path.resolve(String(f)) === path.resolve(e.sellos) ? false : existe(f));
+      const c0 = abre(path.join(e.sellos, 'dibujos-index.json'), 'utf8'); m = '';
+      try { await corta.escribir((c) => { caida = true; c.editar('dib_q01', { nombre: 'No va' }); }); } catch (x) { m = x.message; } finally { fs.readFileSync = abre; fs.existsSync = existe; }
+      ok(/dejó de responder/.test(m) && !/Otra PC/.test(m) && abre(path.join(e.sellos, 'dibujos-index.json'), 'utf8') === c0, `${code}: dice que no se llega a la carpeta, y no escribe (${m})`); fs.rmSync(lk, { force: true });
+    }
+    let veces = 0; fs.readFileSync = (f, ...a) => { if (String(f) === lk && (veces += 1) <= 2) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY', syscall: 'open' }); return abre(f, ...a); };
+    try { r = await corta.escribir((c) => c.editar('dib_q01', { nombre: 'Huellas' })); } finally { fs.readFileSync = abre; } ok(r.nombre === 'Huellas' && veces > 2, 'un tropiezo de un instante no frena');
+    m = ''; try { await corta.escribir((c) => { fs.rmSync(lk); c.editar('dib_q01', { nombre: 'No va' }); }); } catch (x) { m = x.message; } ok(/Otra PC tomó/.test(m), 'si la carpeta está y el candado no es el nuestro, sí fue otra PC'); }
+
+  console.log('E3. Una lista dañada: se lee la copia, y no prende ni apaga nada hasta confirmarla');
+  { await A.pide('dibujo-editar', { id: 'dib_q05', cambios: { activo: true } }); await A.pide('publicar', {}); await A.pide('dibujo-editar', { id: 'dib_q05', cambios: { activo: false } }); await A.pide('publicar', {});
+    const web0 = JSON.stringify([e.T('dibujos'), e.T('tipografias'), e.T('sugeridos')]); const f = path.join(e.sellos, 'dibujos-index.json'); const q5 = () => e.T('dibujos').find((x) => x.id === 'dib_q05').activo;
+    ok(q5() === false && !(await A.pide('estado')).deCopia.length, 'Q05 apagado en la web, listas sanas');
+    fs.writeFileSync(f, '[{"id":"dib_q0'); const sub0 = e.falso.registro.length;
+    r = await B.pide('estado'); ok(r.ok && r.deCopia.join() === 'dibujos' && r.dibujos.find((d) => d.id === 'dib_q05').activo === true, 'avisa cuál, y la copia la trae prendida');
+    r = await B.pide('web-comparar'); ok(r.ok && r.deCopia.join() === 'dibujos', 'también al comparar');
+    r = await B.pide('publicar', { apagar: ['dibujos/x'], confirmaMuchos: true }); ok(r.ok && !r.resultado.publicado && /copia anterior/.test(r.resultado.motivo) && JSON.stringify([e.T('dibujos'), e.T('tipografias'), e.T('sugeridos')]) === web0 && !e.falso.registro.slice(sub0).some((x) => ['subir', 'tabla'].includes(x.op)), 'publicar no toca nada en la web');
+    r = await A.pide('dibujo-editar', { id: 'dib_q01', cambios: { nombre: 'X' } }); ok(!r.ok && /confirmala/.test(r.error) && fs.readFileSync(f, 'utf8').startsWith('[{"id":"dib_q0'), 'editar esa lista tampoco: taparía el daño');
+    ok((await A.pide('estado')).deCopia.length === 1, 'el aviso sigue');
+    r = await A.pide('listas-confirmar'); ok(r.ok && !r.deCopia.length && fs.readdirSync(e.sellos).some((x) => x.startsWith('dibujos-index.json.roto-')), `se confirma, y la dañada queda aparte (${r.error || ''})`);
+    ok(!(await B.pide('estado')).deCopia.length && q5() === false, 'la otra PC ya la ve sana, y la web no cambió');
+    r = await B.pide('web-comparar'); ok(r.prenden.some((x) => x.id === 'dib_q05'), 'antes de publicar dice que lo volvería a prender');
+    r = await B.pide('dibujo-editar', { id: 'dib_q05', cambios: { activo: false } }); r = await B.pide('publicar', {}); ok(r.resultado.publicado && q5() === false, 'corregido, publica y sigue apagado');
+    // Otra PC guardando: por un instante sólo está la copia.
+    const abre = fs.readFileSync; let n = 0; const bueno = abre(f, 'utf8'); fs.renameSync(f, `${f}.x`); fs.readFileSync = (p, ...a) => { if (String(p) === `${f}.bak` && (n += 1) === 2) fs.writeFileSync(f, bueno); return abre(p, ...a); };
+    try { r = await A.pide('estado'); } finally { fs.readFileSync = abre; } fs.rmSync(`${f}.x`); ok(r.ok && !r.deCopia.length, 'un guardado de otra PC a mitad de camino no se toma por daño'); }
+
   console.log('F. Respaldos');
   const d0 = (await A.pide('estado')).dibujos; ok((await A.pide('respaldos')).respaldos.length >= 2, 'hay copias de hoy');
   r = await A.pide('dibujos-aplicar', { entradas: [entrada('Q01', 9)], apagar: ['Q04'] }); const R = (await B.pide('respaldos')).respaldos; ok(R[0].dibujos === d0.length, 'antes de cada carga se guarda una');
