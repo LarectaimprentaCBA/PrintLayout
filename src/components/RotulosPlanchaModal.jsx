@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, DEFAULT_BOX_PAD_MM, padForSize, MOTOR_TEXTO, motorDe, motorPara } from '../rotulos/textLayout.js';
-import { makeCanvasMeasure, drawRotuloOverlay } from '../rotulos/drawOverlay.js';
+import { makeCanvasMeasure, drawRotuloOverlay, pintarCubre } from '../rotulos/drawOverlay.js';
 import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
-import { incluyeRecuadroDe, obligatoriosDe, recuadroQueVa } from '../rotulos/marcaRecuadro.js';
+import { cubresDe, incluyeRecuadroDe, obligatoriosDe, recuadroQueVa } from '../rotulos/marcaRecuadro.js';
 import { BLEED_MM } from '../rotulos/arteEnElCorte.js';
 
 // Armador de plancha de rótulos. Preview en vivo (canvas) de los 3 rótulos:
@@ -85,8 +85,9 @@ function NumMm({ label, value, onChange }) {
   );
 }
 
-function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox, padMm, onPadChange, text, mode, motor = 1, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange }) {
+function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox: vaRecuadro, cubre = null, padMm, onPadChange, text, mode, motor = 1, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange }) {
   const DISP_W = 280;
+  const drawBox = vaRecuadro && !cubre; // el fondo fijo (§16.6) no abraza al nombre ni le saca aire
   const cutW = cutMm?.w || 40;
   const cutH = cutMm?.h || 20;
   const scale = DISP_W / cutW;
@@ -184,12 +185,16 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, DISP_W, dispH);
+    ctx.save();
+    // Lo que cae afuera del corte (redondeado) no se ve, igual que el dibujo.
+    if (cubre) { ctx.beginPath(); ctx.roundRect(0, 0, DISP_W, dispH, radiusPx); ctx.clip(); pintarCubre(ctx, { cubre, color: boxColor, scale }); }
+    ctx.restore();
     drawRotuloOverlay(ctx, {
       scale, family, textColor, boxColor,
       drawBox: drawBox && hasText, box: scaled?.box, zone: scaled?.drawZone || textBox,
       layout: hasText ? (scaled?.drawLayout || layout) : null, outline, lineHeightFactor: LINE_HEIGHT,
     });
-  }, [dispH, scale, family, textColor, boxColor, drawBox, hasText, scaled, textBox, layout, outline]);
+  }, [dispH, scale, radiusPx, family, textColor, boxColor, drawBox, cubre, hasText, scaled, textBox, layout, outline]);
 
   return (
     <div className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
@@ -205,7 +210,7 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
               <span className="text-ink-500">mm</span>
             </label>
           )}
-          {drawBox && onBoxChange && (
+          {vaRecuadro && onBoxChange && (
             <button type="button" onClick={() => setEditing((v) => !v)}
               className={`rounded border px-2 py-0.5 text-[10px] ${editing ? 'border-accent-500 bg-accent-600 text-white' : 'border-ink-700 text-ink-300 hover:bg-ink-800'}`}
               title="Mover / redimensionar el texto (arrastrá el recuadro; solo para esta plancha)">
@@ -359,10 +364,12 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   // esta plancha (habilita el color del recuadro).
   // "Fondo obligatorio": en el mostrador vale la marca del catálogo de hoy.
   const obligatorios = useMemo(() => obligatoriosDe(selectedModel), [selectedModel]);
-  const recuadroDe = useCallback((key) => recuadroQueVa(selectedModel, key, { noBox, boxColor, obligatorios }), [selectedModel, noBox, boxColor, obligatorios]);
+  const cubres = useMemo(() => cubresDe(selectedModel), [selectedModel]); // el fondo que tapa la franja pintada (§16.6)
+  const recuadroDe = useCallback((key) => recuadroQueVa(selectedModel, key, { noBox, boxColor, obligatorios, cubres }), [selectedModel, noBox, boxColor, obligatorios, cubres]);
   const drawBoxDe = useCallback((key) => recuadroDe(key).drawBox, [recuadroDe]);
-  const conFondoFijo = usedSizes.filter((k) => hasSize(k) && obligatorios?.[k]);
-  const conRecuadroPropio = useMemo(() => usedSizes.filter((k) => hasSize(k) && incluyeRecuadroDe(selectedModel, k)), [usedSizes, hasSize, selectedModel]);
+  const conFondoFijo = usedSizes.filter((k) => hasSize(k) && obligatorios?.[k] && !cubres?.[k]);
+  const conFondoQueTapa = usedSizes.filter((k) => hasSize(k) && cubres?.[k]);
+  const conRecuadroPropio = useMemo(() => usedSizes.filter((k) => hasSize(k) && incluyeRecuadroDe(selectedModel, k) && !cubres?.[k]), [usedSizes, hasSize, selectedModel, cubres]);
   const drawBox = selectedModel ? usedSizes.some((k) => hasSize(k) && drawBoxDe(k)) : !noBox;
 
   // Recuadro efectivo = ajuste de la plancha o, si no hay, el del modelo (saneado).
@@ -492,6 +499,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       boxColor,
       noBox,
       ...(obligatorios ? { recuadroObligatorio: obligatorios } : {}),
+      ...(cubres ? { recuadroCubre: cubres } : {}),
       boxPadMm,
       text,
       lineModes,
@@ -567,6 +575,11 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                 En {conFondoFijo.map((k) => SIZE_LABEL[k].toLowerCase()).join(' y ')} el recuadro va siempre (el modelo tiene marcado “Fondo obligatorio”), aunque elijas “Sin recuadro”. El color lo elegís acá.
               </p>
             )}
+            {conFondoQueTapa.length > 0 && (
+              <p data-aviso="fondo-que-tapa" className="text-[10px] text-ink-300">
+                En {conFondoQueTapa.length === 3 ? 'los tres tamaños' : conFondoQueTapa.map((k) => SIZE_LABEL[k].toLowerCase()).join(' y ')} el dibujo trae pintada la franja del nombre: el programa la tapa entera con este color, siempre.
+              </p>
+            )}
             {drawBox && <p className="text-[10px] text-ink-500">El “Aire” (espacio entre el texto y el recuadro) se ajusta por tamaño en cada tarjeta del preview.</p>}
 
             {/* Contorno del texto */}
@@ -631,7 +644,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                   return (
                     <PlanchaSizePreview key={key} sizeKey={key} cutMm={s.cutMm} textBox={effTextBox(key)}
                       arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={recuadroDe(key).boxColor}
-                      drawBox={drawBoxDe(key)} padMm={padForSize(boxPadMm, key)}
+                      drawBox={drawBoxDe(key)} cubre={cubres?.[key] || null} padMm={padForSize(boxPadMm, key)}
                       onPadChange={(v) => setBoxPadMm((prev) => ({ ...normalizePads(prev), [key]: v }))}
                       text={debouncedText} mode={lineModes[key]} motor={motorTexto} outline={outline}
                       onModeChange={(m) => setLineModes((prev) => ({ ...prev, [key]: m }))}

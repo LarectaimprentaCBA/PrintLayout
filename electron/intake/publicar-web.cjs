@@ -60,6 +60,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { leerJson, escribirJson } = require('../json-safe.cjs');
+const { limpiarCubre } = require('../rotulos-modelo.cjs');
 
 const BUCKET_MODELOS = 'rotulos-modelos';
 const BUCKET_FUENTES = 'rotulos-fuentes';
@@ -662,6 +663,9 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
           arte_url: a.url, textBox: t.s.textBox || null, cutMm: t.s.cutMm || null,
           arte_incluye_recuadro: typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : !!m.arteIncluyeRecuadro,
           demasia_mm: DEMASIA_MM,
+          // El fondo que tapa la franja pintada del arte (contrato §16.6), con fondo
+          // obligatorio esté o no marcado que el arte trae el recuadro.
+          ...(limpiarCubre(t.s.recuadroCubre) ? { recuadro_obligatorio: true, recuadro_cubre: limpiarCubre(t.s.recuadroCubre) } : {}),
           // Fondo obligatorio (contrato §16.5): sólo en los marcados.
           ...(t.s.recuadroObligatorio === true && !(typeof t.s.arteIncluyeRecuadro === 'boolean' ? t.s.arteIncluyeRecuadro : m.arteIncluyeRecuadro) ? { recuadro_obligatorio: true } : {}),
         };

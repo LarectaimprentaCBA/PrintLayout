@@ -138,7 +138,7 @@ export function RotulosParaRevisar({ api, models, rotos = [], ocupado, onCorregi
   );
 }
 
-const marcaEnPalabras = ({ incluye, obligatorio }) => (incluye ? 'el arte ya trae el recuadro' : obligatorio ? 'fondo obligatorio' : 'lo dibuja el programa');
+const marcaEnPalabras = ({ incluye, obligatorio, cubre }) => (cubre ? 'con el fondo que tapa la franja' : incluye ? 'el arte ya trae el recuadro' : obligatorio ? 'fondo obligatorio' : 'lo dibuja el programa');
 
 // Traer de un respaldo solo los recuadros: una tarjeta por tamaño distinto, con
 // el recuadro de antes (azul) y el de hoy (verde) sobre el dibujo de HOY.

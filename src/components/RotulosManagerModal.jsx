@@ -13,7 +13,7 @@ import {
   analizarCarpeta, guardarLote, materializarSlot, resumenLote, elegirRecuadro, pedirElegir, separarDelCargado, sinParDe,
   contestarSiEsElMismo, numerosRepetidos,
 } from '../rotulos/cargaCarpeta.js';
-import { esObligatorio, incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
+import { cubreDe, esObligatorio, esObligatorioSuelto, incluyeRecuadroDe, marcaDelModelo, marcasAlSubir } from '../rotulos/marcaRecuadro.js';
 import {
   pendientes, sinMedir, estaPendiente, motivosDe as motivosDePendiente, marcarVisto, mismaCaja,
   diferenciasConRespaldo, cambiosDesdeRespaldo, avisosDeRestaurar, noPublicarPorRotos, faltaMedir, avisoDeMarcas, deshacerMarca,
@@ -24,6 +24,10 @@ import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './Rotulos
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
 import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, decidirApagar } from '../rotulos/avisosModelos.js';
 import { ponerImagen, preguntaPorLosSinImagen, slotDeArte, tamanoSinImagen } from '../rotulos/imagenQueVuelve.js';
+import { cubreEnElArte, cubreSugerido } from '../rotulos/placa.js';
+import { calcularLlenado, candidatos, cambiosDeLlenado } from '../rotulos/llenarFranja.js';
+import FondoFijoEditor from './FondoFijoEditor.jsx';
+import RotulosLlenarFranja, { claveDe } from './RotulosLlenarFranja.jsx';
 
 // Marcas cambiadas solas que ya se avisaron en esta PC ("id/tamaño").
 const MARCAS_AVISADAS_KEY = 'rotulos.marcasAvisadas';
@@ -67,8 +71,18 @@ const extFromFile = (file) => {
 // La marca "el arte ya trae el recuadro" que el operador todavía no tocó se pone
 // sola al subir (o girar) una imagen: marcaRecuadro.js → marcasAlSubir.
 // `prev` = el borrador como estaba; `slots` = con la imagen nueva ya puesta.
+// El fondo que tapa la franja pintada (§16.6) acompaña a la marca mientras el operador
+// no lo toque.
 function marcasSolas(prev, slots, sizeKey) {
-  return marcasAlSubir(slots, sizeKey, { modeloNuevo: !prev.id && !prev.lote, yaEstaba: !!(prev.slots[sizeKey] || prev.sinImagen?.[sizeKey]) });
+  const modeloNuevo = !prev.id && !prev.lote;
+  const yaEstaba = !!(prev.slots[sizeKey] || prev.sinImagen?.[sizeKey]);
+  const out = marcasAlSubir(slots, sizeKey, { modeloNuevo, yaEstaba });
+  for (const k of SIZE_KEYS) {
+    const s = out[k];
+    if (!s || s.cubreTocado || !(modeloNuevo || (k === sizeKey && !yaEstaba))) continue;
+    out[k] = { ...s, cubre: s.incluye ? (s.cubreSug || null) : null };
+  }
+  return out;
 }
 
 // Cuando en un tamaño hay dos recuadros para elegir (el de antes y el que
@@ -124,7 +138,7 @@ function makeThumb(dataUrl, maxPx = 200) {
 // Editor de UNA imagen de un tamaño, con la caja de texto encima (mover /
 // redimensionar por 8 tiradores / ROTAR con el punto verde). La caja guarda
 // {x,y,w,h,rotation}; el resize opera en el marco LOCAL (rotado) de la caja.
-function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado, onIncluye, onObligatorio, onUsarAlterna, aviso, notaVacio }) {
+function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, ocupado, onIncluye, onObligatorio, onCubre, onPonerCubre, onUsarAlterna, aviso, notaVacio }) {
   const dragRef = useRef(null);
   const inputRef = useRef(null);
   const frameRef = useRef(null);
@@ -142,6 +156,11 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
   const radiusPx = size.radius * scale;
   const box = sanitizeBox(slot?.textBox);
   const rot = box?.rotation || 0;
+  // El fondo que tapa la franja pintada: o se mueve el nombre, o se mueve el fondo.
+  const cubre = slot?.cubre || null;
+  const [mueveQue, setMueveQue] = useState('nombre');
+  const [enAzul, setEnAzul] = useState(false);
+  const mueveFondo = !!cubre && mueveQue === 'fondo';
   const otra = slot?.alterna?.textBox ? sanitizeBox(slot.alterna.textBox) : null;
   // Margen de la zona segura para escribir (mismo criterio que la hoja: 2mm),
   // acotado para que nunca tape un rótulo chico.
@@ -169,7 +188,13 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
     if (!slot) return;
     e.preventDefault();
     e.stopPropagation();
-    const start = { rotation: 0, ...sanitizeBox(slot.textBox) };
+    const S = BLEED_MM;
+    // El fondo se mueve en el marco del dibujo entero (corte + sangrado).
+    const start = mueveFondo ? { rotation: 0, ...cubre, x: cubre.x + S, y: cubre.y + S } : { rotation: 0, ...sanitizeBox(slot.textBox) };
+    const [marcoW, marcoH] = mueveFondo ? [arteW, arteH] : [size.cutW, size.cutH];
+    const cambiar = mueveFondo
+      ? (b) => onCubre(cubreEnElArte({ ...b, x: b.x - S, y: b.y - S, r: cubre.r || 0 }, size.key))
+      : onChangeBox;
     dragRef.current = { kind, sx: e.clientX, sy: e.clientY, start };
     const onMove = (ev) => {
       const d = dragRef.current;
@@ -188,9 +213,9 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
       const dxMm = (ev.clientX - d.sx) / scale;
       const dyMm = (ev.clientY - d.sy) / scale;
       if (d.kind === 'move') {
-        onChangeBox(moveBox(d.start, dxMm, dyMm, size.cutW, size.cutH));
+        cambiar(moveBox(d.start, dxMm, dyMm, marcoW, marcoH));
       } else {
-        onChangeBox(resizeBox(RESIZE_EDGES[d.kind], dxMm, dyMm, d.start, size.cutW, size.cutH));
+        cambiar(resizeBox(RESIZE_EDGES[d.kind], dxMm, dyMm, d.start, marcoW, marcoH));
       }
     };
     const onUp = () => {
@@ -276,6 +301,34 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
           )}
         </div>
 
+        {/* El fondo fijo que tapa la franja pintada (puede llegar al sangrado). */}
+        {slot && cubre && (
+          <div
+            data-fondo-fijo={size.key}
+            onPointerDown={mueveFondo ? startDrag('move') : undefined}
+            className={`absolute border ${mueveFondo ? 'z-10 cursor-move border-2 border-emerald-500' : 'pointer-events-none border-dashed border-emerald-500'}`}
+            style={{
+              left: `${bleedPx + cubre.x * scale}px`,
+              top: `${bleedPx + cubre.y * scale}px`,
+              width: `${cubre.w * scale}px`,
+              height: `${cubre.h * scale}px`,
+              borderRadius: `${(cubre.r || 0) * scale}px`,
+              backgroundColor: enAzul ? '#1d4ed8' : '#ffffff',
+              transform: `rotate(${cubre.rotation || 0}deg)`,
+              transformOrigin: 'center',
+            }}
+            title="Fondo fijo: tapa entera la franja pintada del dibujo"
+          >
+            {mueveFondo && RESIZE_HANDLES.map((h) => (
+              <div
+                key={h.dir}
+                onPointerDown={startDrag(h.dir)}
+                className={`absolute h-2.5 w-2.5 rounded-sm border border-white bg-emerald-500 ${h.pos} ${h.cur}`}
+              />
+            ))}
+          </div>
+        )}
+
         {/* Línea de CORTE (roja, redondeada), 1 mm ADENTRO del arte: lo que queda
             por fuera es el sangrado. Mismo color que la hoja principal. */}
         {slot && (
@@ -331,7 +384,7 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
           <div
             onPointerDown={startDrag('move')}
             data-fondo-obligatorio={slot.obligatorio ? 'si' : undefined}
-            className={`absolute cursor-move border-2 border-accent-500 ${slot.obligatorio ? 'bg-white' : 'bg-accent-500/20'}`}
+            className={`absolute border-2 border-accent-500 ${mueveFondo ? 'pointer-events-none z-20 border-dashed' : 'cursor-move'} ${slot.obligatorio && !cubre ? 'bg-white' : 'bg-accent-500/20'}`}
             style={{
               left: `${bleedPx + box.x * scale}px`,
               top: `${bleedPx + box.y * scale}px`,
@@ -343,19 +396,21 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
             }}
             title="Recuadro del nombre: arrastrá para mover; los cuadraditos cambian el tamaño; el punto verde rota"
           >
-            {RESIZE_HANDLES.map((h) => (
+            {!mueveFondo && RESIZE_HANDLES.map((h) => (
               <div
                 key={h.dir}
                 onPointerDown={startDrag(h.dir)}
                 className={`absolute h-2.5 w-2.5 rounded-sm border border-white bg-accent-500 ${h.pos} ${h.cur}`}
               />
             ))}
-            <div
-              onPointerDown={startDrag('rotate')}
-              title="Rotar la zona del nombre"
-              className="absolute h-3 w-3 cursor-grab rounded-full border border-white bg-emerald-500"
-              style={{ left: '50%', top: 0, transform: 'translate(-50%, -220%)' }}
-            />
+            {!mueveFondo && (
+              <div
+                onPointerDown={startDrag('rotate')}
+                title="Rotar la zona del nombre"
+                className="absolute h-3 w-3 cursor-grab rounded-full border border-white bg-emerald-500"
+                style={{ left: '50%', top: 0, transform: 'translate(-50%, -220%)' }}
+              />
+            )}
           </div>
         )}
       </div>
@@ -407,7 +462,21 @@ function SizeSlotEditor({ size, slot, onPick, onChangeBox, onGirar, onBuscar, oc
               <span>En este tamaño el arte ya trae el recuadro del nombre</span>
             </label>
           )}
-          {onObligatorio && (
+          {onPonerCubre && (
+            <FondoFijoEditor
+              tamKey={size.key}
+              cubre={cubre}
+              limites={(c) => cubreEnElArte(c, size.key)}
+              mueve={mueveQue}
+              onMueve={setMueveQue}
+              enAzul={enAzul}
+              onEnAzul={setEnAzul}
+              onPoner={(si) => { setMueveQue('nombre'); onPonerCubre(si); }}
+              onCambiar={onCubre}
+              ocupado={ocupado}
+            />
+          )}
+          {onObligatorio && !cubre && (
             <label
               className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-ink-200"
               title="Para dibujos con una franja muy chica para el nombre: el recuadro del programa va siempre, aunque el cliente elija “sin recuadro”. El color sí lo puede elegir. No va junto con “el arte ya trae el recuadro”: al tildar uno se destilda el otro."
@@ -474,6 +543,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   const ocupadoRef = useRef(false);
   const [slotOcupado, setSlotOcupado] = useState(null); // tamaño que se está girando / buscando
   // Qué se ve en la pestaña Modelos: 'lista' | 'revisar' (Para revisar) | 'respaldos'
+  const [franja, setFranja] = useState(null); // "Llenar la franja": { fase, progreso } | { fase:'lista', filas, sinLeer, tildadas:Set }
+  const franjaViva = useRef(0);
   const [vista, setVista] = useState('lista');
   // Medición de los modelos cargados antes de que existiera "Para revisar"
   const [medicion, setMedicion] = useState(null); // { hecho, total } mientras mide
@@ -509,6 +580,8 @@ export default function RotulosManagerModal({ open, onClose }) {
     if (!open) return;
     setFeedback(null);
     setVista('lista');
+    setFranja(null);
+    franjaViva.current += 1;
     setTraer(null);
     medicionRef.current.intentados = new Set();
     setNoLeidos([]);
@@ -729,7 +802,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       if (draft) setDraft(null);
       else if (lote) return;
       else if (traer) setTraer(null);
-      else if (vista !== 'lista') setVista('lista');
+      else if (vista === 'franja') { if (!ocupadoRef.current) { franjaViva.current += 1; setFranja(null); setVista('lista'); } } else if (vista !== 'lista') setVista('lista');
       else handleClose();
     };
     window.addEventListener('keydown', onKey);
@@ -784,7 +857,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   };
 
   // `revisar` = el tamaño que se viene a mirar desde la lista "Para revisar".
-  const editModel = async (m, { revisar = null } = {}) => {
+  // `propuesta` = { key, textBox, cubre }: abre ese tamaño con lo calculado en "Llenar la franja".
+  const editModel = async (m, { revisar = null, propuesta = null } = {}) => {
     setBusy(true);
     setFeedback(null);
     try {
@@ -795,7 +869,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         if (s?.arteFile) {
           const r = await api.readImage({ modelId: m.id, arteFile: s.arteFile });
           if (!r?.ok) {
-            sinImagen[key] = tamanoSinImagen(s, { incluye: incluyeRecuadroDe(m, key), obligatorio: esObligatorio(m, key), cajaPorDefecto: defaultBox(sizeDef(key).cutW, sizeDef(key).cutH) });
+            sinImagen[key] = tamanoSinImagen(s, { incluye: incluyeRecuadroDe(m, key), obligatorio: esObligatorioSuelto(m, key), cubre: cubreDe(m, key), cajaPorDefecto: defaultBox(sizeDef(key).cutW, sizeDef(key).cutH) });
           } else {
             const incluye = incluyeRecuadroDe(m, key);
             slots[key] = {
@@ -805,7 +879,8 @@ export default function RotulosManagerModal({ open, onClose }) {
               hPx: s.hPx || null,
               textBox: s.textBox || defaultBox(sizeDef(key).cutW, sizeDef(key).cutH),
               incluye,
-              obligatorio: esObligatorio(m, key),
+              obligatorio: esObligatorioSuelto(m, key),
+              cubre: cubreDe(m, key),
               deteccion: s.deteccion || null,
               // Como está guardado: para saber, al guardar, qué tocó el operador.
               guardado: s.textBox ? { textBox: s.textBox, incluye, wPx: s.wPx || null, hPx: s.hPx || null } : null,
@@ -813,6 +888,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           }
         }
       }
+      if (propuesta && slots[propuesta.key]) slots[propuesta.key] = { ...slots[propuesta.key], textBox: propuesta.textBox, cubre: propuesta.cubre };
       setDraft({ id: m.id, nombre: m.nombre, revisar, slots, sinImagen });
     } finally { setBusy(false); }
   };
@@ -826,7 +902,8 @@ export default function RotulosManagerModal({ open, onClose }) {
     reader.onload = async () => {
       const original = { dataUrl: String(reader.result), ext: extFromFile(file) };
       try {
-        const p = await prepararArte(original.dataUrl, sizeKey, { giro: 'auto', ext: original.ext });
+        const habia = draft?.slots?.[sizeKey] || draft?.sinImagen?.[sizeKey] || null;
+        const p = await prepararArte(original.dataUrl, sizeKey, { giro: 'auto', ext: original.ext, medirEn: habia?.textBox || null });
         const poner = (d) => ponerImagen({ key: sizeKey, antes: d.slots[sizeKey] || d.sinImagen?.[sizeKey] || null, p, original, nombreNuevo: EL_NUEVO });
         setDraft((prev) => {
           if (!prev) return prev;
@@ -864,7 +941,7 @@ export default function RotulosManagerModal({ open, onClose }) {
     // salvo en un modelo nuevo donde todavía la pone el programa)
     setDraft((prev) => {
       if (!prev?.slots?.[sizeKey]) return prev;
-      const slots = { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], ...slotDeArte(p, f, { incluye: !!prev.slots[sizeKey].incluye }), alterna: null } };
+      const slots = { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], ...slotDeArte(p, f, { incluye: !!prev.slots[sizeKey].incluye }), cubre: prev.slots[sizeKey].cubre ? cubreSugerido(p.placa) : null, alterna: null } };
       return { ...prev, slots: marcasSolas(prev, slots, sizeKey) };
     });
   });
@@ -884,8 +961,9 @@ export default function RotulosManagerModal({ open, onClose }) {
     setDraft((prev) => {
       const cur = prev?.slots?.[sizeKey];
       if (!cur) return prev;
-      const hallado = { textBox: p.textBox, incluye: !!cur.incluye };
-      const habia = { textBox: cur.textBox, incluye: !!cur.incluye };
+      const cubre = cur.incluye || cur.cubre ? cubreSugerido(p.placa) : null;
+      const hallado = { textBox: p.textBox, incluye: !!cur.incluye, cubre };
+      const habia = { textBox: cur.textBox, incluye: !!cur.incluye, cubre: cur.cubre || null };
       return {
         ...prev,
         slots: {
@@ -902,8 +980,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   const usarAlterna = (sizeKey) => setDraft((prev) => {
     const s = prev?.slots?.[sizeKey];
     if (!s?.alterna) return prev;
-    const queda = { textBox: s.textBox, incluye: !!s.incluye, nombre: s.alterna.nombre === EL_DE_ANTES ? EL_NUEVO : EL_DE_ANTES };
-    return { ...prev, slots: { ...prev.slots, [sizeKey]: { ...s, textBox: s.alterna.textBox, incluye: !!s.alterna.incluye && !s.obligatorio, alterna: queda } } };
+    const queda = { textBox: s.textBox, incluye: !!s.incluye, cubre: s.cubre || null, nombre: s.alterna.nombre === EL_DE_ANTES ? EL_NUEVO : EL_DE_ANTES };
+    return { ...prev, slots: { ...prev.slots, [sizeKey]: { ...s, textBox: s.alterna.textBox, incluye: !!s.alterna.incluye && !s.obligatorio, cubre: s.alterna.cubre || null, alterna: queda } } };
   });
   // La marca "el arte ya trae el recuadro" de UN tamaño.
   const cambiarIncluye = (sizeKey, incluye) => setDraft((prev) => (prev?.slots?.[sizeKey]
@@ -913,6 +991,20 @@ export default function RotulosManagerModal({ open, onClose }) {
   const cambiarObligatorio = (sizeKey, si) => setDraft((prev) => (prev?.slots?.[sizeKey]
     ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], obligatorio: !!si, ...(si ? { incluye: false, incluyeTocada: true } : {}) } } }
     : prev));
+
+  // El fondo que tapa la franja pintada de UN tamaño: moverlo, o ponerlo y sacarlo. Al
+  // ponerlo se mide la franja que hay debajo del nombre; si no se encuentra, arranca
+  // alrededor del nombre para acomodarlo a mano.
+  const cambiarCubre = (sizeKey, cubre) => setDraft((prev) => (prev?.slots?.[sizeKey]
+    ? { ...prev, slots: { ...prev.slots, [sizeKey]: { ...prev.slots[sizeKey], cubre, cubreTocado: true } } }
+    : prev));
+  const ponerCubre = (sizeKey, si) => (si ? conTamano(sizeKey, async (s) => {
+    const p = await prepararArte(s.dataUrl, sizeKey, { giro: 0, ext: s.ext, vertical: null, sangrado: false, medirEn: s.textBox });
+    const b = s.textBox;
+    const hallado = p.placaEn?.clase === 'placa' ? p.placaEn.cubre : null;
+    cambiarCubre(sizeKey, hallado || cubreEnElArte({ x: b.x - 0.5, y: b.y - 0.5, w: b.w + 1, h: b.h + 1, rotation: b.rotation || 0 }, sizeKey));
+    if (!hallado) setFeedback({ kind: 'aviso', text: 'No encontré una franja pintada debajo del nombre: puse el fondo alrededor del nombre. Acomodalo con “Mover el fondo”.' });
+  }) : cambiarCubre(sizeKey, null));
 
   // ---------- Cargar carpeta: muchos modelos de una vez ----------
   const cargarCarpeta = async () => {
@@ -994,8 +1086,8 @@ export default function RotulosManagerModal({ open, onClose }) {
         slot.alterna = null;
         if (s.anterior && !s.aMano) {
           const puesto = { textBox: slot.textBox, incluye: !!slot.incluye };
-          if (!igualQue(puesto, s.anterior)) slot.alterna = { textBox: s.anterior.textBox, incluye: !!s.anterior.incluye, nombre: EL_DE_ANTES };
-          else if (!igualQue(s.anterior, s.detectado)) slot.alterna = { textBox: s.detectado.textBox, incluye: !!s.detectado.incluye, nombre: EL_NUEVO };
+          if (!igualQue(puesto, s.anterior)) slot.alterna = { textBox: s.anterior.textBox, incluye: !!s.anterior.incluye, cubre: s.anterior.cubre || null, nombre: EL_DE_ANTES };
+          else if (!igualQue(s.anterior, s.detectado)) slot.alterna = { textBox: s.detectado.textBox, incluye: !!s.detectado.incluye, cubre: s.detectado.cubre || null, nombre: EL_NUEVO };
         }
         slots[key] = slot;
       }
@@ -1049,10 +1141,12 @@ export default function RotulosManagerModal({ open, onClose }) {
     });
     setFeedback(null);
     const repetidos = numerosRepetidos(lote.items, models, !!lote.borrarLosDemas);
+    const sinFranja = lote.items.filter((it) => it.incluir && Object.values(it.slots).some((s) => s?.sinFranja)).map((it) => `el «${it.numero}»`);
     const aviso = [
       `Vas a guardar ${aCargar} modelo(s) en el catálogo.`,
       r0.revisar > 0 ? `OJO: ${r0.revisar} siguen "para revisar": se guardan con el recuadro como está y quedan en la lista «Para revisar».` : '',
       r0.yaCargados > 0 ? `${r0.yaCargados} ya estaban cargados: se les cambia SOLO el dibujo. El recuadro del nombre, la marca «el arte ya trae el recuadro» y los tamaños que no vienen en la carpeta quedan como estaban.` : '',
+      sinFranja.length > 0 ? `En ${sinFranja.join(', ')} el dibujo ya no trae pintada la franja del nombre: ahí se saca la marca y el fondo que la tapaba.` : '',
       r0.porElegir > 0 ? `En ${r0.porElegir} tamaño(s) el dibujo cambió donde iba el nombre y no elegiste recuadro: queda el de antes.` : '',
       r0.renombrados.length > 0 ? `Cambian de nombre: ${r0.renombrados.map((x) => `el «${x.de}» pasa a llamarse «${x.a}»`).join(', ')}.` : '',
       repetidos.length > 0 ? `OJO: ${repetidos.length === 1 ? `el número ${repetidos[0]} queda REPETIDO` : `los números ${repetidos.join(', ')} quedan REPETIDOS`} en el catálogo (dos modelos con el mismo número), y así saldrían en la web.` : '',
@@ -1161,6 +1255,8 @@ export default function RotulosManagerModal({ open, onClose }) {
         } else {
           deteccion = { tipo: 'mano', confianza: 'alta', visto: true };
         }
+        // Lo que se abre y se guarda desde acá ya se miró: el fondo deja de ser dudoso.
+        if (deteccion?.fondoDudoso) { const { fondoDudoso: _ya, ...d } = deteccion; deteccion = d; }
         marcas[key] = puesto.incluye;
         sizes[key] = {
           dataUrl: slot.dataUrl,
@@ -1171,6 +1267,7 @@ export default function RotulosManagerModal({ open, onClose }) {
           textBox: slot.textBox,
           arteIncluyeRecuadro: puesto.incluye, // la marca de ESTE tamaño
           ...(slot.obligatorio && !puesto.incluye ? { recuadroObligatorio: true } : {}),
+          ...(slot.cubre ? { recuadroCubre: slot.cubre } : {}),
           deteccion,
         };
         if (!thumbSrc) thumbSrc = slot.dataUrl;
@@ -1197,6 +1294,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         setDraft(null);
         setFeedback({ kind: 'ok', text: `Modelo guardado: ${r.model.nombre}` });
         await refresh();
+        if (franja) await remedirFranja(r.model.id);
       } else {
         setFeedback({ kind: 'err', text: r?.error || 'No se pudo guardar el modelo.' });
       }
@@ -1261,6 +1359,80 @@ export default function RotulosManagerModal({ open, onClose }) {
         : { kind: 'err', text: r?.error || 'No se pudo deshacer.' });
       await refresh();
     } finally { setBusy(false); }
+  };
+
+  // ---------- Llenar la franja (los modelos ya cargados, una vez) ----------
+  // Calcula y muestra; no guarda nada hasta que el operador lo pide.
+  const paraLlenar = candidatos(models).length;
+  const abrirFranja = async () => {
+    if (busy || midiendo) return;
+    setFeedback(null);
+    setVista('franja');
+    const turno = ++franjaViva.current;
+    setFranja({ fase: 'midiendo', progreso: { hecho: 0, total: paraLlenar, texto: '' } });
+    try {
+      const r = await calcularLlenado({
+        api, models, preparar: prepararArte,
+        sigue: () => abiertoRef.current && franjaViva.current === turno,
+        onProgreso: (hecho, total, texto) => { if (franjaViva.current === turno) setFranja((f) => (f?.fase === 'midiendo' ? { ...f, progreso: { hecho, total, texto } } : f)); },
+      });
+      if (!r || franjaViva.current !== turno) return;
+      setFranja({ fase: 'lista', ...r, tildadas: new Set(r.filas.filter((f) => f.estado === 'cambia').map(claveDe)) });
+    } catch (e) {
+      if (franjaViva.current !== turno) return;
+      cerrarFranja();
+      setFeedback({ kind: 'err', text: `No se pudieron medir los dibujos (${e.message || 'sin detalle'}). No se cambió nada.` });
+    }
+  };
+  const cerrarFranja = () => { franjaViva.current += 1; setFranja(null); setVista('lista'); };
+  // Después de acomodar un modelo a mano: se vuelve a medir sólo ese, lo demás queda como estaba.
+  const remedirFranja = async (id) => {
+    const lista = await api.modelsList();
+    const m = (Array.isArray(lista) ? lista : []).filter((x) => x.id === id);
+    const r = await calcularLlenado({ api, models: m, preparar: prepararArte });
+    setFranja((f) => {
+      if (f?.fase !== 'lista') return f;
+      const suya = (x) => x.id === id;
+      const claves = new Set(r.filas.filter((x) => x.estado === 'cambia').map(claveDe));
+      const filas = f.filas.flatMap((x) => (suya(x) ? r.filas.filter((n) => claveDe(n) === claveDe(x)) : [x]));
+      return { ...f, filas, tildadas: new Set([...f.tildadas].filter((k) => !k.startsWith(`${id}/`) || claves.has(k))) };
+    });
+  };
+  const guardarFranjas = async (filas) => {
+    if (ocupadoRef.current || filas.length === 0) return;
+    ocupadoRef.current = true;
+    try {
+      const ids = new Map(filas.map((f) => [f.id, { id: f.id, nombre: f.nombre }]));
+      setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
+      const pedidos = await avisoDePedidos({ reemplazar: [...ids.values()] });
+      setFeedback(null);
+      const pregunta = [
+        `Vas a cambiar ${filas.length === 1 ? '1 tamaño' : `${filas.length} tamaños`} de ${ids.size === 1 ? '1 modelo' : `${ids.size} modelos`}: el nombre ocupa la franja entera y el programa le pone su fondo encima.`,
+        'Los dibujos no cambian. Antes se guarda una copia de la lista de modelos (en «Respaldos…», para volver).',
+        pedidos ? `\n${pedidos}\n` : '',
+        '¿Guardar?',
+      ].filter(Boolean).join('\n');
+      if (!window.confirm(pregunta)) return;
+      setBusy(true);
+      const hoy = await api.modelsList();
+      const { cambios, vencidos } = cambiosDeLlenado(filas, Array.isArray(hoy) ? hoy : []);
+      if (cambios.length === 0) { setFeedback({ kind: 'err', text: 'Esos modelos cambiaron mientras los mirabas (desde otra PC). No se guardó nada: volvé a entrar a “Llenar la franja”.' }); return; }
+      const r = await api.modelsAnotar(cambios, { copia: true });
+      if (!r?.ok) { setFeedback({ kind: 'err', text: `${r?.error || 'No se pudo guardar.'} No se cambió nada.` }); return; }
+      await refresh();
+      cerrarFranja();
+      setFeedback({
+        kind: vencidos.length ? 'aviso' : 'ok',
+        text: [
+          `Listo: se ${r.tocados === 1 ? 'cambió 1 modelo' : `cambiaron ${r.tocados} modelos`}.`,
+          r.copia ? `\nCopia de la lista de antes: ${r.copia}` : '',
+          vencidos.length ? `\nNo toqué ${vencidos.join(', ')}: cambiaron desde otra PC mientras los mirabas.` : '',
+          '\nCuando quieras, “Publicar a la web”.',
+        ].filter(Boolean).join(' '),
+      });
+    } catch (e) {
+      setFeedback({ kind: 'err', text: e.message || 'No se pudo guardar.' });
+    } finally { ocupadoRef.current = false; setBusy(false); }
   };
 
   // ---------- Respaldos ----------
@@ -1596,6 +1768,18 @@ export default function RotulosManagerModal({ open, onClose }) {
               onVolver={() => setVista('lista')}
             />
           )}
+          {enModelos && vista === 'franja' && franja && (
+            <RotulosLlenarFranja
+              api={api}
+              estado={franja}
+              ocupado={busy}
+              onTildar={(clave, si) => setFranja((f) => { const t = new Set(f.tildadas); if (si) t.add(clave); else t.delete(clave); return { ...f, tildadas: t }; })}
+              onTildarTodos={(claves, si) => setFranja((f) => ({ ...f, tildadas: new Set(si ? claves : []) }))}
+              onCorregir={(f) => { const m = models.find((x) => x.id === f.id); if (m && !busy) editModel(m, { propuesta: { key: f.key, textBox: f.despues.textBox, cubre: f.despues.cubre } }); }}
+              onGuardar={guardarFranjas}
+              onVolver={() => { setFeedback(null); cerrarFranja(); }}
+            />
+          )}
           {enModelos && vista === 'respaldos' && (
             <RotulosRespaldos
               api={api}
@@ -1629,6 +1813,18 @@ export default function RotulosManagerModal({ open, onClose }) {
                   >
                     Para revisar ({porRevisar.length})
                   </button>
+                  {paraLlenar > 0 && (
+                    <button
+                      type="button"
+                      data-accion="llenar-franja"
+                      onClick={abrirFranja}
+                      disabled={midiendo || busy}
+                      title="En los modelos cuyo dibujo trae pintada la franja del nombre: que el nombre la ocupe entera y que el programa le ponga su fondo encima. Primero se ve el antes y el después; no se guarda nada hasta que lo pidas."
+                      className="rounded border border-emerald-600/70 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40"
+                    >
+                      Llenar la franja…
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-accion="respaldos"
@@ -1741,6 +1937,7 @@ export default function RotulosManagerModal({ open, onClose }) {
                 Dejalo destildado si en ese tamaño el arte es solo el fondo: el programa dibuja el recuadro, con el color que elijas al armar la plancha.
                 Tildalo solo si el recuadro blanco ya viene pegado en esa imagen.
                 <span className="mt-1 block"><span className="font-medium text-ink-200">“Fondo obligatorio”</span> es para los dibujos con una franja muy chica para el nombre: ahí el recuadro va siempre, aunque el cliente elija “sin recuadro”. El color sí lo puede elegir.</span>
+                <span className="mt-1 block"><span className="font-medium text-ink-200">“Tapar la franja pintada con un fondo fijo”</span> es para los dibujos que ya traen esa franja: el programa dibuja su fondo encima, entero, y el cliente le elige el color. En línea verde se ve lo que tapa.</span>
               </div>
 
               <div className="flex flex-col gap-4">
@@ -1755,6 +1952,8 @@ export default function RotulosManagerModal({ open, onClose }) {
                     onChangeBox={(box) => changeBox(s.key, box)}
                     onIncluye={(v) => cambiarIncluye(s.key, v)}
                     onObligatorio={(v) => cambiarObligatorio(s.key, v)}
+                    onCubre={(c) => cambiarCubre(s.key, c)}
+                    onPonerCubre={(si) => ponerCubre(s.key, si)}
                     onUsarAlterna={() => usarAlterna(s.key)}
                     onGirar={() => girarSlot(s.key)}
                     onBuscar={() => buscarRecuadro(s.key)}

@@ -143,7 +143,7 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
     // hay modelos donde un tamaño trae la placa y otro no. El programa dibuja
     // el recuadro solo donde el arte no lo trae.
     const incluye = incluyeRecuadroDe(model, size);
-    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox, arteIncluyeRecuadro: incluye, ...recuadroQueVa(model, size, { noBox: spec.noBox, boxColor: spec.boxColor, obligatorios: spec.recuadroObligatorio }) };
+    sizesInput[size] = { arteDataUrl, wPx: s.wPx, hPx: s.hPx, cutMm: s.cutMm, textBox, arteIncluyeRecuadro: incluye, ...recuadroQueVa(model, size, { noBox: spec.noBox, boxColor: spec.boxColor, obligatorios: spec.recuadroObligatorio, cubres: spec.recuadroCubre }) };
   }
   return { model, family, usedSizes, sizesInput, arteIncluyeRecuadro: !!model.arteIncluyeRecuadro };
 }

@@ -8,7 +8,7 @@ import { PDFDocument } from 'pdf-lib';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { MM_TO_PT } from './vendor/fitText.js';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorPara } from './textLayout.js';
-import { makeCanvasMeasure, renderOverlayPng } from './drawOverlay.js';
+import { makeCanvasMeasure, renderCubrePng, renderOverlayPng } from './drawOverlay.js';
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { recuadroQueVa } from './marcaRecuadro.js';
 import { BLEED_MM, centerCoverRect } from './arteEnElCorte.js';
@@ -42,6 +42,7 @@ export async function buildRotulosPlanchaPdf({
   boxColor = '#ffffff',
   noBox = false,
   recuadroObligatorio = null, // { grande?: true, ... }: ahí el recuadro va aunque sea noBox (§16.5)
+  recuadroCubre = null, // { grande?: {x,y,w,h,rotation,r?}, ... }: fondo fijo que tapa la franja del arte (§16.6)
   text,
   lineModes = {},
   motorTexto = 1, // 2 = reparto nuevo, hasta 4 renglones (contrato web §16.2)
@@ -74,7 +75,8 @@ export async function buildRotulosPlanchaPdf({
     if (!s) continue;
     const cutW = s.cutMm?.w;
     const cutH = s.cutMm?.h;
-    const { drawBox, boxColor: colorCaja } = recuadroQueVa(model, key, { noBox, boxColor, obligatorios: recuadroObligatorio });
+    const { drawBox: vaRecuadro, boxColor: colorCaja, cubre } = recuadroQueVa(model, key, { noBox, boxColor, obligatorios: recuadroObligatorio, cubres: recuadroCubre });
+    const drawBox = vaRecuadro && !cubre; // el fondo fijo no abraza al nombre ni le saca aire
 
     let arteImg = null;
     if (s.dataUrl && s.wPx && s.hPx && cutW && cutH) {
@@ -84,6 +86,11 @@ export async function buildRotulosPlanchaPdf({
       const bytes = dataUrlToBytes(cropped);
       const mime = detectMime(cropped, 'image/png');
       arteImg = mime.includes('png') ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+    }
+
+    let cubreImg = null;
+    if (cubre && cutW && cutH) {
+      cubreImg = await doc.embedPng(dataUrlToBytes(renderCubrePng({ cutWmm: cutW, cutHmm: cutH, sangradoMm: BLEED_MM, dpi, cubre, color: colorCaja })));
     }
 
     let overlayImg = null;
@@ -110,7 +117,7 @@ export async function buildRotulosPlanchaPdf({
       overlayImg = await doc.embedPng(dataUrlToBytes(png));
     }
 
-    perSize[key] = { arteImg, overlayImg };
+    perSize[key] = { arteImg, cubreImg, overlayImg };
   }
 
   for (const cell of celdas) {
@@ -124,6 +131,7 @@ export async function buildRotulosPlanchaPdf({
     // corte. El corte (cortes) y el NOMBRE quedan al tamaño del corte.
     const bPt = BLEED_MM * MM_TO_PT;
     if (ps.arteImg) page.drawImage(ps.arteImg, { x: x - bPt, y: yBottom - bPt, width: w + 2 * bPt, height: h + 2 * bPt });
+    if (ps.cubreImg) page.drawImage(ps.cubreImg, { x: x - bPt, y: yBottom - bPt, width: w + 2 * bPt, height: h + 2 * bPt });
     if (ps.overlayImg) page.drawImage(ps.overlayImg, { x, y: yBottom, width: w, height: h });
   }
 

@@ -15,7 +15,7 @@
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { cellsToRoundedRectCuts } from '../lib/grid.js';
 import { resolveSizeLayout, resolveScaledOverlay, effectivePad, padForSize, motorDe, motorPara } from './textLayout.js';
-import { makeCanvasMeasure, drawRotuloOverlay } from './drawOverlay.js';
+import { makeCanvasMeasure, drawRotuloOverlay, pintarCubre } from './drawOverlay.js';
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { buildRotulosPlanchaPdf } from './exportRotulos.js';
 import { arteDentroDelCorte } from './arteEnElCorte.js';
@@ -80,8 +80,9 @@ function layoutFor(spec, size, textBox, drawBox, measurePt) {
 // PNG compuesto de UN tamaño: arte (lo que queda dentro del corte una vez puesta
 // la demasía, igual que en el PDF) + nombre quemado. Se
 // dibuja con el MISMO motor de canvas que el preview y el PDF (drawRotuloOverlay).
-async function composeSizePng(si, spec, family, drawBox, measurePt, dpi = 300) {
-  const { cutMm, arteDataUrl, wPx, hPx, textBox } = si;
+export async function composeSizePng(si, spec, family, vaRecuadro, measurePt, dpi = 300) {
+  const { cutMm, arteDataUrl, wPx, hPx, textBox, cubre } = si;
+  const drawBox = vaRecuadro && !cubre; // el fondo fijo (§16.6) no abraza al nombre
   const scale = dpi / 25.4;
   const W = Math.max(1, Math.round(cutMm.w * scale));
   const H = Math.max(1, Math.round(cutMm.h * scale));
@@ -94,6 +95,8 @@ async function composeSizePng(si, spec, family, drawBox, measurePt, dpi = 300) {
     const cropped = await cropImageDataUrl(arteDataUrl, rect, wPx, hPx);
     try { const img = await loadImage(cropped); ctx.drawImage(img, 0, 0, W, H); } catch { /* noop */ }
   }
+
+  if (cubre) pintarCubre(ctx, { cubre, color: si.boxColor, scale });
 
   const hasText = String(spec.text ?? '').trim().length > 0;
   if (hasText && family && textBox) {
@@ -166,7 +169,7 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estrict
     return await buildRotulosPlanchaPdf({
       model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
       family: inputs.family,
-      color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, recuadroObligatorio: spec.recuadroObligatorio, boxPadMm: spec.boxPadMm,
+      color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, recuadroObligatorio: spec.recuadroObligatorio, recuadroCubre: spec.recuadroCubre, boxPadMm: spec.boxPadMm,
       text: spec.text, lineModes: spec.lineModes, motorTexto: motorDe(spec), outline: spec.outline, textScales: spec.textScales,
       planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
     });

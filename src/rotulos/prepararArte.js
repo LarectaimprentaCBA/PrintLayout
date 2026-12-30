@@ -14,6 +14,7 @@
 import {
   PPM, SANGRADO_MM, TAMANOS, medidaDeTrabajo, formaDeImagen, detectarRecuadro, firmaDeArte, mapaDeArte,
 } from './detectarRecuadro.js';
+import { medirPlaca } from './placa.js';
 
 function cargarImagen(dataUrl) {
   return new Promise((resolve, reject) => {
@@ -95,13 +96,16 @@ function miniatura(canvas, ancho = 260) {
 //   sangrado: false = no agregarle sangrado (mirar un arte ya guardado tal cual)
 //   conMapa: true = devolver también `mapa` (mapaDeArte), para comparar con otro
 //            arte si el recuadro sigue cayendo en el mismo lugar
+//   medirEn: una caja del nombre: devuelve también `placaEn`, la placa pintada que
+//            hay debajo de ella (placa.js → medirPlaca), o null
 // Devuelve:
 //   { dataUrl, ext, wPx, hPx }  el arte que se guarda (el original si no se tocó)
 //   giro, vertical              cómo quedó girado ('izq' | 'der' | null)
 //   textBox, tipo, confianza, incluyeRecuadro   lo que encontró el buscador
+//   cajaBuscador, placa         la caja sin llenar la placa, y la placa medida (o null)
 //   notas: { girada, sangrado, rara }
 //   thumb, firma
-export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', vertical: verticalDado, sangrado: agregarSangrado = true, conMapa = false } = {}) {
+export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', vertical: verticalDado, sangrado: agregarSangrado = true, conMapa = false, medirEn = null } = {}) {
   const t = TAMANOS[key];
   if (!t) throw new Error(`tamaño desconocido: ${key}`);
   const img = await cargarImagen(dataUrl);
@@ -142,6 +146,9 @@ export async function prepararArte(dataUrl, key, { giro = 'auto', ext = 'png', v
     tipo: hallado.tipo,
     confianza: hallado.confianza,
     incluyeRecuadro: hallado.incluyeRecuadro,
+    cajaBuscador: hallado.cajaBuscador,
+    placa: hallado.placa,
+    placaEn: medirEn ? medirPlaca(trabajo.rgba, trabajo.W, trabajo.H, key, medirEn) : null,
     notas: { girada: g !== 0, sangrado, rara: forma.rara },
     thumb: miniatura(trabajo.canvas),
     firma: firmaDeArte(trabajo.rgba, trabajo.W, trabajo.H),

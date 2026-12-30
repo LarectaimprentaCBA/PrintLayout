@@ -1403,7 +1403,7 @@ async function main() {
     // Es la misma demasía con la que PrintLayout imprime: si un día cambia allá, tiene que cambiar acá.
     const fuenteDe = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', '..', rel), 'utf8');
     const numero = (rel, re) => Number((re.exec(fuenteDe(rel)) || [])[1]);
-    igual([numero('src/rotulos/arteEnElCorte.js', /^export const BLEED_MM = ([\d.]+);/m), numero('src/rotulos/detectarRecuadro.js', /^export const SANGRADO_MM = ([\d.]+);/m)], [pw.DEMASIA_MM, pw.DEMASIA_MM], 'y es la demasía con la que se imprime el arte (exportRotulos) y con la que se guarda (detectarRecuadro)');
+    igual([numero('src/rotulos/arteEnElCorte.js', /^export const BLEED_MM = ([\d.]+);/m), numero('src/rotulos/medidasRotulo.js', /^export const SANGRADO_MM = ([\d.]+);/m)], [pw.DEMASIA_MM, pw.DEMASIA_MM], 'y es la demasía con la que se imprime el arte (exportRotulos) y con la que se guarda (medidasRotulo)');
     ok(/centerCoverRect\(s\.wPx, s\.hPx, cutW \+ 2 \* BLEED_MM, cutH \+ 2 \* BLEED_MM\)/.test(fuenteDe('src/rotulos/exportRotulos.js')), 'el PDF pone TODO arte cubriendo el corte + esa demasía por lado (por eso vale para todos)');
     // Volver a publicar sin cambios no reescribe las filas.
     falso.limpiarRegistro();
@@ -1658,6 +1658,18 @@ async function main() {
     igual([fila('rot_a').grande.recuadro_obligatorio, fila('rot_b').grande.recuadro_obligatorio, fila('rot_b').chico.recuadro_obligatorio, r.archivosSubidos], [undefined, undefined, true, 0], 'va true sólo en el marcado, nunca junto con arte_incluye_recuadro, y no vuelve a subir archivos');
     delete b.sizes.chico.recuadroObligatorio; await publicar(cat);
     ok(JSON.stringify([...falso.tablas.modelos_rotulos.values()]) === antes, 'destildado: la fila queda como antes');
+
+    // Fondo que tapa la franja pintada (§16.6): va con las dos marcas, traiga o no el recuadro.
+    const c = { x: 4, y: 29, w: 50, h: 7, rotation: 0, r: 0.6 };
+    a.sizes.grande.recuadroCubre = { ...c, sobra: 1 }; a.sizes.grande.recuadroObligatorio = true;
+    b.sizes.chico.recuadroCubre = { x: 3, y: 1, w: 20, h: 4, rotation: 0 }; b.sizes.chico.recuadroObligatorio = true;
+    b.sizes.grande.recuadroCubre = { x: 'roto' };
+    r = await publicar(cat);
+    const ve = (id, k) => { const s = fila(id)[k]; return [s.recuadro_cubre, s.recuadro_obligatorio]; };
+    igual([ve('rot_a', 'grande'), ve('rot_b', 'chico'), ve('rot_b', 'grande'), r.archivosSubidos], [[c, true], [b.sizes.chico.recuadroCubre, true], [undefined, undefined], 0], 'recuadro_cubre va limpio y siempre con recuadro_obligatorio; uno roto no se manda; no vuelve a subir archivos');
+    for (const s of [a.sizes.grande, b.sizes.chico, b.sizes.grande]) { delete s.recuadroCubre; delete s.recuadroObligatorio; }
+    await publicar(cat);
+    ok(JSON.stringify([...falso.tablas.modelos_rotulos.values()]) === antes, 'sacado: la fila queda como antes');
   }
 
   for (const m of mundos) await m.falso.cerrar();

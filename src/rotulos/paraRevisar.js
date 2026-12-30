@@ -12,17 +12,19 @@
 //   visto      el operador ya lo miró (lo aceptó o lo corrigió)
 //   marcaCambiada   al medir el catálogo, a este tamaño se le puso una marca
 //              "el arte ya trae el recuadro" distinta a la del modelo
+//   fondoDudoso     el fondo que tapa la franja (§16.6) tapa dibujo o deja blanco a
+//              la vista: conviene mirarlo
 //
 // Sin React ni lienzo: se prueba con node.
 
-import { CLAVES_MARCA, esObligatorio, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
+import { CLAVES_MARCA, cubreDe, esObligatorio, esObligatorioSuelto, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
 
 const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
 
 // ¿Este tamaño está en la lista "Para revisar"?
 export function estaPendiente(d) {
   if (!d || d.visto) return false;
-  return d.confianza === 'baja' || d.tipo === 'nada' || d.tipo === 'cambio' || d.tipo === 'distinto' || !!d.marcaCambiada;
+  return d.confianza === 'baja' || d.tipo === 'nada' || d.tipo === 'cambio' || d.tipo === 'distinto' || !!d.marcaCambiada || !!d.fondoDudoso;
 }
 
 // Por qué está en la lista, en palabras. `incluye` = la marca de ese tamaño.
@@ -33,6 +35,7 @@ export function motivosDe(d, incluye) {
   else if (d.tipo === 'distinto') out.push('El recuadro guardado no coincide con lo que encuentra el buscador. Si lo acomodaste vos, está bien así.');
   else if (d.tipo === 'nada') out.push('No encontré lugar para el nombre: quedó en la franja de siempre.');
   else if (d.confianza === 'baja') out.push('El lugar que encontré para el nombre es chico.');
+  if (d.fondoDudoso) out.push('El fondo que tapa la franja del dibujo tapa una parte del dibujo o deja blanco a la vista: fijate cómo queda en otro color.');
   if (d.marcaCambiada) {
     out.push(incluye
       ? 'En este tamaño el arte sí trae el recuadro (el modelo decía que no): el programa ya no lo dibuja.'
@@ -161,7 +164,9 @@ export function anotarMedida(model, medidas) {
   const aMedir = conArte.filter((k) => !model.sizes[k].deteccion && medidas?.[k]);
   if (aMedir.length === 0) return null;
 
-  const suya = (k) => mismaCaja(model.sizes[k].textBox, medidas[k].textBox, TOLERANCIA_BUSCADOR);
+  // La que pone hoy, o la que ponían las versiones de antes (sin llenar la placa).
+  const suya = (k) => mismaCaja(model.sizes[k].textBox, medidas[k].textBox, TOLERANCIA_BUSCADOR)
+    || mismaCaja(model.sizes[k].textBox, medidas[k].cajaBuscador, TOLERANCIA_BUSCADOR);
   const todasMedidas = conArte.every((k) => medidas?.[k]);
   const sinMarcaPropia = conArte.every((k) => typeof model.sizes[k].arteIncluyeRecuadro !== 'boolean');
   const segun = todasMedidas ? marcasSegunBuscador(Object.fromEntries(conArte.map((k) => [k, medidas[k].tipo || 'nada']))) : null;
@@ -219,9 +224,13 @@ export function diferenciasConRespaldo(modelosDeHoy, modelosDelRespaldo) {
     for (const key of CLAVES_MARCA) {
       const a = viejo.sizes?.[key]; const b = m.sizes?.[key];
       if (!a?.textBox || !b?.textBox || !b.arteFile) continue;
-      const antes = { textBox: a.textBox, incluye: incluyeRecuadroDe(viejo, key), obligatorio: esObligatorio(viejo, key) };
-      const ahora = { textBox: b.textBox, incluye: incluyeRecuadroDe(m, key), obligatorio: esObligatorio(m, key) };
-      if (mismaCaja(antes.textBox, ahora.textBox) && antes.incluye === ahora.incluye && antes.obligatorio === ahora.obligatorio) continue;
+      const como = (mod, s) => {
+        const cubre = cubreDe(mod, key);
+        return { textBox: s.textBox, incluye: incluyeRecuadroDe(mod, key), obligatorio: esObligatorioSuelto(mod, key), ...(cubre ? { cubre } : {}) };
+      };
+      const antes = como(viejo, a); const ahora = como(m, b);
+      const mismoFondo = JSON.stringify(antes.cubre || null) === JSON.stringify(ahora.cubre || null);
+      if (mismaCaja(antes.textBox, ahora.textBox) && antes.incluye === ahora.incluye && antes.obligatorio === ahora.obligatorio && mismoFondo) continue;
       out.push({ id: m.id, nombre: m.nombre, nombreAntes: viejo.nombre, key, tamano: NOMBRE_TAMANO[key], antes, ahora, arteFile: b.arteFile, ext: b.ext || 'png' });
     }
   }
@@ -240,6 +249,7 @@ export function cambiosDesdeRespaldo(elegidos, modelosDeHoy = []) {
       textBox: e.antes.textBox,
       arteIncluyeRecuadro: !!e.antes.incluye,
       ...(!!e.antes.obligatorio !== !!e.ahora?.obligatorio ? { recuadroObligatorio: !!e.antes.obligatorio } : {}),
+      ...(JSON.stringify(e.antes.cubre || null) !== JSON.stringify(e.ahora?.cubre || null) ? { recuadroCubre: e.antes.cubre || null, recuadroObligatorio: !!e.antes.obligatorio } : {}),
       deteccion: { tipo: 'mano', confianza: 'alta', visto: true },
     };
   }

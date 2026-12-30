@@ -15,11 +15,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fai
 const cerca = (a, b, tol) => Math.abs(a - b) <= tol;
 const cajaCerca = (b, e, tol = 0.6) => cerca(b.x, e.x, tol) && cerca(b.y, e.y, tol) && cerca(b.x + b.w, e.x + e.w, tol) && cerca(b.y + b.h, e.y + e.h, tol);
 const ver = (b) => `(${b.x}, ${b.y}, ${b.w}×${b.h}, ${b.rotation}°)`;
-// La caja queda DENTRO del recuadro pintado `e`, con un aire parejo: el que el
-// programa le deja al nombre cuando dibuja él el recuadro (0,8 mm; menos en el
-// chico). Con el arte que ya trae el recuadro ese aire lo tiene que dar la caja.
-const conAire = (b, e, min = 0.3, max = 1.0) => [b.x - e.x, b.y - e.y, e.x + e.w - b.x - b.w, e.y + e.h - b.y - b.h]
-  .every((d) => d >= min - 1e-9 && d <= max + 1e-9);
+// La caja LLENA el recuadro pintado `e` (contrato §16.6): sólo el margen justo para que
+// la letra no toque el borde, 0,5 mm en las puntas del renglón y 0,15 arriba y abajo.
+// (Hasta la 0.1.255 se le dejaba 0,3 a 1 mm por lado y la letra salía muy chica.)
+const llena = (b, e, dx = 0.5, dy = 0.15) => [b.x - e.x - dx, e.x + e.w - b.x - b.w - dx, b.y - e.y - dy, e.y + e.h - b.y - b.h - dy]
+  .every((d) => Math.abs(d) <= 0.11);
 
 // ---- armado de imágenes de prueba (coordenadas en mm del CORTE) ----
 function azar(semilla) { let s = semilla >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
@@ -61,7 +61,7 @@ console.log('A. Recuadro blanco pintado sobre una foto (grande)');
   const r = buscar(img, 'grande');
   ok(r.tipo === 'recuadro' && r.confianza === 'alta', `lo reconoce como recuadro pintado, seguro (${r.tipo}/${r.confianza})`);
   ok(r.incluyeRecuadro === true, 'marca "el arte ya incluye el recuadro"');
-  ok(conAire(r.textBox, { x: 6, y: 26, w: 48, h: 10 }), `la caja es el recuadro, con un aire de 0,3 a 1 mm por lado ${ver(r.textBox)}`);
+  ok(llena(r.textBox, { x: 6, y: 26, w: 48, h: 10 }), `la caja es el recuadro entero, con el margen justo ${ver(r.textBox)}`);
 }
 
 console.log('B. Fondo liso con el dibujo a un costado (grande)');
@@ -99,8 +99,8 @@ console.log('E. Chico: dibujo a la izquierda + recuadro blanco');
   rect(img, 10, 1.5, 28, 4, [255, 255, 255]);
   const r = buscar(img, 'chico');
   ok(r.tipo === 'recuadro' && r.incluyeRecuadro, `recuadro pintado (${r.tipo})`);
-  ok(conAire(r.textBox, { x: 10, y: 1.5, w: 28, h: 4 }, 0.2, 0.8), `la caja es el recuadro, con menos aire porque es bajito ${ver(r.textBox)}`);
-  ok(r.textBox.h >= 2.6, `y le queda alto para la letra (${r.textBox.h} mm de 4)`);
+  ok(llena(r.textBox, { x: 10, y: 1.5, w: 28, h: 4 }), `la caja es el recuadro entero, también en uno bajito ${ver(r.textBox)}`);
+  ok(r.textBox.h >= 3.6, `y le queda alto para la letra (${r.textBox.h} mm de 4)`);
 }
 
 console.log('F. Mediano: el recuadro pintado está pegado al borde de abajo');
@@ -109,8 +109,8 @@ console.log('F. Mediano: el recuadro pintado está pegado al borde de abajo');
   rect(img, 4, 14.2, 32, 4.8, [255, 255, 255]); // llega a 19 mm de un rótulo de 20
   const r = buscar(img, 'intermedio');
   ok(r.tipo === 'recuadro', `igual lo toma (${r.tipo}/${r.confianza})`);
-  ok(r.textBox.y + r.textBox.h > 18.05 && r.textBox.y + r.textBox.h <= 18.81, `baja más que la zona segura (18 mm), sin pasar de 1,2 mm del corte ${ver(r.textBox)}`);
-  ok(r.textBox.h >= 3.2, `y usa casi todo el alto del recuadro (${r.textBox.h} mm de 4,8)`);
+  ok(r.textBox.y + r.textBox.h > 18.7 && r.textBox.y + r.textBox.h <= 19.2, `baja con el recuadro, sin pasar de 0,8 mm del corte ${ver(r.textBox)}`);
+  ok(r.textBox.h >= 4.4, `y usa casi todo el alto del recuadro (${r.textBox.h} mm de 4,8)`);
 }
 
 console.log('G. Recuadro de color pintado, sobre fondo blanco con un dibujo');
@@ -119,7 +119,7 @@ console.log('G. Recuadro de color pintado, sobre fondo blanco con un dibujo');
   rect(img, 26, 12, 30, 22, [236, 64, 150]);
   const r = buscar(img, 'grande');
   ok(r.tipo === 'recuadro' && r.incluyeRecuadro, `recuadro pintado (${r.tipo}/${r.confianza})`);
-  ok(conAire(r.textBox, { x: 26, y: 12, w: 30, h: 22 }), `la caja es el recuadro rosa ${ver(r.textBox)}`);
+  ok(llena(r.textBox, { x: 26, y: 12, w: 30, h: 22 }), `la caja es el recuadro rosa ${ver(r.textBox)}`);
 }
 
 console.log('H. Arte vertical (el rótulo se lee parado)');
@@ -139,7 +139,7 @@ console.log('H. Arte vertical (el rótulo se lee parado)');
   };
   const izq = buscar(girar(true), 'grande', { vertical: 'izq' });
   ok(izq.tipo === 'recuadro' && izq.textBox.rotation === -90, `girado a la izquierda: recuadro, caja a -90° (${izq.tipo}, ${izq.textBox.rotation}°)`);
-  ok(izq.textBox.w > 30 && izq.textBox.w < 31.5 && izq.textBox.h > 6 && izq.textBox.h < 7.5, `la caja mide como el recuadro menos el aire (${izq.textBox.w}×${izq.textBox.h} de 32×8)`);
+  ok(izq.textBox.w > 30.7 && izq.textBox.w < 31.5 && izq.textBox.h > 7.5 && izq.textBox.h < 8, `la caja mide como el recuadro menos el margen justo (${izq.textBox.w}×${izq.textBox.h} de 32×8)`);
   ok(cerca(izq.textBox.x + izq.textBox.w / 2, 52, 0.6) && cerca(izq.textBox.y + izq.textBox.h / 2, 20, 0.6), `y su centro cae donde quedó el recuadro ${ver(izq.textBox)}`);
   const der = buscar(girar(false), 'grande', { vertical: 'der' });
   ok(der.tipo === 'recuadro' && der.textBox.rotation === 90, `girado a la derecha: caja a 90° (${der.textBox.rotation}°)`);

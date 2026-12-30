@@ -28,11 +28,42 @@ export function dibujaRecuadro(model, key, noBox = false) {
 // para el nombre, donde el recuadro del programa va SIEMPRE, aunque se elija "sin
 // recuadro". El color sí se elige (blanco si no se dice).
 //   model.sizes[k].recuadroObligatorio = true   (si no está, no)
-// No puede estar junto con "el arte ya trae el recuadro": si aparecieran los dos,
-// manda esa.
+// No puede estar junto con "el arte ya trae el recuadro" (si aparecieran los dos,
+// manda esa), SALVO que el tamaño tenga `recuadroCubre` (abajo).
 export function esObligatorio(model, key) {
+  return !!cubreDe(model, key) || esObligatorioSuelto(model, key);
+}
+// La casilla "Fondo obligatorio" sola, sin contar el fondo que tapa la franja.
+export function esObligatorioSuelto(model, key) {
   return model?.sizes?.[key]?.recuadroObligatorio === true && !incluyeRecuadroDe(model, key);
 }
+
+// "Fondo que tapa la franja" POR TAMAÑO (contrato §16.6): el arte trae pintada una
+// franja blanca para el nombre y el programa dibuja siempre su fondo encima, entero,
+// para que en otro color no asome ese blanco. Es un rectángulo FIJO: no se ajusta al
+// nombre y puede meterse en el sangrado.
+//   model.sizes[k].recuadroCubre = { x, y, w, h, rotation, r? }   mm, relativo al corte
+// Lo que manda es este dato: esté o no "el arte ya trae el recuadro".
+const FUERA_DE_MEDIDA_MM = 80; // ningún rótulo mide más que esto
+export function limpiarCubre(c) {
+  if (!c || typeof c !== 'object') return null;
+  const n = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+  const [x, y, w, h] = [n(c.x), n(c.y), n(c.w), n(c.h)];
+  if (![x, y, w, h].every((v) => Number.isFinite(v) && Math.abs(v) <= FUERA_DE_MEDIDA_MM) || !(w > 0) || !(h > 0)) return null;
+  const rotation = Number.isFinite(n(c.rotation)) ? n(c.rotation) : 0;
+  const r = Math.min(n(c.r), w / 2, h / 2);
+  return { x, y, w, h, rotation, ...(r > 0 ? { r } : {}) };
+}
+export function cubreDe(model, key) { return limpiarCubre(model?.sizes?.[key]?.recuadroCubre); }
+
+// Los de una receta o de un modelo entero: sólo tamaños conocidos y rectángulos
+// válidos. → { grande?: {...}, ... } o null si no hay ninguno
+export function limpiarCubres(c) {
+  if (!c || typeof c !== 'object') return null;
+  const si = CLAVES_MARCA.map((k) => [k, limpiarCubre(c[k])]).filter(([, v]) => v);
+  return si.length ? Object.fromEntries(si) : null;
+}
+export function cubresDe(model) { return limpiarCubres(Object.fromEntries(CLAVES_MARCA.map((k) => [k, model?.sizes?.[k]?.recuadroCubre]))); }
 
 // Los marcados de un modelo, como van en la receta. → { grande?: true, ... } o null
 export function obligatoriosDe(model) {
@@ -47,8 +78,11 @@ export function limpiarObligatorios(r) {
 
 // Qué recuadro se dibuja en un tamaño. Manda la receta (`obligatorios`), no el
 // catálogo de hoy: un pedido viejo no cambia si después se marca el modelo.
-// → { drawBox, boxColor }
-export function recuadroQueVa(model, key, { noBox = false, boxColor, obligatorios = null } = {}) {
+// → { drawBox, boxColor, cubre? }
+//   cubre = el fondo es ese rectángulo fijo (§16.6), no el que abraza al nombre.
+export function recuadroQueVa(model, key, { noBox = false, boxColor, obligatorios = null, cubres = null } = {}) {
+  const cubre = limpiarCubre(cubres?.[key]);
+  if (cubre) return { drawBox: true, boxColor: boxColor || '#ffffff', cubre };
   if (obligatorios?.[key] === true) return { drawBox: true, boxColor: boxColor || '#ffffff' };
   return { drawBox: dibujaRecuadro(model, key, noBox), boxColor };
 }

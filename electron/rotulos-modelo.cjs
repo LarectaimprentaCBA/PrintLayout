@@ -9,7 +9,11 @@
 //   deteccion             lo que se sabe del recuadro: { tipo, confianza, visto }
 //                         (lo usa la vista "Para revisar")
 //   recuadroObligatorio   true = "fondo obligatorio": el recuadro va siempre
-//                         (contrato §16.5). Nunca junto con arteIncluyeRecuadro
+//                         (contrato §16.5). Junto con arteIncluyeRecuadro sólo si
+//                         el tamaño tiene recuadroCubre
+//   recuadroCubre         { x, y, w, h, rotation, r? } el fondo fijo que tapa la franja
+//                         pintada del arte (contrato §16.6). Lleva siempre
+//                         recuadroObligatorio
 //   arteHuella            la huella del archivo de arte (para saber, al volver a una
 //                         copia de la lista, si el dibujo es el mismo)
 
@@ -33,6 +37,7 @@ function limpiarDeteccion(d) {
     visto: !!d.visto,
   };
   if (d.marcaCambiada) out.marcaCambiada = true;
+  if (d.fondoDudoso) out.fondoDudoso = true;
   return out;
 }
 
@@ -43,6 +48,14 @@ function limpiarCaja(b) {
   const x = n(b.x); const y = n(b.y); const w = n(b.w); const h = n(b.h);
   if (x === null || y === null || w === null || h === null || !(w > 0) || !(h > 0)) return null;
   return { x, y, w, h, rotation: n(b.rotation) || 0 };
+}
+
+// El fondo que tapa la franja: una caja válida más el radio de las puntas, o null.
+function limpiarCubre(c) {
+  const b = limpiarCaja(c);
+  if (!b) return null;
+  const r = Math.min(Number(c.r), b.w / 2, b.h / 2);
+  return r > 0 ? { ...b, r } : b;
 }
 
 // Escribe los artes de un modelo en `dir` y devuelve sus tamaños para el índice.
@@ -95,7 +108,9 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
     if (!igual || !p || p.arteFile !== arteFile) entrada.arteHuella = huellaDe(bytes);
     else if (p.arteHuella) entrada.arteHuella = p.arteHuella;
     if (typeof s.arteIncluyeRecuadro === 'boolean') entrada.arteIncluyeRecuadro = s.arteIncluyeRecuadro;
-    if (s.recuadroObligatorio === true && s.arteIncluyeRecuadro !== true) entrada.recuadroObligatorio = true;
+    const cubre = limpiarCubre(s.recuadroCubre);
+    if (cubre || (s.recuadroObligatorio === true && s.arteIncluyeRecuadro !== true)) entrada.recuadroObligatorio = true;
+    if (cubre) entrada.recuadroCubre = cubre;
     const deteccion = limpiarDeteccion(s.deteccion);
     if (deteccion) entrada.deteccion = deteccion;
     savedSizes[key] = entrada;
@@ -113,7 +128,7 @@ async function escribirTamanos({ dir, sizes, previo = null, escribir, aBuffer })
 // Anota datos en tamaños de modelos SIN tocar los archivos de arte: la marca por
 // tamaño, lo que se sabe de la detección y el recuadro (al traerlo de un
 // respaldo). Un modelo o un tamaño que no existe se saltea.
-//   cambios: [{ id, arteIncluyeRecuadro?, sizes: { <tamaño>: { deteccion?, arteIncluyeRecuadro?, textBox? } } }]
+//   cambios: [{ id, arteIncluyeRecuadro?, sizes: { <tamaño>: { deteccion?, arteIncluyeRecuadro?, textBox?, recuadroObligatorio?, recuadroCubre? (null = sacarlo) } } }]
 // → { lista (nueva), tocados }
 function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
   const out = (lista || []).map((m) => m);
@@ -132,7 +147,16 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
         if (datos.recuadroObligatorio) s.recuadroObligatorio = true; else delete s.recuadroObligatorio;
         cambio = true; deFondo = true;
       }
-      if (s.arteIncluyeRecuadro === true) delete s.recuadroObligatorio; // no pueden ir juntas
+      // El fondo que tapa la franja: un rectángulo lo pone, null lo saca.
+      if (datos.recuadroCubre !== undefined) {
+        const cubre = limpiarCubre(datos.recuadroCubre);
+        if (JSON.stringify(cubre) !== JSON.stringify(s.recuadroCubre || null) && (cubre || datos.recuadroCubre === null)) {
+          if (cubre) s.recuadroCubre = cubre; else delete s.recuadroCubre;
+          cambio = true; deFondo = true;
+        }
+      }
+      if (s.recuadroCubre) s.recuadroObligatorio = true; // el que tapa la franja va siempre
+      else if (s.arteIncluyeRecuadro === true) delete s.recuadroObligatorio; // sin ese fondo no pueden ir juntas
       const caja = limpiarCaja(datos.textBox);
       if (caja) { s.textBox = caja; cambio = true; deFondo = true; }
       const deteccion = limpiarDeteccion(datos.deteccion);
@@ -212,4 +236,4 @@ async function artesConProblema(models, modelDir) {
   return out;
 }
 
-module.exports = { huellaDe, artesConProblema, TAMANOS, limpiarDeteccion, limpiarCaja, escribirTamanos, anotarEnLista };
+module.exports = { huellaDe, artesConProblema, TAMANOS, limpiarDeteccion, limpiarCaja, limpiarCubre, escribirTamanos, anotarEnLista };

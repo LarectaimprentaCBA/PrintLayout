@@ -164,8 +164,14 @@ function Tarjeta({ item, repetido, onAbrir, onIncluir, onListo, onElegir, onVolv
       </div>
       <div className="text-[10px] leading-snug text-ink-500">
         {textoDeMarcas(item)}
+        {CLAVES_TAMANO.some((k) => item.slots[k]?.cubre) && ` · Fondo que tapa la franja: ${CLAVES_TAMANO.filter((k) => item.slots[k]?.cubre).map((k) => NOMBRE_TAMANO[k]).join(' y ')}`}
         {CLAVES_TAMANO.some((k) => item.slots[k]?.obligatorio || item.obligatoriosQueQuedan?.[k]) && ` · Fondo obligatorio: ${CLAVES_TAMANO.filter((k) => item.slots[k]?.obligatorio || (!item.slots[k] && item.obligatoriosQueQuedan?.[k])).map((k) => NOMBRE_TAMANO[k]).join(' y ')}`}
       </div>
+      {CLAVES_TAMANO.some((k) => item.slots[k]?.sinFranja) && (
+        <div data-sin-franja={item.numero} className="text-[10px] leading-snug text-emerald-200">
+          Este dibujo ya no trae pintada la franja del nombre en el {CLAVES_TAMANO.filter((k) => item.slots[k]?.sinFranja).map((k) => NOMBRE_TAMANO[k]).join(' y ')}: ahí el recuadro lo dibuja el programa, como en los demás.
+        </div>
+      )}
       {estado === 'revisar' && motivos.length > 0 && (
         <div className="text-[10px] leading-snug text-amber-200">{motivos.join(' · ')}</div>
       )}

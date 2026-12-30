@@ -18,17 +18,11 @@
 // la app (corte + 1 mm de sangrado por lado), a PPM píxeles por mm, sobre blanco.
 // La caja que devuelve está en mm, relativa al CORTE, como la guarda el catálogo.
 
-export const SANGRADO_MM = 1;
-export const PPM = 10; // px por mm de la imagen de trabajo
-const Q = 2; // la búsqueda de rectángulos va a PPM / Q (celdas de 0,2 mm)
+import { CLAVES_TAMANO, PPM, SANGRADO_MM, TAMANOS } from './medidasRotulo.js';
+import { medirPlaca } from './placa.js';
 
-// Tamaños fijos del sistema (corte, en mm). Los mismos de RotulosManagerModal.
-export const TAMANOS = {
-  grande: { cutW: 60, cutH: 40, radius: 3.15 },
-  intermedio: { cutW: 40, cutH: 20, radius: 1.57 },
-  chico: { cutW: 40, cutH: 7, radius: 1.47 },
-};
-export const CLAVES_TAMANO = ['grande', 'intermedio', 'chico'];
+export { CLAVES_TAMANO, PPM, SANGRADO_MM, TAMANOS };
+const Q = 2; // la búsqueda de rectángulos va a PPM / Q (celdas de 0,2 mm)
 
 // Un recuadro YA PINTADO en el arte manda: el nombre va ahí aunque esté más
 // cerca del borde que la zona segura. Solo se le deja este margen al corte.
@@ -339,8 +333,19 @@ function aVertical(rgba, W, H, vertical) {
 // Busca el recuadro del nombre en la imagen de trabajo de un tamaño.
 // `vertical` ('izq' | 'der' | null): el arte era vertical y se giró para entrar
 // en el rótulo; el nombre se busca con el arte parado y la caja vuelve girada.
-// Devuelve { textBox:{x,y,w,h,rotation}, tipo, confianza, incluyeRecuadro }.
+// Devuelve { textBox:{x,y,w,h,rotation}, tipo, confianza, incluyeRecuadro, cajaBuscador, placa }.
+//   Si el arte trae la placa pintada, el lugar del nombre es la placa ENTERA (placa.js,
+//   contrato §16.6) y no el rectángulo que entró en la grilla del buscador, que queda
+//   más de medio milímetro adentro por lado (con eso la letra salía muy chica).
+//   cajaBuscador = la caja sin ese ajuste: la que ponían las versiones de antes.
+//   placa        = lo que midió medirPlaca, o null (cuando no hay placa).
 export function detectarRecuadro(rgba, W, H, key, { vertical = null } = {}) {
+  const r = buscarRecuadro(rgba, W, H, key, { vertical });
+  const placa = r.tipo === 'recuadro' ? medirPlaca(rgba, W, H, key, r.textBox) : null;
+  const llena = placa?.clase === 'placa' ? placa.textBox : null;
+  return { ...r, cajaBuscador: r.textBox, textBox: llena || r.textBox, placa };
+}
+function buscarRecuadro(rgba, W, H, key, { vertical }) {
   const t = TAMANOS[key];
   const [mx, my] = MARGEN[key];
   const minH = ALTO_MIN[key];

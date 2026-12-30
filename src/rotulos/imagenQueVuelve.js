@@ -1,3 +1,5 @@
+import { cubreSugerido } from './placa.js';
+
 // Poner (o volver a poner) la imagen de un tamaño en el editor de un modelo, sin perder
 // lo que ese tamaño ya tenía: el recuadro acomodado a mano, la marca "el arte ya trae el
 // recuadro" y "Fondo obligatorio". Sin React ni lienzo.
@@ -6,10 +8,11 @@ const NOMBRE = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
 const TOLERANCIA = 0.02; // 2 %: la misma imagen guardada en otra medida
 
 // Lo que queda de un tamaño cuyo archivo de imagen no se puede leer.
-export function tamanoSinImagen(s, { incluye, obligatorio, cajaPorDefecto }) {
+export function tamanoSinImagen(s, { incluye, obligatorio, cubre = null, cajaPorDefecto }) {
   return {
     wPx: s.wPx || null, hPx: s.hPx || null, ext: s.ext || 'png',
     textBox: s.textBox || cajaPorDefecto, incluye: !!incluye, obligatorio: !!obligatorio,
+    ...(cubre ? { cubre } : {}),
     deteccion: s.deteccion || null,
     guardado: s.textBox ? { textBox: s.textBox, incluye: !!incluye, wPx: s.wPx || null, hPx: s.hPx || null } : null,
   };
@@ -32,6 +35,8 @@ export function slotDeArte(p, original, previo) {
     hPx: p.hPx,
     textBox: previo?.textBox || p.textBox,
     incluye,
+    cubre: null,
+    cubreSug: cubreSugerido(p.placa), // el fondo que tapa la franja de ESTE dibujo (§16.6)
     thumb: p.thumb,
     tipo: p.tipo,
     confianza: p.confianza,
@@ -48,14 +53,24 @@ export function slotDeArte(p, original, previo) {
 // → { slot, aviso }
 export function ponerImagen({ key, antes, p, original, nombreNuevo }) {
   const slot = { ...(antes || {}), ...slotDeArte(p, original, antes), alterna: null };
+  // El fondo que tapaba la franja sigue sólo si el dibujo nuevo también la trae.
+  let sinFranja = '';
+  if (antes?.cubre) {
+    slot.cubre = cubreSugerido(p.placaEn);
+    if (!slot.cubre) {
+      slot.incluye = false; slot.incluyeTocada = true;
+      slot.detectado = { ...slot.detectado, incluye: false };
+      sinFranja = `La imagen nueva del ${NOMBRE[key]} ya no trae pintada la franja blanca: saqué el fondo que la tapaba y destildé «el arte ya trae el recuadro». El recuadro lo dibuja el programa, como en los demás.`;
+    }
+  }
   // Se compara con la guardada, no con otra que se haya probado recién.
   const igual = antes?.guardado ? mismaProporcion(antes.guardado, p) : true;
-  if (igual === true) return { slot, aviso: '' };
+  if (igual === true) return { slot, aviso: sinFranja };
   slot.alterna = { textBox: p.textBox, incluye: slot.incluye, nombre: nombreNuevo };
-  const queda = ['el recuadro del nombre', antes.incluye && '«el arte ya trae el recuadro»', antes.obligatorio && '«Fondo obligatorio»'].filter(Boolean);
+  const queda = ['el recuadro del nombre', antes.incluye && !sinFranja && '«el arte ya trae el recuadro»', antes.obligatorio && '«Fondo obligatorio»'].filter(Boolean);
   return {
     slot,
-    aviso: `La imagen nueva del ${NOMBRE[key]} ${igual === null ? 'no se pudo comparar con la de antes' : 'no tiene la misma proporción que la de antes'}. Dejé ${queda.length > 1 ? `${queda.slice(0, -1).join(', ')} y ${queda[queda.length - 1]}` : queda[0]} como ${queda.length > 1 ? 'estaban' : 'estaba'}: fijate si siguen cayendo bien. En línea verde punteada está el lugar que encuentra el programa.`,
+    aviso: `${sinFranja ? `${sinFranja} ` : ''}La imagen nueva del ${NOMBRE[key]} ${igual === null ? 'no se pudo comparar con la de antes' : 'no tiene la misma proporción que la de antes'}. Dejé ${queda.length > 1 ? `${queda.slice(0, -1).join(', ')} y ${queda[queda.length - 1]}` : queda[0]} como ${queda.length > 1 ? 'estaban' : 'estaba'}: fijate si siguen cayendo bien. En línea verde punteada está el lugar que encuentra el programa.`,
   };
 }
 

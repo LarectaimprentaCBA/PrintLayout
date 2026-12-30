@@ -10,7 +10,7 @@ import { anotarMedida, sinMedir } from './paraRevisar.js';
 
 // Cómo se lee un arte ya guardado: si su recuadro está girado un cuarto de
 // vuelta, es un arte vertical (el nombre va parado).
-function verticalDe(textBox) {
+export function verticalDe(textBox) {
   const rot = Math.round(textBox?.rotation || 0);
   return rot === -90 ? 'izq' : (rot === 90 ? 'der' : null);
 }
@@ -38,7 +38,7 @@ export async function medirCatalogo({ api, models, preparar, onProgreso, sigue =
         const r = await api.readImage({ modelId: m.id, arteFile: s.arteFile });
         if (!r?.ok) throw new Error(r?.error || 'no se pudo leer');
         const p = await preparar(r.dataUrl, key, { giro: 0, ext: s.ext || 'png', sangrado: false, vertical: verticalDe(s.textBox) });
-        medidas[key] = { textBox: p.textBox, tipo: p.tipo, confianza: p.confianza };
+        medidas[key] = { textBox: p.textBox, cajaBuscador: p.cajaBuscador, tipo: p.tipo, confianza: p.confianza };
       } catch (_) {
         out.sinLeer.push(`${m.id}/${key}`);
       }

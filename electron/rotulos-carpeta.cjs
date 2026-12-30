@@ -273,12 +273,13 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
       if (s.deteccion?.visto && !v.deteccion?.visto) vistos.push({ nombre: m.nombre, key });
       const obligatorio = v.recuadroObligatorio === true;
       if (s.recuadroObligatorio === true && !obligatorio) blancos.push({ nombre: m.nombre, key });
-      const { deteccion: _hoy, recuadroObligatorio: _blanco, ...resto } = s;
+      const { deteccion: _hoy, recuadroObligatorio: _blanco, recuadroCubre: _fondo, ...resto } = s;
       sizes[key] = {
         ...resto,
         textBox: v.textBox,
         arteIncluyeRecuadro: typeof v.arteIncluyeRecuadro === 'boolean' ? v.arteIncluyeRecuadro : !!viejo.arteIncluyeRecuadro,
         ...(obligatorio ? { recuadroObligatorio: true } : {}),
+        ...(v.recuadroCubre ? { recuadroCubre: v.recuadroCubre } : {}),
         ...(v.deteccion ? { deteccion: v.deteccion } : {}),
       };
     }
