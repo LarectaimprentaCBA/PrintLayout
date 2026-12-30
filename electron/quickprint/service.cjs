@@ -139,6 +139,9 @@ function createWindow(payload) {
       preload: path.join(__dirname, '..', 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      // Tapada o minimizada tiene que seguir preparando las fotos: si no, Chromium la
+      // frena a una cada 2 segundos, y al minuto casi la detiene.
+      backgroundThrottling: false,
     },
   });
   win.setMenuBarVisibility(false);

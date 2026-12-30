@@ -138,6 +138,9 @@ app.whenReady().then(async () => {
       String((r.photos || []).length));
     // Lo que VE la ventana (lo que llegó por get-files + los avisos de "llegaron más").
     // Esperamos a que termine de prepararlas y leemos el cartel "32 fotos".
+    // Minimizada, que es el peor caso: quien mandó a imprimir se fue a otra ventana.
+    // Sin backgroundThrottling: false quedaba en "Preparando fotos" varios minutos.
+    if (v[0]) v[0].minimize();
     let vistas = null;
     for (let i = 0; i < 60 && v[0]; i++) {
       vistas = await v[0].webContents.executeJavaScript(
