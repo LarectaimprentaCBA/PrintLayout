@@ -446,7 +446,7 @@ async function leerTodas(cfg, consulta, etiqueta) {
 // sale qué archivo ya está arriba (no se vuelve a subir), cuál dejó de usarse y
 // qué modelos están activos. Solo leen. Enteras, aunque pasen de 1.000 filas.
 function listModelosRotulos(cfg) {
-  return leerTodas(cfg, 'modelos_rotulos?select=id,nombre,sizes,activo&order=id.asc', 'modelos_rotulos list');
+  return leerTodas(cfg, 'modelos_rotulos?select=id,numero,nombre,sizes,activo&order=id.asc', 'modelos_rotulos list');
 }
 function listTipografiasRotulos(cfg) {
   return leerTodas(cfg, 'tipografias_rotulos?select=id,familia,ext,archivo_url,activo&order=id.asc', 'tipografias_rotulos list');
@@ -472,7 +472,7 @@ async function cambiarDireccionRotulo(cfg, tabla, id, campos) {
 // lista del principio pudo quedar vieja si otra PC publicó mientras tanto.
 async function getModeloRotulo(cfg, id) {
   const filas = await leerFilas(
-    cfg, `modelos_rotulos?id=eq.${encodeURIComponent(id)}&select=id,nombre,sizes,activo`, 'modelos_rotulos get',
+    cfg, `modelos_rotulos?id=eq.${encodeURIComponent(id)}&select=id,numero,nombre,sizes,activo`, 'modelos_rotulos get',
   );
   return filas[0] || null;
 }
@@ -505,10 +505,12 @@ const COLUMNAS_SELLOS = {
   tipografias_sellos: 'id,familia,archivo_url,activo,orden',
   sugeridos_sellos: 'id,nombre,aparato,orientacion,tipografia_id,mayusculas,datos,dibujo_id,activo,orden',
 };
-// Entera, aunque pase de 1.000 filas. Solo lee.
-function listSellos(cfg, tabla) {
+// La que se agrega después (contrato §16.8): hasta que esté, se lee y se escribe sin ella.
+const COLUMNAS_NUEVAS_SELLOS = { dibujos_sellos: ['palabras'] };
+// Entera, aunque pase de 1.000 filas. Solo lee. `mas` = columnas nuevas que ya están.
+function listSellos(cfg, tabla, mas = []) {
   if (!COLUMNAS_SELLOS[tabla]) throw new Error(`tabla de sellos desconocida: ${tabla}`);
-  return leerTodas(cfg, `${tabla}?select=${COLUMNAS_SELLOS[tabla]}&order=id.asc`, `${tabla} list`);
+  return leerTodas(cfg, `${tabla}?select=${[COLUMNAS_SELLOS[tabla], ...mas].join()}&order=id.asc`, `${tabla} list`);
 }
 // Escribe filas ENTERAS en un solo pedido: o entran todas o ninguna.
 async function upsertSellos(cfg, tabla, rows) {
@@ -516,7 +518,9 @@ async function upsertSellos(cfg, tabla, rows) {
   const columnas = (COLUMNAS_SELLOS[tabla] || '').split(',').sort().join();
   if (!columnas) throw new Error(`tabla de sellos desconocida: ${tabla}`);
   if (!rows.length) return true;
-  if (rows.some((r) => Object.keys(r).sort().join() !== columnas)) throw new Error(`${tabla}: una fila llegó incompleta, no se escribió nada`);
+  const nuevas = (COLUMNAS_NUEVAS_SELLOS[tabla] || []).filter((c) => c in rows[0]);
+  const esperadas = [...columnas.split(','), ...nuevas].sort().join();
+  if (rows.some((r) => Object.keys(r).sort().join() !== esperadas)) throw new Error(`${tabla}: una fila llegó incompleta, no se escribió nada`);
   const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}`, {
     method: 'POST',
     headers: { ...authHeaders(cfg), 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
@@ -871,6 +875,21 @@ async function hayColumnaTomado(cfg, tabla) {
   throw new Error(`REST columnas (${tabla}) ${res.status}${body ? `: ${body.slice(0, 300)}` : ''}`);
 }
 
+// De esas columnas, cuáles tiene la tabla. Solo LEE (limit=0). Si no se puede saber, lanza.
+async function columnasQueHay(cfg, tabla, columnas) {
+  assertCfg(cfg);
+  const hay = await Promise.all(columnas.map(async (c) => {
+    if (!/^[a-z0-9_]+$/.test(c)) throw new Error(`columna rara: ${c}`);
+    const res = await fetchConTiempo(`${cfg.supabaseUrl}/rest/v1/${tabla}?select=${c}&limit=0`, { method: 'GET', headers: { ...authHeaders(cfg), Accept: 'application/json' } });
+    if (res.ok) return true;
+    let body = '';
+    try { body = await res.text(); } catch (_) { /* ignore */ }
+    if (res.status === 400 && /"42703"|PGRST204/.test(body)) return false;
+    throw new Error(`REST columnas (${tabla}) ${res.status}${body ? `: ${body.slice(0, 300)}` : ''}`);
+  }));
+  return columnas.filter((_, i) => hay[i]);
+}
+
 // Toma el pedido para esta PC: PATCH filtrado que solo cambia la fila si sigue
 // sin procesar Y (nadie la tiene, la tiene esta misma PC, o la toma venció).
 // Devuelve true si la fila quedó tomada por esta PC (la respuesta trae la fila),
@@ -946,6 +965,7 @@ module.exports = {
   apagarTipografiaRotulo,
   listRotulosSinArmar,
   listSellos,
+  columnasQueHay,
   upsertSellos,
   listarBucket,
   cambiarDireccionRotulo,

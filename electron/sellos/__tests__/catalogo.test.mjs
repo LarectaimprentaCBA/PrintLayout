@@ -136,6 +136,15 @@ try {
   }
 
   console.log('D. Los del fabricante');
+  {
+    const reglas = await createRequire(import.meta.url)('../../nombres-csv.cjs').cargarReglas();
+    const c2 = crearCatalogo(path.join(dir, 'nombres')); c2.aplicar({ entradas: ['Q01', 'Q02'].map((codigo) => ({ codigo, origen: codigo, ...prepararDibujo(svg(rect(0, 0, 50, 50))) })) });
+    let n = c2.nombrar([{ id: 'dib_q01', antes: { nombre: '', categoria: '', palabras: '' }, despues: { nombre: ' Huellas  de perro', categoria: 'Animales', palabras: 'Perro; huella,perro' } }, { id: 'dib_q02', antes: { nombre: 'Otro' }, despues: { nombre: 'X' } }, { id: 'no', despues: { nombre: 'X' } }], reglas);
+    const [d1b, d2b] = c2.listar();
+    ok(n.tocados === 1 && n.vencidos.join() === 'Q02' && d1b.nombre === 'Huellas de perro' && d1b.palabras === 'perro, huella' && d2b.nombre === 'Q02', 'nombres de una lista: limpios, y el que cambió otra PC no se toca');
+    n = c2.nombrar([{ id: 'dib_q01', despues: { nombre: '' } }], reglas);
+    ok(n.tocados === 1 && c2.listar()[0].nombre === 'Q01' && c2.listar()[0].categoria === 'Animales', 'borrar el nombre a mano vuelve al código');
+  }
   const real = path.join(os.homedir(), 'Desktop', 'Sellos-SVG', 'Sellos SVG');
   if (fs.existsSync(real)) {
     const otro = crearCatalogo(path.join(dir, 'real')); const t0 = Date.now(); const L = otro.leerCarpeta(real); const E = L.map(entrada);

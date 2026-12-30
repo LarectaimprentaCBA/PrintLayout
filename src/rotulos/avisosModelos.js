@@ -116,11 +116,14 @@ const SI_VUELVEN = 'En la web no se borran los archivos. Si después las volvés
 export function avisoListaDeCopia(comparar) {
   const l = comparar?.listasDeCopia || [];
   if (!l.length) return '';
-  return [
-    `La lista de ${l.join(' y la de ')} de esta PC está dañada y se leyó la copia anterior: puede faltarle lo último que cargaste.`,
-    `Por eso no se ofrece apagar ${l.join(' ni ')} en la web, aunque parezca que esta PC ya no los tiene.`,
-    'Antes de publicar conviene fijarse que esté todo. ¿Publicar igual, sin apagar nada de eso?',
-  ].join('\n\n');
+  return `No se publicó nada: la lista de ${l.join(' y la de ')} está dañada y se está viendo la copia anterior. Primero revisala y confirmala en el cartel rojo de arriba, o volvé a un respaldo.`;
+}
+// El cartel rojo de la ventana, mientras nadie la revise.
+export function cartelListaDeCopia(deCopia) {
+  const l = deCopia || [];
+  if (!l.length) return '';
+  const una = l.length === 1;
+  return `${una ? `La lista de ${l[0]} está dañada` : `Las listas de ${l.join(' y ')} están dañadas`} y se ve la copia anterior: puede faltar lo último que se cambió. Hasta que la revises no se puede cambiar ni publicar. Si está bien, confirmala; si no, volvé a un respaldo.`;
 }
 
 // Lo mismo con las TIPOGRAFÍAS que la web ofrece y esta PC ya no tiene.

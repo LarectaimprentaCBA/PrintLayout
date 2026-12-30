@@ -36,8 +36,11 @@ async function deATandas(lista, fn) {
 }
 
 async function leerWeb(supabase, cfg) {
-  const filas = await Promise.all(TIPOS.map((t) => supabase.listSellos(cfg, TABLA[t])));
-  return Object.fromEntries(TIPOS.map((t, i) => [t, new Map(filas[i].map((f) => [String(f.id), f]))]));
+  // Las palabras de búsqueda (contrato §16.8) van sólo si la tabla ya tiene esa columna.
+  const mas = await supabase.columnasQueHay(cfg, TABLA.dibujos, ['palabras']);
+  const filas = await Promise.all(TIPOS.map((t) => supabase.listSellos(cfg, TABLA[t], t === 'dibujos' ? mas : [])));
+  if (mas.length) for (const f of filas[TIPOS.indexOf('dibujos')]) f.palabras ??= '';
+  return Object.fromEntries(TIPOS.map((t, i) => [t, Object.assign(new Map(filas[i].map((f) => [String(f.id), f])), t === 'dibujos' ? { conPalabras: mas.length > 0 } : {})]));
 }
 
 const nombreDe = (tipo, f) => String((tipo === 'tipografias' ? f.familia : tipo === 'dibujos' && f.nombre && f.nombre !== f.codigo ? `${f.codigo} ${f.nombre}` : f.nombre || f.codigo) || f.id);
@@ -104,7 +107,7 @@ function planear({ local, web, urlDe, apagar = null }) {
       const url = urlDe(archivo.bucket, archivo.ruta);
       const orden = Math.round(Number(x.orden) || 0);
       poner(tipo, tipo === 'dibujos'
-        ? { id: x.id, codigo: x.codigo, nombre: x.nombre || x.codigo, categoria: x.categoria || '', svg_url: url, ancho: x.ancho, alto: x.alto, activo: true, orden }
+        ? { id: x.id, codigo: x.codigo, nombre: x.nombre || x.codigo, categoria: x.categoria || '', ...(web.dibujos.conPalabras ? { palabras: x.palabras || '' } : {}), svg_url: url, ancho: x.ancho, alto: x.alto, activo: true, orden }
         : { id: x.id, familia: x.familia, archivo_url: url, activo: true, orden });
     }
     // Una lista vacía en esta PC no apaga nada (un catálogo que no cargó).
@@ -150,12 +153,14 @@ function planear({ local, web, urlDe, apagar = null }) {
     if (mal) apaga('sugeridos', w, mal);
     else if (local.sugeridos.length > 0 && confirmado('sugeridos', id)) apaga('sugeridos', w, 'ajeno');
   }
+  plan.sinPalabras = !web.dibujos.conPalabras && local.dibujos.some(({ x }) => x.activo !== false && x.palabras);
   plan.sinTipografias = quedaActivo.tipografias.size === 0;
   // Apagar muchos ajenos de una vez se confirma aparte (como los modelos de rótulos).
   plan.muchos = TIPOS.some((t) => W.sonMuchos(plan.ajenos.filter((a) => a.tipo === t).length, [...web[t].values()].filter((f) => f.activo !== false).length));
   return plan;
 }
 
+const SIN_PALABRAS = 'La web todavía no tiene lugar para las palabras de búsqueda de los dibujos: se publica todo lo demás.';
 const SIN_TIPOGRAFIAS = 'La web quedaría sin ninguna tipografía de sellos: no se publicó nada. Prendé al menos una.';
 const urlCon = (supabase, cfg) => (bucket, ruta) => supabase.publicObjectUrl(cfg, bucket, ruta);
 
@@ -176,6 +181,7 @@ async function compararSellos({ supabase, cfg, catalogo }) {
     deCopia: datos.local.deCopia, soloCortos, nombreComun: datos.local.nombreComun,
     nuevos: p.nuevos, cambian: p.cambian, prenden: p.prenden, arrastran, iguales: p.iguales, apagan: p.apagan, ajenos: p.ajenos.filter((a) => !seVan.has(clave(a))), muchos: p.muchos,
     noSePublican: p.noSePublican, faltan: p.faltan, sinTipografias: p.sinTipografias,
+    ...(p.sinPalabras ? { sinPalabras: SIN_PALABRAS } : {}),
   };
 }
 
@@ -265,6 +271,7 @@ async function publicarSellos({ supabase, cfg, catalogo, anotador = W.crearAnota
     if (a.subido) res.archivosSubidos += 1; else res.archivosSinCambios += 1;
     if (!a.cacheLargo) res.avisos.push(`${a.nombre}: la web lo devuelve sin caché largo (${a.cacheControl || 'sin cabecera'})`);
   }
+  if (plan.sinPalabras) res.avisos.push(`${SIN_PALABRAS} Cuando esté, publicá de nuevo.`);
   const apagadosIds = new Set(plan.apagan.map((a) => `${a.tipo}/${a.id}`));
   return {
     ...res, publicado: true, nuevos: plan.nuevos, cambian: plan.cambian, prenden: plan.prenden, iguales: plan.iguales, apagados: plan.apagan,

@@ -23,6 +23,7 @@
 
 import { planchaCeldas, existePlancha } from './planchas.js';
 import { incluyeRecuadroDe, recuadroQueVa } from './marcaRecuadro.js';
+import { textoDe, tienePropio } from './textoPorTamano.js';
 import { leerCmap, caracteresFaltantes, describirCaracter } from '../vendor/tarjetas-motor/pdf/glifos.js';
 
 export const fallo = (code, message) => Object.assign(new Error(message), { code });
@@ -112,13 +113,22 @@ export async function loadRotulosInputs(spec, { estricto = false, api: apiIn } =
   }
   const usedSizes = planchaUsedSizes(spec.planchaId);
   const family = await ensureFamily(api, spec.fontId);
-  if (estricto && !family && String(spec.text ?? '').trim().length > 0) {
+  // Los textos distintos que lleva la plancha: el general (si algún tamaño lo usa) y los
+  // propios de un tamaño (§16.7).
+  const textos = [];
+  for (const size of usedSizes) {
+    const t = String(textoDe(spec.text, spec.nombrePorTamano, size) ?? '');
+    if (t.trim() && !textos.some((x) => x.t === t)) textos.push({ t, size: tienePropio(spec.nombrePorTamano, size) ? size : null });
+  }
+  if (estricto && !family && textos.length) {
     throw fallo('FUENTE', `No se pudo cargar la tipografía del pedido (${spec.fontId || 'sin tipografía'}) en esta PC: el nombre saldría sin letra.`);
   }
-  if (estricto && family && String(spec.text ?? '').trim().length > 0) {
-    const faltan = await caracteresSinLetra(api, spec.fontId, spec.text);
-    if (faltan && faltan.length) {
-      throw fallo('CARACTER_FALTA', `La tipografía del pedido (${spec.fontId}) no tiene ${faltan.map(describirCaracter).join(', ')}: el nombre «${spec.text}» saldría con otra letra. Corregí el nombre o la tipografía en la web.`);
+  if (estricto && family) {
+    for (const { t, size } of textos) {
+      const faltan = await caracteresSinLetra(api, spec.fontId, t);
+      if (faltan && faltan.length) {
+        throw fallo('CARACTER_FALTA', `La tipografía del pedido (${spec.fontId}) no tiene ${faltan.map(describirCaracter).join(', ')}: el nombre «${t}»${size ? ` (el texto propio del tamaño ${size === 'intermedio' ? 'mediano' : size})` : ''} saldría con otra letra. Corregí el nombre o la tipografía en la web.`);
+      }
     }
   }
 

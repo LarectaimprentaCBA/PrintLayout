@@ -13,6 +13,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { leerJson } = require('./json-safe.cjs');
+const { nombresDe, ponerNombre } = require('./rotulos-modelo.cjs');
 
 const TAMANOS = {
   grande: 'grande',
@@ -143,13 +145,14 @@ function respaldarModelos(rotulosDir, ahora = new Date()) {
 // que cambia cómo se imprime (un recuadro traído de un respaldo, la marca por
 // tamaño): <catálogo>/respaldos/indice-<fecha>-<hora>.json. → ruta, o null si
 // no había índice.
-function respaldarIndice(rotulosDir, ahora = new Date()) {
+// `tipo` = 'nombres' cuando es antes de importar nombres y categorías.
+function respaldarIndice(rotulosDir, ahora = new Date(), tipo = 'indice') {
   const indice = path.join(rotulosDir, 'models-index.json');
   if (!fs.existsSync(indice)) return null;
   const dir = path.join(rotulosDir, 'respaldos');
   fs.mkdirSync(dir, { recursive: true });
-  let destino = path.join(dir, `indice-${sello(ahora)}.json`);
-  for (let i = 2; fs.existsSync(destino); i++) destino = path.join(dir, `indice-${sello(ahora)}-${i}.json`);
+  let destino = path.join(dir, `${tipo}-${sello(ahora)}.json`);
+  for (let i = 2; fs.existsSync(destino); i++) destino = path.join(dir, `${tipo}-${sello(ahora)}-${i}.json`);
   fs.copyFileSync(indice, destino);
   if (!fs.readFileSync(indice).equals(fs.readFileSync(destino))) throw new Error('la copia del índice no quedó igual al original');
   return destino;
@@ -160,8 +163,11 @@ const FORMA_RESPALDO = /^modelos-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-
 
 // Las copias SOLO de la lista (respaldarIndice): se guardan antes de que el
 // programa anote algo que cambia cómo se imprime.
-const FORMA_COPIA_LISTA = /^indice-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.json$/;
+// Las que empiezan con "nombres" son de antes de importar nombres y categorías: de
+// ésas vuelven sólo los nombres, las categorías y las palabras (restaurarNombres).
+const FORMA_COPIA_LISTA = /^(?:indice|nombres)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.json$/;
 const esCopiaDeLista = (nombre) => FORMA_COPIA_LISTA.test(String(nombre || ''));
+const esCopiaDeNombres = (nombre) => esCopiaDeLista(nombre) && /^nombres-/.test(String(nombre));
 
 // La carpeta de un respaldo, comprobando que el nombre sea de un respaldo y que
 // esté adentro de <catálogo>/respaldos (la pantalla no puede pedir otra carpeta).
@@ -208,7 +214,7 @@ function listarRespaldos(rotulosDir) {
     const m = FORMA_COPIA_LISTA.exec(nombre);
     let modelos = null;
     try { modelos = leerCopiaDeLista(path.join(base, nombre)).length; } catch (_) { modelos = null; }
-    out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos, soloLista: true });
+    out.push({ nombre, fecha: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`, modelos, soloLista: true, ...(esCopiaDeNombres(nombre) ? { soloNombres: true } : {}) });
   }
   for (const nombre of nombres) {
     const m = FORMA_RESPALDO.exec(nombre);
@@ -228,6 +234,36 @@ function leerRespaldo(rotulosDir, nombre) {
   return leerIndiceDeRespaldo(carpetaDeRespaldo(rotulosDir, nombre));
 }
 
+// La lista de hoy, para volver a una copia sobre ella. Si está dañada vale la anterior: de
+// ahí se sale justamente volviendo a un respaldo.
+function leerListaDeHoy(rotulosDir) {
+  const r = leerJson(path.join(rotulosDir, 'models-index.json'), { validar: Array.isArray, etiqueta: 'rotulos-respaldos' });
+  if (!r.datos) throw new Error(`No se pudo leer la lista de modelos de hoy (${rotulosDir}): no se cambió nada.`);
+  return r.datos;
+}
+
+// Volver los nombres, las categorías y las palabras a como estaban antes de importarlos.
+// No toca nada más, ni los modelos que no estaban en esa copia.
+// → { modelos (los que cambiaron), copiaDeHoy, soloNombres: true }
+function restaurarNombres(rotulosDir, nombre, { escribirIndice, ahora = new Date(), simular = false } = {}) {
+  if (!esCopiaDeNombres(nombre)) throw new Error('Esa no es una copia de los nombres.');
+  const deAntes = new Map(leerRespaldo(rotulosDir, nombre).filter((m) => m && m.id).map((m) => [m.id, m]));
+  let modelos = 0;
+  const nueva = leerListaDeHoy(rotulosDir).map((m) => {
+    const v = deAntes.get(m?.id);
+    if (!v || JSON.stringify(nombresDe(v)) === JSON.stringify(nombresDe(m))) return m;
+    const n = { ...m };
+    for (const [campo, valor] of Object.entries(nombresDe(v))) ponerNombre(n, campo, valor);
+    modelos += 1;
+    return n;
+  });
+  const res = { modelos, soloNombres: true };
+  if (simular) return { ...res, copiaDeHoy: null };
+  const copiaDeHoy = respaldarIndice(rotulosDir, ahora, 'nombres'); // tira error si no se pudo → no se sigue
+  if (modelos > 0) escribirIndice(nueva);
+  return { ...res, copiaDeHoy };
+}
+
 // Volver a poner una copia de la lista. No tiene los dibujos: vuelven el recuadro
 // del nombre, la marca "el arte ya trae el recuadro" y lo anotado en "Para
 // revisar" de los modelos que siguen estando. No agrega ni quita modelos, ni
@@ -243,7 +279,7 @@ function restaurarCopiaDeLista(rotulosDir, nombre, { escribirIndice, ahora = new
   if (!esCopiaDeLista(nombre)) throw new Error('Esa no es una copia de la lista de modelos.');
   const deAntes = new Map(leerRespaldo(rotulosDir, nombre).filter((m) => m && m.id).map((m) => [m.id, m]));
   if (deAntes.size === 0) throw new Error('Esa copia no tiene ningún modelo: no hay nada para volver a poner.');
-  const hoy = leerCopiaDeLista(path.join(rotulosDir, 'models-index.json'));
+  const hoy = leerListaDeHoy(rotulosDir);
   const f = FORMA_COPIA_LISTA.exec(nombre);
   const finDeLaCopia = new Date(+f[1], f[2] - 1, +f[3], +f[4], +f[5], +f[6]).getTime() + 1000;
   // ¿El dibujo es el mismo que cuando se hizo la copia? Con huella se sabe. Las copias de
@@ -319,6 +355,16 @@ function restaurarRespaldo(rotulosDir, nombre, { escribirIndice, ahora = new Dat
     }
   }
 
+  // Los nombres y las categorías cargados después de ese respaldo no se pierden.
+  let hoy = [];
+  try { hoy = leerListaDeHoy(rotulosDir); } catch (_) { /* no hay nada para conservar */ }
+  const nombresDeHoy = new Map(hoy.map((m) => [m?.id, nombresDe(m)]));
+  const conNombres = (m) => {
+    if (Object.values(nombresDe(m)).some(Boolean)) return m;
+    const n = { ...m };
+    for (const [campo, valor] of Object.entries(nombresDeHoy.get(m.id) || {})) ponerNombre(n, campo, valor);
+    return n;
+  };
   const copia = respaldarModelos(rotulosDir, ahora); // tira error si no se pudo → no se sigue
   try {
     fs.mkdirSync(modelsDir, { recursive: true });
@@ -338,7 +384,7 @@ function restaurarRespaldo(rotulosDir, nombre, { escribirIndice, ahora = new Dat
       for (const f of fs.readdirSync(hasta)) {
         if (!suyos.has(f)) { try { fs.rmSync(path.join(hasta, f), { recursive: true, force: true }); } catch (_) { /* queda un archivo de más: no molesta */ } }
       }
-      nueva.push({ ...m, sizes });
+      nueva.push(conNombres({ ...m, sizes }));
     }
     escribirIndice(nueva);
     // Las carpetas de los modelos que ya no están.
@@ -370,6 +416,8 @@ function ordenarPorIds(lista, ids) {
 }
 
 module.exports = {
+  esCopiaDeNombres,
+  restaurarNombres,
   leerNombre,
   listarCarpeta,
   rutasListadas,

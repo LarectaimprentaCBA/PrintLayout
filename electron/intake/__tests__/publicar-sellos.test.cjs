@@ -182,6 +182,18 @@ let motor;
   e.web.cuando({ metodo: 'GET', ruta: /rest\/v1\/sugeridos_sellos/, saltear: 1 }, () => { e.web.ponerFila('sugeridos_sellos', { ...e.T('sugeridos')[0], id: 'otra', nombre: 'De otra PC' }); });
   r = await e.publicar(); ok(r.publicado && e.activos('sugeridos').includes('otra') && r.ajenosActivos.length === 1 && e.T('dibujos')[0].nombre === 'Huellas', 'lo que publicó otra PC mientras tanto no se pisa y se informa'); await e.fin();
 
+  console.log('G. Palabras de búsqueda');
+  const reglas = await require('../../nombres-csv.cjs').cargarReglas();
+  e = await escena(); e.catalogo.nombrar([{ id: 'dib_q01', despues: { nombre: 'Huellas', categoria: 'Animales', palabras: 'Perro,GATO' } }], reglas);
+  c = await e.comparar(); r = await e.publicar();
+  ok(/palabras de búsqueda/.test(c.sinPalabras) && r.publicado && r.avisos.some((a) => /palabras de búsqueda/.test(a)) && !('palabras' in e.T('dibujos')[0]) && e.T('dibujos')[0].categoria === 'Animales', 'sin la columna: publica lo demás, lo dice y no falla');
+  e.web.estado.sinColumna = {}; for (const f of e.T('dibujos')) e.web.ponerFila('dibujos_sellos', { ...f, palabras: null });
+  c = await e.comparar(); r = await e.publicar();
+  ok(!c.sinPalabras && r.publicado && !r.avisos.length && r.cambian.length === 1 && e.T('dibujos')[0].palabras === 'perro, gato', 'con la columna: van, y sólo se escribe el que tiene');
+  e.catalogo.nombrar([{ id: 'dib_q01', despues: { palabras: 'perro' } }], reglas); const foto2 = e.foto();
+  e.web.fallar({ metodo: 'POST', ruta: /rest\/v1\/dibujos_sellos/ }); r = await e.publicar();
+  ok(!r.publicado && !r.aMedias && e.foto() === foto2, 'si falla la escritura, vuelve como estaba también con las palabras'); await e.fin();
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`\n${oks} OK, ${fallas} fallas`);
   process.exit(fallas ? 1 : 0);

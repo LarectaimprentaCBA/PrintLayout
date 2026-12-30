@@ -22,12 +22,19 @@ import { medirCatalogo, cambiosVigentes } from '../rotulos/medirCatalogo.js';
 import RotulosCargaCarpeta from './RotulosCargaCarpeta.jsx';
 import { RotulosParaRevisar, RotulosRespaldos, fechaDeRespaldo } from './RotulosRevisar.jsx';
 import { resumenPublicacion } from '../rotulos/resumenPublicacion.js';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, decidirApagar } from '../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, cartelListaDeCopia, decidirApagar } from '../rotulos/avisosModelos.js';
 import { ponerImagen, preguntaPorLosSinImagen, slotDeArte, tamanoSinImagen } from '../rotulos/imagenQueVuelve.js';
 import { cubreEnElArte, cubreSugerido } from '../rotulos/placa.js';
-import { calcularLlenado, candidatos, cambiosDeLlenado } from '../rotulos/llenarFranja.js';
+import { calcularLlenado, candidatos, cambiosDeLlenado, vieneTildada } from '../rotulos/llenarFranja.js';
 import FondoFijoEditor from './FondoFijoEditor.jsx';
 import RotulosLlenarFranja, { claveDe } from './RotulosLlenarFranja.jsx';
+import NombresImportar from './NombresImportar.jsx';
+import { TextoEditable } from './SellosPiezas.jsx';
+import { avisosDelPlan, coincide, leerNombresCsv, limpiarCampo, planDeNombres } from '../lib/nombresCsv.js';
+
+const MODELO = { uno: 'modelo', varios: 'modelos' };
+// Lo que ve y busca el cliente de un modelo (el nombre va en `titulo`: `nombre` es el número).
+const nombresDe = (m) => ({ nombre: m.titulo || '', categoria: m.categoria || '', palabras: m.palabras || '' });
 
 // Marcas cambiadas solas que ya se avisaron en esta PC ("id/tamaño").
 const MARCAS_AVISADAS_KEY = 'rotulos.marcasAvisadas';
@@ -555,6 +562,9 @@ export default function RotulosManagerModal({ open, onClose }) {
   // "Deshacer" guarda UNA copia de la lista por vez que se entra a "Para revisar".
   const copiaDeLaTanda = useRef(false);
   const [marcasAvisadas, setMarcasAvisadas] = useState(leerMarcasAvisadas);
+  const [listas, setListas] = useState({ deCopia: [], problemas: [] }); // cómo están las listas en disco
+  const [importar, setImportar] = useState(null); // { archivo, plan, avisos }
+  const [buscar, setBuscar] = useState('');
   const [respaldos, setRespaldos] = useState(null); // [{ nombre, fecha, modelos, soloLista? }]
   const [traer, setTraer] = useState(null); // { respaldo, difs, elegidos:["id/tamaño"] }
   const abiertoRef = useRef(false);
@@ -564,9 +574,18 @@ export default function RotulosManagerModal({ open, onClose }) {
 
   const refresh = useCallback(async () => {
     if (!api) return;
-    const [f, m] = await Promise.all([api.fontsList(), api.modelsList()]);
-    setFonts(Array.isArray(f) ? f : []);
-    setModels(Array.isArray(m) ? m : []);
+    let r = null;
+    try { r = await api.listas(); } catch (e) { r = { ok: false, error: e.message }; }
+    setFonts(r?.tipografias || []);
+    setModels(r?.modelos || []);
+    setListas({ deCopia: r?.deCopia || [], problemas: r?.ok ? r.problemas : [r?.error || 'No se pudo leer el catálogo.'] });
+  }, [api]);
+  // Los modelos como están AHORA en la carpeta. Si no se pudieron leer, lanza el motivo.
+  const modelosDeAhora = useCallback(async () => {
+    const r = await api.listas();
+    if (!r?.ok) throw new Error(r?.error || 'No se pudo leer el catálogo.');
+    if (r.problemas.length) throw new Error(r.problemas.join(' '));
+    return r.modelos;
   }, [api]);
 
   const loadCfg = useCallback(async () => {
@@ -581,6 +600,8 @@ export default function RotulosManagerModal({ open, onClose }) {
     setFeedback(null);
     setVista('lista');
     setFranja(null);
+    setImportar(null);
+    setBuscar('');
     franjaViva.current += 1;
     setTraer(null);
     medicionRef.current.intentados = new Set();
@@ -628,17 +649,16 @@ export default function RotulosManagerModal({ open, onClose }) {
         }
         if (r.cambios.length === 0) return;
         // Lo medido vale solo si el catálogo sigue como cuando se midió.
-        const frescos = await api.modelsList();
-        const cambios = cambiosVigentes(r.cambios, Array.isArray(frescos) ? frescos : []);
-        if (cambios.length === 0) { setModels(Array.isArray(frescos) ? frescos : []); return; } // cambió desde otra PC: se mide de nuevo
+        const frescos = await modelosDeAhora();
+        const cambios = cambiosVigentes(r.cambios, frescos);
+        if (cambios.length === 0) { setModels(frescos); return; } // cambió desde otra PC: se mide de nuevo
         const w = await api.modelsAnotar(cambios, { copia: true });
         if (!w?.ok) {
           for (const x of faltan) estado.intentados.add(`${x.id}/${x.key}`); // no insistir
           setFeedback({ kind: 'err', text: `No se pudo anotar la revisión de los modelos ya cargados (${w?.error || 'sin detalle'}). No se cambió nada.` });
           return;
         }
-        const nuevos = await api.modelsList();
-        const lista = Array.isArray(nuevos) ? nuevos : [];
+        const lista = await modelosDeAhora();
         // Lo que siga sin anotar después de anotar no se vuelve a medir sin fin.
         for (const x of sinMedir(lista)) estado.intentados.add(`${x.id}/${x.key}`);
         setModels(lista);
@@ -659,7 +679,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         setMedicion(null);
       }
     })();
-  }, [open, api, models, lote, draft]);
+  }, [open, api, models, lote, draft, modelosDeAhora]);
 
   // Se miran los archivos de arte cada vez que cambia algún modelo.
   const firmaArtes = models.map((m) => `${m.id}:${m.updatedAt || ''}`).join('|');
@@ -722,6 +742,7 @@ export default function RotulosManagerModal({ open, onClose }) {
   // recién cuando el operador lo confirma con el botón del cartel.
   const publishWeb = useCallback(async () => {
     if (models.length === 0) { setFeedback({ kind: 'err', text: 'No hay modelos para publicar.' }); return; }
+    if (listas.deCopia.length || listas.problemas.length) { setFeedback({ kind: 'err', text: 'No se puede publicar: primero hay que resolver lo del cartel rojo.' }); return; }
     // Se vuelven a mirar los archivos: pudieron dañarse con la ventana abierta.
     const mirados = await api.artesMal?.().catch(() => null);
     if (mirados?.ok) setArtesMal(mirados.artes || []);
@@ -744,11 +765,11 @@ export default function RotulosManagerModal({ open, onClose }) {
       setPublishing(false);
     }
     setFeedback(null);
-    if (deCopia && !window.confirm(deCopia)) return;
+    if (deCopia) { await refresh(); setFeedback({ kind: 'err', text: deCopia }); return; }
     if (cartel) { setSeApagan(cartel); return; }
     if (!window.confirm(`Vas a subir ${models.length} modelo(s) al catálogo web. ¿Continuar?`)) return;
     await publicarAhora([]);
-  }, [api, models, publicarAhora, noLeidos, artesMal]);
+  }, [api, models, publicarAhora, noLeidos, artesMal, listas, refresh]);
 
   // Pregunta a la web si hay pedidos SIN ARMAR que usen esos modelos y arma el
   // aviso para confirmar ('' = nada que avisar). No frena si la web no contesta:
@@ -802,6 +823,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       if (draft) setDraft(null);
       else if (lote) return;
       else if (traer) setTraer(null);
+      else if (vista === 'nombres') { if (!ocupadoRef.current) { setImportar(null); setVista('lista'); } }
       else if (vista === 'franja') { if (!ocupadoRef.current) { franjaViva.current += 1; setFranja(null); setVista('lista'); } } else if (vista !== 'lista') setVista('lista');
       else handleClose();
     };
@@ -1377,7 +1399,7 @@ export default function RotulosManagerModal({ open, onClose }) {
         onProgreso: (hecho, total, texto) => { if (franjaViva.current === turno) setFranja((f) => (f?.fase === 'midiendo' ? { ...f, progreso: { hecho, total, texto } } : f)); },
       });
       if (!r || franjaViva.current !== turno) return;
-      setFranja({ fase: 'lista', ...r, tildadas: new Set(r.filas.filter((f) => f.estado === 'cambia').map(claveDe)) });
+      setFranja({ fase: 'lista', ...r, tildadas: new Set(r.filas.filter(vieneTildada).map(claveDe)) });
     } catch (e) {
       if (franjaViva.current !== turno) return;
       cerrarFranja();
@@ -1387,8 +1409,7 @@ export default function RotulosManagerModal({ open, onClose }) {
   const cerrarFranja = () => { franjaViva.current += 1; setFranja(null); setVista('lista'); };
   // Después de acomodar un modelo a mano: se vuelve a medir sólo ese, lo demás queda como estaba.
   const remedirFranja = async (id) => {
-    const lista = await api.modelsList();
-    const m = (Array.isArray(lista) ? lista : []).filter((x) => x.id === id);
+    const m = (await modelosDeAhora()).filter((x) => x.id === id);
     const r = await calcularLlenado({ api, models: m, preparar: prepararArte });
     setFranja((f) => {
       if (f?.fase !== 'lista') return f;
@@ -1403,22 +1424,24 @@ export default function RotulosManagerModal({ open, onClose }) {
     ocupadoRef.current = true;
     try {
       const ids = new Map(filas.map((f) => [f.id, { id: f.id, nombre: f.nombre }]));
+      const dudosos = filas.filter((f) => f.dudoso).length;
       setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
       const pedidos = await avisoDePedidos({ reemplazar: [...ids.values()] });
       setFeedback(null);
       const pregunta = [
         `Vas a cambiar ${filas.length === 1 ? '1 tamaño' : `${filas.length} tamaños`} de ${ids.size === 1 ? '1 modelo' : `${ids.size} modelos`}: el nombre ocupa la franja entera y el programa le pone su fondo encima.`,
         'Los dibujos no cambian. Antes se guarda una copia de la lista de modelos (en «Respaldos…», para volver).',
+        dudosos > 0 ? `${dudosos === 1 ? '1 tiene' : `${dudosos} tienen`} algo para mirar: ${dudosos === 1 ? 'queda' : 'quedan'} en «Para revisar».` : '',
         pedidos ? `\n${pedidos}\n` : '',
         '¿Guardar?',
       ].filter(Boolean).join('\n');
       if (!window.confirm(pregunta)) return;
       setBusy(true);
-      const hoy = await api.modelsList();
-      const { cambios, vencidos } = cambiosDeLlenado(filas, Array.isArray(hoy) ? hoy : []);
+      const { cambios, vencidos } = cambiosDeLlenado(filas, await modelosDeAhora());
       if (cambios.length === 0) { setFeedback({ kind: 'err', text: 'Esos modelos cambiaron mientras los mirabas (desde otra PC). No se guardó nada: volvé a entrar a “Llenar la franja”.' }); return; }
       const r = await api.modelsAnotar(cambios, { copia: true });
-      if (!r?.ok) { setFeedback({ kind: 'err', text: `${r?.error || 'No se pudo guardar.'} No se cambió nada.` }); return; }
+      if (!r?.ok) { setFeedback({ kind: 'err', text: `No se guardó: ${r?.error || 'sin detalle'}` }); return; }
+      if (!r.tocados) { setFeedback({ kind: 'err', text: 'No se guardó nada: esos modelos ya no están en el catálogo o ya estaban así. Volvé a entrar a “Llenar la franja”.' }); return; }
       await refresh();
       cerrarFranja();
       setFeedback({
@@ -1431,8 +1454,61 @@ export default function RotulosManagerModal({ open, onClose }) {
         ].filter(Boolean).join(' '),
       });
     } catch (e) {
-      setFeedback({ kind: 'err', text: e.message || 'No se pudo guardar.' });
+      setFeedback({ kind: 'err', text: `No se guardó: ${e.message || 'sin detalle'}` });
     } finally { ocupadoRef.current = false; setBusy(false); }
+  };
+
+  // ---------- Listas dañadas ----------
+  const confirmarListas = async () => {
+    if (busy || !window.confirm('¿Ya miraste que esté todo como tiene que estar?\n\nEsta lista pasa a ser la buena para todas las PC. La web no cambia hasta que publiques.')) return;
+    setBusy(true);
+    try {
+      const r = await api.listasConfirmar();
+      setFeedback(r?.ok ? { kind: 'ok', text: 'Lista confirmada. En la web todavía no cambió nada.' } : { kind: 'err', text: r?.error || 'No se pudo confirmar.' });
+      await refresh();
+    } finally { setBusy(false); }
+  };
+
+  // ---------- Nombre, categoría y palabras (contrato web §16.8) ----------
+  const importarNombres = async () => {
+    if (busy) return;
+    setFeedback(null);
+    try {
+      const r = await api.nombresElegir();
+      if (r?.canceled) return;
+      if (!r?.ok) throw new Error(r?.error || 'No se pudo leer el archivo.');
+      const { filas, avisos } = leerNombresCsv(r.texto);
+      const plan = planDeNombres(filas, (await modelosDeAhora()).map((m) => ({ id: m.id, codigo: m.nombre, ...nombresDe(m) })));
+      setImportar({ archivo: r.archivo, plan, avisos: avisosDelPlan(plan, MODELO, avisos) });
+      setVista('nombres');
+    } catch (e) { setFeedback({ kind: 'err', text: e.message }); }
+  };
+  const guardarNombres = async () => {
+    if (ocupadoRef.current) return;
+    ocupadoRef.current = true; setBusy(true); setFeedback(null);
+    try {
+      const r = await api.nombresGuardar(importar.plan.cambian.map(({ id, antes, despues }) => ({ id, antes, despues })), { copia: true });
+      if (!r?.ok) throw new Error(r?.error || 'sin detalle');
+      setImportar(null); setVista('lista');
+      await refresh();
+      setFeedback({
+        kind: r.vencidos.length ? 'aviso' : 'ok',
+        text: [
+          `Listo: se ${r.tocados === 1 ? 'cambió 1 modelo' : `cambiaron ${r.tocados} modelos`}.`,
+          r.vencidos.length ? `No toqué ${r.vencidos.join(', ')}: cambiaron desde otra PC mientras mirabas la lista. Importala de nuevo.` : '',
+          'La copia de antes está en “Respaldos…”. En la web todavía no cambió nada: falta “Publicar a la web”.',
+        ].filter(Boolean).join('\n'),
+      });
+    } catch (e) { setFeedback({ kind: 'err', text: `No se guardó: ${e.message}` }); } finally { ocupadoRef.current = false; setBusy(false); }
+  };
+  // Uno a mano. → true si quedó guardado
+  const editarNombre = async (m, campo, valor) => {
+    setFeedback(null);
+    const r = await api.nombresGuardar([{ id: m.id, despues: { [campo]: valor } }]).catch((e) => ({ ok: false, error: e.message }));
+    if (!r?.ok) { setFeedback({ kind: 'err', text: `No se guardó: ${r?.error || 'sin detalle'}` }); return false; }
+    const k = campo === 'nombre' ? 'titulo' : campo;
+    setModels((l) => l.map((x) => (x.id === m.id ? { ...x, [k]: limpiarCampo(campo, valor) } : x)));
+    return true;
   };
 
   // ---------- Respaldos ----------
@@ -1467,12 +1543,22 @@ export default function RotulosManagerModal({ open, onClose }) {
         antes = await api.respaldoMirar(resp.nombre);
         if (!antes?.ok) { setFeedback({ kind: 'err', text: antes?.error || 'No se pudo leer ese respaldo.' }); return; }
       }
-      setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
-      const pedidos = await avisoDePedidos({
+      if (!resp.soloNombres) setFeedback({ kind: 'ok', text: 'Mirando si hay pedidos de la web sin armar con estos modelos…' });
+      const pedidos = resp.soloNombres ? '' : await avisoDePedidos({
         borrar: seVan.map((m) => ({ id: m.id, nombre: m.nombre })),
         reemplazar: cambian.map((m) => ({ id: m.id, nombre: m.nombre })),
       });
       setFeedback(null);
+      if (resp.soloNombres) {
+        if (antes.modelos === 0) { setFeedback({ kind: 'aviso', text: 'Los nombres, las categorías y las palabras ya están como en esa copia.' }); return; }
+        if (!window.confirm(`Vas a volver el nombre, la categoría y las palabras de búsqueda de ${antes.modelos === 1 ? '1 modelo' : `${antes.modelos} modelos`} a como estaban el ${fechaDeRespaldo(resp.fecha)}.\n\nNo cambia nada más. Antes se guarda una copia de los de hoy.\n\n¿Restaurar?`)) return;
+        setBusy(true);
+        const v = await api.respaldoRestaurar(resp.nombre);
+        if (!v?.ok) { setFeedback({ kind: 'err', text: v?.error || 'No se pudo restaurar.' }); return; }
+        await refresh(); await listarRespaldos(); setVista('lista');
+        setFeedback({ kind: 'ok', text: `Listo: volvieron los nombres de ${v.modelos === 1 ? '1 modelo' : `${v.modelos} modelos`}. Cuando quieras, “Publicar a la web”.` });
+        return;
+      }
       const nombres = seVan.slice(0, 12).map((m) => `«${m.nombre}»`).join(', ') + (seVan.length > 12 ? '…' : '');
       const pregunta = soloLista ? [
         `Vas a volver los recuadros del nombre y las marcas «el arte ya trae el recuadro» a como estaban el ${fechaDeRespaldo(resp.fecha)}, en ${cambian.length} modelo(s).`,
@@ -1545,6 +1631,7 @@ export default function RotulosManagerModal({ open, onClose }) {
       setBusy(true);
       const r = await api.modelsAnotar(cambiosDesdeRespaldo(elegidos, models), { copia: true });
       if (!r?.ok) { setFeedback({ kind: 'err', text: r?.error || 'No se pudieron traer los recuadros.' }); return; }
+      if (!r.tocados) { setFeedback({ kind: 'err', text: 'No cambió nada: esos modelos ya no están en el catálogo. Cerrá esta pantalla y volvé a entrar.' }); return; }
       await refresh();
       setTraer(null);
       setFeedback({
@@ -1564,6 +1651,8 @@ export default function RotulosManagerModal({ open, onClose }) {
   const fechaDeModelo = new Map(models.map((m) => [m.id, m.updatedAt || '']));
   const rotos = [...noLeidos.filter((x) => fechaDeModelo.get(x.id) === x.updatedAt), ...artesMal];
   const porRevisar = pendientes(models, rotos);
+  const aLaVista = models.filter((m) => coincide(buscar, m.nombre, m.titulo, m.categoria, m.palabras));
+  const categorias = [...new Set(models.map((m) => m.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const enModelos = tab === 'modelos' && !draft && !lote;
   const vistaAncha = !!lote || (tab === 'modelos' && !draft && vista !== 'lista');
 
@@ -1596,6 +1685,14 @@ export default function RotulosManagerModal({ open, onClose }) {
           </div>
         </div>
 
+        {(listas.deCopia.length > 0 || listas.problemas.length > 0) && (
+          <div data-listas-mal className="flex items-center gap-4 border-b border-red-500/50 bg-red-500/10 px-4 py-3 text-[11px] text-red-100">
+            <span className="flex-1">{listas.problemas.join(' ') || cartelListaDeCopia(listas.deCopia)}</span>
+            {listas.problemas.length > 0
+              ? <button type="button" data-accion="reintentar" disabled={busy} onClick={() => { setFeedback(null); refresh(); }} className="shrink-0 rounded border border-ink-700 px-2.5 py-1 text-ink-200 hover:bg-ink-800 disabled:opacity-40">Probar de nuevo</button>
+              : <button type="button" data-accion="confirmar-listas" disabled={busy || !!lote || !!draft} onClick={confirmarListas} className="shrink-0 rounded border border-ink-700 px-2.5 py-1 text-ink-200 hover:bg-ink-800 disabled:opacity-40">Ya la revisé, está bien</button>}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-4">
           {/* ---------------- CARPETA COMPARTIDA ---------------- */}
           <div className={`mb-4 rounded border border-ink-700 bg-ink-950/40 p-3 ${vistaAncha ? 'hidden' : ''}`}>
@@ -1780,6 +1877,10 @@ export default function RotulosManagerModal({ open, onClose }) {
               onVolver={() => { setFeedback(null); cerrarFranja(); }}
             />
           )}
+          {enModelos && vista === 'nombres' && importar && (
+            <NombresImportar {...importar} que={MODELO} ocupado={busy} onGuardar={guardarNombres} onCancelar={() => { setImportar(null); setFeedback(null); setVista('lista'); }}
+              verDe={(id) => { const t = models.find((m) => m.id === id)?.thumb; return <span className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-ink-700 bg-white">{t && <img src={t} alt="" className="h-full w-full object-contain" />}</span>; }} />
+          )}
           {enModelos && vista === 'respaldos' && (
             <RotulosRespaldos
               api={api}
@@ -1836,6 +1937,16 @@ export default function RotulosManagerModal({ open, onClose }) {
                   </button>
                   <button
                     type="button"
+                    data-accion="importar-nombres"
+                    onClick={importarNombres}
+                    disabled={busy || models.length === 0}
+                    title="Poner de una el nombre, la categoría y las palabras de búsqueda de muchos modelos, desde una lista .csv. Primero se ve qué va a cambiar."
+                    className="rounded border border-ink-700 px-3 py-1.5 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-40"
+                  >
+                    Importar nombres y categorías…
+                  </button>
+                  <button
+                    type="button"
                     data-accion="cargar-carpeta"
                     onClick={cargarCarpeta}
                     disabled={midiendo}
@@ -1858,13 +1969,22 @@ export default function RotulosManagerModal({ open, onClose }) {
                   Mirando los modelos ya cargados para armar la lista “Para revisar” (no se mueve ningún recuadro)…{medicion ? ` ${medicion.hecho} de ${medicion.total}.` : ''} “Cargar carpeta” se habilita cuando termine.
                 </div>
               )}
-              {models.length === 0 ? (
+              {models.length > 0 && (
+                <input
+                  value={buscar}
+                  data-buscar-modelo
+                  onChange={(e) => setBuscar(e.target.value)}
+                  placeholder="Buscar por número, nombre, categoría o palabra"
+                  className="mb-3 w-80 rounded border border-ink-700 bg-ink-800 px-2 py-1 text-xs text-ink-100 outline-none focus:border-accent-500"
+                />
+              )}
+              {models.length === 0 || aLaVista.length === 0 ? (
                 <p className="rounded border border-dashed border-ink-700 py-8 text-center text-xs text-ink-500">
-                  Todavía no hay modelos. Creá uno con “Nuevo modelo”.
+                  {models.length > 0 ? 'Ningún modelo coincide.' : listas.problemas.length > 0 ? 'No se pudo leer la lista de modelos.' : 'Todavía no hay modelos. Creá uno con “Nuevo modelo”.'}
                 </p>
               ) : (
                 <ul className="grid grid-cols-2 gap-3">
-                  {models.map((m) => {
+                  {aLaVista.map((m) => {
                     const keys = SIZE_KEYS.filter((k) => m.sizes?.[k]);
                     const suyos = porRevisar.filter((p) => p.id === m.id).length;
                     return (
@@ -1882,6 +2002,11 @@ export default function RotulosManagerModal({ open, onClose }) {
                             {keys.length} tamaño(s): {keys.join(' · ')}
                             {keys.some((k) => esObligatorio(m, k)) && <span className="text-ink-200"> · fondo obligatorio: {keys.filter((k) => esObligatorio(m, k)).join(' y ')}</span>}
                             {suyos > 0 && <span className="text-amber-300"> · {suyos} para revisar</span>}
+                          </div>
+                          <div data-nombres-de={m.nombre} className="mt-1.5 flex flex-col gap-1">
+                            <TextoEditable valor={m.titulo || ''} placeholder="Nombre para la web" title="El nombre que ve el cliente. Si está vacío, ve el número." onGuardar={(v) => editarNombre(m, 'nombre', v)} />
+                            <TextoEditable valor={m.categoria || ''} placeholder="Categoría" title="Categoría" opciones={categorias} onGuardar={(v) => editarNombre(m, 'categoria', v)} />
+                            <TextoEditable valor={m.palabras || ''} placeholder="Palabras de búsqueda, separadas por coma" title="Otras palabras con las que el cliente puede buscarlo, separadas por coma" onGuardar={(v) => editarNombre(m, 'palabras', v)} />
                           </div>
                           <div className="mt-auto flex gap-2 pt-2">
                             <button
@@ -1913,7 +2038,7 @@ export default function RotulosManagerModal({ open, onClose }) {
             <div>
               <div className="mb-3 flex flex-wrap items-end gap-3">
                 <label className="text-xs text-ink-300">
-                  <span className="mb-1 block">Número / nombre del modelo</span>
+                  <span className="mb-1 block">Número del modelo</span>
                   <input
                     value={draft.nombre}
                     disabled={!!draft.lote}

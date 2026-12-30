@@ -19,6 +19,7 @@
     "pack": "npm run build && electron-packager . PrintLayout --platform=win32 --arch=x64 --out=release --overwrite --ignore=\"^/(release|src|build|scripts|public|templates-pdf|.vscode|.git|.idea)($|/)\" --ignore=\"^/(vite.config|tailwind.config|postcss.config|index.html|proyecto.txt|.gitignore)$\"",
     "shortcut": "node scripts/create-shortcut.cjs",
     "dist": "npm run pack && npm run shortcut",
+    "installer:apartar": "node scripts/instalador.cjs apartar",
     "installer": "node scripts/instalador.cjs armar",
     "release": "node scripts/instalador.cjs publicar",
     "test:bleed": "node src/lib/__tests__/imageBleed.test.mjs",
@@ -121,6 +122,9 @@
     "test:publicar-web": "node electron/intake/__tests__/publicar-web.test.cjs",
     "test:rotulos-recuadro": "node src/lib/__tests__/rotulosRecuadro.test.mjs",
     "test:rotulos-carga-carpeta": "node src/lib/__tests__/rotulosCargaCarpeta.test.mjs",
+    "test:nombres-csv": "node src/lib/__tests__/nombresCsv.test.mjs",
+    "test:rotulos-nombres": "node electron/__tests__/rotulosNombres.test.cjs",
+    "test:rotulos-texto-tamano": "node src/lib/__tests__/rotulosTextoTamano.test.mjs",
     "test:rotulos-carpeta": "node electron/__tests__/rotulosCarpeta.test.cjs",
     "test:rotulos-resumen-publicacion": "node src/lib/__tests__/rotulosResumenPublicacion.test.mjs",
     "test:rotulos-avisos-modelos": "node src/lib/__tests__/rotulosAvisosModelos.test.mjs",
@@ -186,6 +190,7 @@
       "electron/**/*",
       "src/sellos/armadoSello.js",
       "src/sellos/comprobarSugerido.js",
+      "src/lib/nombresCsv.js",
       "package.json"
     ],
     "extraResources": [

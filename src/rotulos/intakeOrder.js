@@ -44,6 +44,7 @@
 import { existePlancha } from './planchas.js';
 import { limpiarCubres, limpiarObligatorios } from './marcaRecuadro.js';
 import { MOTOR_TEXTO, motorDe } from './textLayout.js';
+import { limpiarTextos } from './textoPorTamano.js';
 
 // Renglones por tamaño que pide la receta. Una receta SIN motorTexto = 2 es de
 // las reglas de antes: ahí "3" y "4" no existían y todo lo que no era "1" o "2"
@@ -98,11 +99,13 @@ export function createRotuloIntakeHandler(deps) {
       // que consume buildRotulosPdfBytes).
       const obligatorios = limpiarObligatorios(ov.recuadroObligatorio); // §16.5: el de la receta, no el del catálogo
       const cubres = limpiarCubres(ov.recuadroCubre); // §16.6: igual
+      const textos = limpiarTextos(ov.nombrePorTamano); // §16.7: el texto propio de algún tamaño
       const spec = {
         planchaId: order.plancha_id,
         modeloId: order.modelo_id,
         fontId: order.tipografia_id,
         text: order.nombre || '',
+        ...(textos ? { nombrePorTamano: textos } : {}),
         color: order.color || '#000000',
         noBox: !!ov.noBox,
         boxColor: ov.boxColor || '#ffffff',

@@ -247,17 +247,17 @@ export function RotulosRespaldos({ api, models, respaldos, traer, ocupado, onRes
                 <div className="text-sm text-ink-100">{fechaDeRespaldo(r.fecha)}</div>
                 <div className="text-[11px] text-ink-400">
                   {r.modelos === null ? 'No se puede leer (le falta la lista de modelos)' : `${r.modelos} ${r.modelos === 1 ? 'modelo' : 'modelos'}`}
-                  {r.soloLista && <span className="text-sky-300"> · copia de la lista (sin dibujos)</span>}
+                  {r.soloLista && <span className="text-sky-300"> · {r.soloNombres ? 'nombres y categorías, antes de importar' : 'copia de la lista (sin dibujos)'}</span>}
                   <span className="text-ink-600"> · {r.nombre}</span>
                 </div>
               </div>
-              <button type="button" data-accion="traer-solo-recuadros" disabled={ocupado || r.modelos === null} onClick={() => onAbrirTraer(r)}
+              {!r.soloNombres && <button type="button" data-accion="traer-solo-recuadros" disabled={ocupado || r.modelos === null} onClick={() => onAbrirTraer(r)}
                 className="rounded border border-ink-700 px-2.5 py-1 text-[11px] text-ink-200 hover:bg-ink-800 disabled:opacity-40">
                 Traer solo los recuadros…
-              </button>
+              </button>}
               <button type="button" data-accion="restaurar-todo" disabled={ocupado || !r.modelos} onClick={() => onRestaurar(r)}
                 className="rounded border border-amber-600/60 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
-                {r.soloLista ? 'Restaurar recuadros y marcas…' : 'Restaurar todo…'}
+                {r.soloNombres ? 'Restaurar los nombres…' : r.soloLista ? 'Restaurar recuadros y marcas…' : 'Restaurar todo…'}
               </button>
             </li>
           ))}

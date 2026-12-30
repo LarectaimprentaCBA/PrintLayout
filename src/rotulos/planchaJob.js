@@ -19,6 +19,7 @@ import { makeCanvasMeasure, drawRotuloOverlay, pintarCubre } from './drawOverlay
 import { cropImageDataUrl } from '../lib/imageCrop.js';
 import { buildRotulosPlanchaPdf } from './exportRotulos.js';
 import { arteDentroDelCorte } from './arteEnElCorte.js';
+import { textoDe } from './textoPorTamano.js';
 import { loadRotulosInputs, planchaUsedSizes, fallo } from './rotulosInputs.js';
 
 // Siguen exportándose desde acá (los usaban otros archivos).
@@ -67,7 +68,7 @@ function layoutFor(spec, size, textBox, drawBox, measurePt) {
   const pad = effectivePad(drawBox ? padForSize(spec.boxPadMm, size) : 0, outlineMm, textBox);
   const mode = spec.lineModes?.[size] || 'auto';
   const layout = resolveSizeLayout({
-    text: spec.text,
+    text: textoDe(spec.text, spec.nombrePorTamano, size),
     mode,
     boxWmm: Math.max(1, textBox.w - 2 * pad),
     boxHmm: Math.max(1, textBox.h - 2 * pad),
@@ -98,7 +99,7 @@ export async function composeSizePng(si, spec, family, vaRecuadro, measurePt, dp
 
   if (cubre) pintarCubre(ctx, { cubre, color: si.boxColor, scale });
 
-  const hasText = String(spec.text ?? '').trim().length > 0;
+  const hasText = String(textoDe(spec.text, spec.nombrePorTamano, si.size) ?? '').trim().length > 0;
   if (hasText && family && textBox) {
     const { layout, pad } = layoutFor(spec, si.size, textBox, drawBox, measurePt);
     const { drawLayout, box, drawZone } = resolveScaledOverlay({
@@ -170,7 +171,7 @@ export async function buildRotulosPdfBytes(spec, { qr, drawMarks = true, estrict
       model: { sizes, arteIncluyeRecuadro: inputs.arteIncluyeRecuadro },
       family: inputs.family,
       color: spec.color, boxColor: spec.boxColor, noBox: spec.noBox, recuadroObligatorio: spec.recuadroObligatorio, recuadroCubre: spec.recuadroCubre, boxPadMm: spec.boxPadMm,
-      text: spec.text, lineModes: spec.lineModes, motorTexto: motorDe(spec), outline: spec.outline, textScales: spec.textScales,
+      text: spec.text, nombrePorTamano: spec.nombrePorTamano, lineModes: spec.lineModes, motorTexto: motorDe(spec), outline: spec.outline, textScales: spec.textScales,
       planchaId: spec.planchaId, markMarginMm: MARK_MARGIN_MM, drawMarks, qr: qrPayload,
     });
   } catch (err) {

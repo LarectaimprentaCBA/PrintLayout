@@ -14,6 +14,8 @@
 //   recuadroCubre         { x, y, w, h, rotation, r? } el fondo fijo que tapa la franja
 //                         pintada del arte (contrato §16.6). Lleva siempre
 //                         recuadroObligatorio
+//   (y del modelo: titulo, categoria, palabras = lo que lee y busca el cliente en la
+//    web, contrato §16.8. `nombre` sigue siendo el NÚMERO del modelo.)
 //   arteHuella            la huella del archivo de arte (para saber, al volver a una
 //                         copia de la lista, si el dibujo es el mismo)
 
@@ -156,6 +158,7 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
         }
       }
       if (s.recuadroCubre) s.recuadroObligatorio = true; // el que tapa la franja va siempre
+      else if (datos.recuadroCubre === null && datos.recuadroObligatorio !== true) delete s.recuadroObligatorio; // se va con el fondo que lo ponía
       else if (s.arteIncluyeRecuadro === true) delete s.recuadroObligatorio; // sin ese fondo no pueden ir juntas
       const caja = limpiarCaja(datos.textBox);
       if (caja) { s.textBox = caja; cambio = true; deFondo = true; }
@@ -172,6 +175,14 @@ function anotarEnLista(lista, cambios, ahora = new Date().toISOString()) {
     tocados += 1;
   }
   return { lista: out, tocados };
+}
+
+// Nombre, categoría y palabras de búsqueda de un modelo. El nombre va en `titulo`: `nombre`
+// es el número, con el que se reconoce el modelo en todos lados.
+const nombresDe = (m) => ({ nombre: m?.titulo || '', categoria: m?.categoria || '', palabras: m?.palabras || '' });
+function ponerNombre(m, campo, valor) {
+  const k = campo === 'nombre' ? 'titulo' : campo;
+  if (valor) m[k] = valor; else delete m[k];
 }
 
 // ¿La imagen está entera? Casi siempre alcanza con mirar cómo termina. Si no termina
@@ -236,4 +247,4 @@ async function artesConProblema(models, modelDir) {
   return out;
 }
 
-module.exports = { huellaDe, artesConProblema, TAMANOS, limpiarDeteccion, limpiarCaja, limpiarCubre, escribirTamanos, anotarEnLista };
+module.exports = { nombresDe, ponerNombre, huellaDe, artesConProblema, TAMANOS, limpiarDeteccion, limpiarCaja, limpiarCubre, escribirTamanos, anotarEnLista };

@@ -24,6 +24,7 @@ export function planDePublicacion(c) {
     ...c.noSePublican.map((x) => `El sugerido «${x.nombre}» no se publica: ${x.porque}.`),
     c.soloCortos?.length ? `Ojo, sólo para nombres cortos: con «${c.nombreComun}» no ${c.soloCortos.length === 1 ? 'entra el sugerido' : 'entran los sugeridos'} ${nombres(c.soloCortos)}. ${c.soloCortos.length === 1 ? 'Se publica' : 'Se publican'} igual.` : '',
     c.faltan.length ? `Falta el archivo en esta PC de ${nombres(conTipo(c.faltan))}: en la web queda como está.` : '',
+    c.sinPalabras || '',
     c.iguales ? `${c.iguales} ya ${c.iguales === 1 ? 'está igual' : 'están iguales'}: no se vuelven a subir.` : '',
   ].filter(Boolean);
   const n = c.ajenos.length;

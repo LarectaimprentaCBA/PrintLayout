@@ -6,13 +6,16 @@ import { letrasQueFaltan, nombreDeTipografia, vistaDeSugerido } from '../sellos/
 import { avisoDeCopia, planDePublicacion, resumenSellos } from '../sellos/textosPublicar.js';
 import SellosDibujos, { prepararCarpeta } from './SellosDibujos.jsx';
 import SellosSugeridos from './SellosSugeridos.jsx';
-import { BOTON, BOTON_PRINCIPAL, Interruptor, SelloVista, TextoEditable } from './SellosPiezas.jsx';
+import NombresImportar from './NombresImportar.jsx';
+import { avisosDelPlan, leerNombresCsv, planDeNombres } from '../lib/nombresCsv.js';
+import { BOTON, BOTON_PRINCIPAL, Dibujo, Interruptor, SelloVista, TextoEditable } from './SellosPiezas.jsx';
 
 // "Sellos escolares": galería de dibujos, tipografías y sugeridos, y publicarlos en la
 // web. Los archivos y la web los toca el proceso principal (electron/sellos/ipc.cjs).
 
 const SOLAPAS = [['dibujos', 'Dibujos'], ['tipografias', 'Tipografías'], ['sugeridos', 'Sugeridos']];
 const fechaDe = (x) => new Date(x.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const DIBUJO = { uno: 'dibujo', varios: 'dibujos' };
 const COLOR = { ok: 'text-green-300', aviso: 'text-amber-300', err: 'text-red-300' };
 
 export default function SellosManagerModal({ open, onClose }) {
@@ -24,6 +27,7 @@ export default function SellosManagerModal({ open, onClose }) {
   const [rev, setRev] = useState(null);
   const [progreso, setProgreso] = useState(null);
   const [draft, setDraft] = useState(null);
+  const [importar, setImportar] = useState(null); // { archivo, plan, avisos }
   const [prueba, setPrueba] = useState('Valentina');
   const [plan, setPlan] = useState(null);
   const [respaldos, setRespaldos] = useState(null);
@@ -51,7 +55,7 @@ export default function SellosManagerModal({ open, onClose }) {
   useEffect(() => {
     if (!open || !api) return undefined;
     const mio = ++turno.current;
-    setMensaje(null); setPlan(null); setRev(null); setProgreso(null); setDraft(null); setRespaldos(null); setDatos(null);
+    setMensaje(null); setPlan(null); setRev(null); setProgreso(null); setDraft(null); setImportar(null); setRespaldos(null); setDatos(null);
     (async () => {
       const r = await pedir(() => api.estado());
       if (!r || turno.current !== mio) return;
@@ -96,10 +100,10 @@ export default function SellosManagerModal({ open, onClose }) {
   }, [rev, draft, onClose]);
   useEffect(() => {
     if (!open) return undefined;
-    const tecla = (e) => { if (e.key !== 'Escape' || ocupado) return; if (respaldos) setRespaldos(null); else if (plan) setPlan(null); else cerrar(); };
+    const tecla = (e) => { if (e.key !== 'Escape' || ocupado) return; if (respaldos) setRespaldos(null); else if (plan) setPlan(null); else if (importar) setImportar(null); else cerrar(); };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [open, ocupado, plan, respaldos, cerrar]);
+  }, [open, ocupado, plan, respaldos, importar, cerrar]);
 
   if (!open) return null;
 
@@ -132,6 +136,32 @@ export default function SellosManagerModal({ open, onClose }) {
     const r = await pedir(() => api.dibujoEditar(id, cambios));
     if (r) poner(r);
     return !!r;
+  };
+  // Nombre, categoría y palabras de búsqueda (contrato web §16.8).
+  const nombrar = async (id, despues) => {
+    setMensaje(null);
+    const r = await pedir(() => api.nombresGuardar([{ id, despues }]));
+    if (r) poner(r);
+    return !!r;
+  };
+  const importarNombres = async () => {
+    setMensaje(null);
+    const r = await pedir(() => api.nombresElegir());
+    if (!r) return;
+    try {
+      const { filas, avisos } = leerNombresCsv(r.texto);
+      const p = planDeNombres(filas, datos.dibujos.map((d) => ({ id: d.id, codigo: d.codigo, nombre: d.nombre === d.codigo ? '' : d.nombre, categoria: d.categoria, palabras: d.palabras })));
+      setImportar({ archivo: r.archivo, plan: p, avisos: avisosDelPlan(p, DIBUJO, avisos) });
+    } catch (e) { error(e); }
+  };
+  const guardarNombres = async () => {
+    const r = await pedir(() => api.nombresGuardar(importar.plan.cambian.map(({ id, antes, despues }) => ({ id, antes, despues }))));
+    if (!r) return;
+    poner(r); setImportar(null);
+    setMensaje({
+      kind: r.vencidos.length ? 'aviso' : 'ok',
+      text: `Listo: se ${r.tocados === 1 ? 'cambió 1 dibujo' : `cambiaron ${r.tocados} dibujos`}.${r.vencidos.length ? ` No toqué ${r.vencidos.join(', ')}: cambiaron desde otra PC mientras mirabas la lista. Importala de nuevo.` : ''} En la web todavía no cambió nada: falta “Publicar a la web”.`,
+    });
   };
   const sumarTipografia = async () => {
     setMensaje(null);
@@ -200,7 +230,7 @@ export default function SellosManagerModal({ open, onClose }) {
     setMensaje(r.faltan.length ? { kind: 'aviso', text: `Se volvió al ${fechaDe(x)}, pero falta el archivo de: ${r.faltan.join(', ')}.` } : { kind: 'ok', text: `Se volvió al ${fechaDe(x)}. En la web todavía no cambió nada.` });
   };
 
-  const trabajando = !!(rev || progreso || draft);
+  const trabajando = !!(rev || progreso || draft || importar);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div data-ventana="sellos" className="flex h-[92vh] w-[70rem] max-w-[96vw] flex-col rounded-lg border border-ink-700 bg-ink-900 shadow-2xl">
@@ -228,9 +258,12 @@ export default function SellosManagerModal({ open, onClose }) {
               {mensaje?.kind === 'err' ? (<><p className="mx-auto max-w-xl text-red-300">{mensaje.text}</p><button type="button" data-accion="reintentar" className={`${BOTON} mt-4`} disabled={ocupado} onClick={() => setVuelta((v) => v + 1)}>Probar de nuevo</button></>) : 'Abriendo la galería…'}
             </div>
           )}
-          {datos && solapa === 'dibujos' && (
+          {datos && solapa === 'dibujos' && importar && (
+            <NombresImportar {...importar} que={DIBUJO} ocupado={ocupado} onGuardar={guardarNombres} onCancelar={() => setImportar(null)} verDe={(id) => <Dibujo svg={svgs[id]} className="h-12 w-12" />} />
+          )}
+          {datos && solapa === 'dibujos' && !importar && (
             <SellosDibujos dibujos={datos.dibujos} svgs={svgs} metricas={metricas} rev={rev} progreso={progreso} ocupado={ocupado || !metricas}
-              onCargar={cargarCarpeta} onCambiarRev={(c) => setRev((r) => ({ ...r, ...c }))} onEditar={editarDibujo} />
+              onCargar={cargarCarpeta} onCambiarRev={(c) => setRev((r) => ({ ...r, ...c }))} onEditar={editarDibujo} onNombrar={nombrar} onImportar={importarNombres} />
           )}
           {datos && solapa === 'tipografias' && (
             <div>
@@ -257,7 +290,7 @@ export default function SellosManagerModal({ open, onClose }) {
         </div>
         {respaldos && (
           <div data-respaldos className="border-t border-ink-700 bg-ink-950/60 p-4 text-[11px] text-ink-200">
-            <div className="mb-2 flex items-center justify-between"><span className="font-medium">Respaldos de la galería. Se guarda uno por día al primer cambio, y otro antes de cada carga de carpeta.</span><button type="button" className={BOTON} onClick={() => setRespaldos(null)}>Cerrar respaldos</button></div>
+            <div className="mb-2 flex items-center justify-between"><span className="font-medium">Respaldos de la galería. Se guarda uno por día al primer cambio, y otro antes de cada carga de carpeta y de cada lista de nombres.</span><button type="button" className={BOTON} onClick={() => setRespaldos(null)}>Cerrar respaldos</button></div>
             {respaldos.length === 0 ? <p className="text-ink-400">Todavía no hay ninguno.</p> : (
               <ul className="max-h-44 divide-y divide-ink-800 overflow-y-auto">
                 {respaldos.map((x) => (
@@ -299,8 +332,8 @@ export default function SellosManagerModal({ open, onClose }) {
             </>
           ) : (
             <>
-              <button type="button" data-accion="respaldos" className={BOTON} disabled={ocupado || !!progreso || !!plan} onClick={verRespaldos}>Respaldos…</button>
-              <button type="button" data-accion="publicar" disabled={ocupado || !!respaldos || !datos || !!progreso || !!plan} onClick={mirarWeb} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar a la web…</button>
+              <button type="button" data-accion="respaldos" className={BOTON} disabled={ocupado || !!progreso || !!plan || !!importar} onClick={verRespaldos}>Respaldos…</button>
+              <button type="button" data-accion="publicar" disabled={ocupado || !!respaldos || !datos || !!progreso || !!plan || !!importar} onClick={mirarWeb} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40">Publicar a la web…</button>
               <button type="button" className={BOTON} disabled={ocupado} onClick={cerrar}>Cerrar</button>
             </>
           )}

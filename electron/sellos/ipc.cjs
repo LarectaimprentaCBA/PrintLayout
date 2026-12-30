@@ -6,6 +6,7 @@ const path = require('node:path');
 const { crearCarpeta, enCastellano } = require('./carpeta.cjs');
 const { listarRespaldos, restaurar } = require('./respaldos.cjs');
 const { cargarMotor } = require('./motor.cjs');
+const nombresCsv = require('../nombres-csv.cjs');
 const { hallazgosDeLicencia, avisoDeTipografia } = require('../licencia-fuente.cjs');
 const { compararSellos, publicarSellos } = require('../intake/publicar-sellos.cjs');
 
@@ -54,6 +55,10 @@ function registrar({ ipcMain, dialog, ultimasCarpetas, supabase, ventana, rotulo
   });
   cambiando('dibujos-aplicar', ({ entradas, apagar }, c) => ({ ...c.aplicar({ entradas, apagar }), estado: estado(c) }), { respaldo: true });
   cambiando('dibujo-editar', ({ id, cambios }, c) => { c.editar(String(id), cambios || {}); return estado(c); });
+  atender('nombres-elegir', () => nombresCsv.elegirArchivo({ ultimasCarpetas, dialog, ventana: ventana(), clave: 'nombres-csv' }));
+  // Uno a mano o muchos de una lista. De una lista, con respaldo antes.
+  const nombrar = async ({ cambios }, c) => ({ ...c.nombrar(Array.isArray(cambios) ? cambios : [], await nombresCsv.cargarReglas()), ...estado(c) });
+  atender('nombres-guardar', (cambios) => carpeta.escribir((c) => nombrar({ cambios }, c), { respaldo: Array.isArray(cambios) && cambios.length > 1 }));
   atender('tipografia-elegir', async () => {
     const r = await ultimasCarpetas.abrir(dialog, ventana(), 'tipografia', { title: 'Elegir tipografía (.ttf)', properties: ['openFile'], filters: [{ name: 'Tipografías .ttf', extensions: ['ttf'] }] });
     if (r.canceled || !r.filePaths?.[0]) return { canceled: true };

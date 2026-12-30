@@ -1276,7 +1276,7 @@ async function main() {
       const antes = falso.roturas.length;
       r = await publicar(cat8);
       falso.roturas.length = antes; // (la fila rara del test "nombra" algo que no existe: no es una rotura de la publicación)
-      ok(r.archivosBorrados === 0 && borrados(falso).length === 0 && r.errores.length === 0 && r.avisos.length === 1 && /no se entiende/.test(r.avisos[0]) && /el modelo «Raro»/.test(r.avisos[0]), `PUNTO 1b: fila de modelo con sizes = ${JSON.stringify(sizes).slice(0, 60)}: no borra y avisa`);
+      ok(r.archivosBorrados === 0 && borrados(falso).length === 0 && r.errores.length === 0 && r.avisos.length === 1 && /no se entiende/.test(r.avisos[0]) && /el modelo «8 Raro»/.test(r.avisos[0]), `PUNTO 1b: fila de modelo con sizes = ${JSON.stringify(sizes).slice(0, 60)}: no borra y avisa`);
     }
     falso.tablas.modelos_rotulos.delete('rot_r');
     falso.limpiarRegistro();
@@ -1615,8 +1615,11 @@ async function main() {
     const deCopia = { ...cat, store: { ...cat.store, estadoFonts: () => 'bak', estadoModels: () => 'ok' } };
     c = await pw.compararConLaWeb({ supabase, cfg, store: deCopia.store });
     igual([c.fuentesSeApagan, c.listasDeCopia], [[], ['tipografías']], 'índice leído del .bak: no propone apagar ninguna y lo dice');
-    r = await publicar(deCopia, anot, { apagarFuentes: ['font_nueva'], confirmaMuchos: true });
-    igual([r.fuentesApagadas, r.fuentesSinApagarPorque, T.get('font_nueva').activo], [[], 'copia', true], 'y aunque se lo pidan, no la apaga');
+    falso.limpiarRegistro();
+    let freno = ''; try { await publicar(deCopia, anot, { apagarFuentes: ['font_nueva'], confirmaMuchos: true }); } catch (e) { freno = e.message; }
+    igual([/lista de tipografías está dañada.*no se publicó nada/.test(freno), falso.registro.length], [true, 0], 'y no se publica nada hasta que alguien la revise: a la web ni se le pregunta');
+    freno = ''; try { await publicar({ ...cat, store: { ...cat.store, listas: () => ({ problemas: ['No se pudo leer la lista de modelos'] }) } }, anot); } catch (e) { freno = e.message; }
+    igual([/No se pudo leer/.test(freno), falso.registro.length], [true, 0], 'con la carpeta sin responder, tampoco');
     c = await pw.compararConLaWeb({ supabase, cfg, store: { ...cat.store, listModels: () => cat.store.listModels().slice(1), estadoModels: () => 'bak' } });
     igual([c.seApagan, c.listasDeCopia], [[], ['modelos']], 'con la lista de modelos, lo mismo');
     c = await pw.compararConLaWeb({ supabase, cfg, store: { ...cat.store, estadoFonts: () => 'ok', estadoModels: () => 'ok' } });
@@ -1670,6 +1673,34 @@ async function main() {
     for (const s of [a.sizes.grande, b.sizes.chico, b.sizes.grande]) { delete s.recuadroCubre; delete s.recuadroObligatorio; }
     await publicar(cat);
     ok(JSON.stringify([...falso.tablas.modelos_rotulos.values()]) === antes, 'sacado: la fila queda como antes');
+  }
+
+  // ================================================================ U
+  console.log('\nU) Nombre, categoría y palabras (contrato §16.8)');
+  {
+    const { falso, publicar, supabase: _s } = await mundo('m15'); void _s;
+    const cat = armarCatalogo('cat15');
+    const T = falso.tablas.modelos_rotulos; const fila = (id) => T.get(id);
+    r = await publicar(cat);
+    igual([r.avisos, 'categoria' in fila('rot_a'), fila('rot_a').nombre], [[], false, cat.modelos[0].nombre], 'sin nada cargado: todo igual que antes, sin avisos');
+    const antes = JSON.stringify([...T.values()]);
+    Object.assign(cat.modelos[0], { titulo: 'Messi', categoria: 'Fútbol', palabras: 'messi, argentina' });
+    r = await publicar(cat);
+    igual([fila('rot_a').nombre, fila('rot_a').numero, 'categoria' in fila('rot_a'), 'palabras' in fila('rot_a'), r.publicados, r.errores], ['Messi', cat.modelos[0].nombre, false, false, cat.modelos.length, []], 'sin las columnas en la web: va el nombre, el número no cambia y no falla');
+    ok(r.avisos.length === 1 && /las categorías ni para las palabras/.test(r.avisos[0]), 'y lo dice en el resumen');
+    falso.estado.sinColumna = { modelos_rotulos: ['palabras'] };
+    r = await publicar(cat);
+    igual([fila('rot_a').categoria, 'palabras' in fila('rot_a'), /para las palabras/.test(r.avisos[0]) && !/categorías/.test(r.avisos[0])], ['Fútbol', false, true], 'con una sola de las dos, va ésa');
+    falso.estado.sinColumna = {};
+    r = await publicar(cat);
+    igual([fila('rot_a').categoria, fila('rot_a').palabras, fila('rot_b').categoria, fila('rot_b').palabras, fila('rot_b').nombre, r.avisos, r.archivosSubidos], ['Fútbol', 'messi, argentina', '', '', cat.modelos[1].nombre, [], 0], 'con las dos, van; el que no tiene nada va vacío y con su número de nombre');
+    for (const k of ['titulo', 'categoria', 'palabras']) delete cat.modelos[0][k];
+    await publicar(cat);
+    igual([fila('rot_a').nombre, fila('rot_a').categoria], [cat.modelos[0].nombre, ''], 'lo que se borra en la PC se borra en la web');
+    void antes;
+    falso.ponerFila('modelos_rotulos', { ...fila('rot_a'), id: 'rot_x', numero: '7', nombre: 'Boca' });
+    igual((await pw.compararConLaWeb({ supabase, cfg: { supabaseUrl: falso.url, serviceKey: falso.clave }, store: cat.store })).seApagan, [{ id: 'rot_x', nombre: '7 Boca' }], 'el cartel de "se apagan" lo nombra con su número');
+    igual(falso.roturas, [], 'sin roturas');
   }
 
   for (const m of mundos) await m.falso.cerrar();

@@ -45,6 +45,7 @@ export function conGiro(r, rotation = 0) {
 //   tramo    el pedazo seguido más largo de ese contorno (mm)
 //   tapa     cuánto dibujo queda debajo del rectángulo (mm²)
 //   motivos  por qué conviene mirarlo ([] = limpio)
+//   dudas    lo mismo, en corto: 'sigue' | 'tapa' | 'puntas'
 export function medirPlaca(rgba, W, H, key, caja) {
   const t = TAMANOS[key];
   const c = aRecto(caja);
@@ -138,14 +139,14 @@ export function medirPlaca(rgba, W, H, key, caja) {
   const franja = lados === 3 && ((toca.izq && toca.der) ? mm.h < t.cutH * 0.45 : mm.w < t.cutW * 0.45);
   const clase = (lados === 4 || (lados >= 2 && !franja) || (lados === 1 && asoma > 0.35)) ? 'fondo' : 'placa';
   const blanca = Math.min(...color) >= 236 && Math.max(...color) - Math.min(...color) <= 14;
-  const motivos = [];
+  const motivos = []; const dudas = [];
   if (clase === 'placa') {
-    if (asoma > 0.05 || tramo >= TRAMO_QUE_SE_VE_MM * PPM) motivos.push('El blanco del dibujo sigue más allá del recuadro: en otro color puede quedar a la vista.');
-    if (tapa > 0.3) motivos.push('El recuadro tapa una parte del dibujo.');
-    if (puntasDistintas) motivos.push('Las puntas del recuadro no se pudieron medir bien: el fondo puede quedar más cuadrado.');
+    if (asoma > 0.05 || tramo >= TRAMO_QUE_SE_VE_MM * PPM) { dudas.push('sigue'); motivos.push('El blanco del dibujo sigue más allá del recuadro: en otro color puede quedar a la vista.'); }
+    if (tapa > 0.3) { dudas.push('tapa'); motivos.push('El recuadro tapa una parte del dibujo.'); }
+    if (puntasDistintas) { dudas.push('puntas'); motivos.push('Las puntas del recuadro no se pudieron medir bien: el fondo puede quedar más cuadrado.'); }
   }
   return {
-    clase, blanca, toca, color, asoma: r2(asoma), tramo: r2(tramo / PPM), tapa: r2(tapa), motivos,
+    clase, blanca, toca, color, asoma: r2(asoma), tramo: r2(tramo / PPM), tapa: r2(tapa), motivos, dudas,
     placa: { x: r2(mm.x), y: r2(mm.y), w: r2(mm.w), h: r2(mm.h) },
     textBox: conGiro({ x: tx0, y: ty0, w: tx1 - tx0, h: ty1 - ty0 }, caja.rotation || 0),
     cubre: { ...conGiro(cu, caja.rotation || 0), ...(radio > 0 ? { r: r2(radio) } : {}) },
@@ -157,12 +158,21 @@ export function medirPlaca(rgba, W, H, key, caja) {
 // color es el fondo del rótulo entero.
 export function cubreSugerido(p) { return p?.clase === 'placa' && p.blanca ? p.cubre : null; }
 
-// ¿La imagen nueva trae la misma placa que la de antes? (mismo lugar y mismo color)
-// Se usa al volver a cargar un modelo: si Mariano sacó el blanco pintado, ya no está.
-export function mismaPlaca(a, b, tolMm = 1) {
-  if (!a || !b || a.clase !== b.clase) return false;
-  return ['x', 'y', 'w', 'h'].every((k) => Math.abs(a.placa[k] - b.placa[k]) <= (k === 'w' || k === 'h' ? 2 : 1) * tolMm)
-    && a.color.every((v, i) => Math.abs(v - b.color[i]) <= TOL);
+// Al volver a cargar un modelo: ¿la imagen nueva trae la misma placa que la de antes?
+//   'igual'   en el mismo lugar y del mismo color: el fondo que la tapaba sirve
+//   'corrida' es la misma, pero un poco movida o de otra medida: hay que rehacer el fondo,
+//             o en otro color asomaría el blanco por un costado
+//   'no'      ya no está (Mariano sacó a mano el blanco pintado de algunos dibujos)
+const TOL_IGUAL_MM = 0.12; // un píxel de la imagen de trabajo: menos que lo que pasa el fondo (DESBORDE_MM)
+export function compararPlaca(a, b) {
+  if (!a || !b || a.clase !== b.clase || a.color.some((v, i) => Math.abs(v - b.color[i]) > TOL)) return 'no';
+  const [p, q] = [a.placa, b.placa];
+  const lados = (r) => [r.x, r.y, r.x + r.w, r.y + r.h];
+  const [l, m] = [lados(p), lados(q)];
+  if (l.every((v, i) => Math.abs(v - m[i]) <= TOL_IGUAL_MM)) return 'igual';
+  const comun = Math.max(0, Math.min(l[2], m[2]) - Math.max(l[0], m[0])) * Math.max(0, Math.min(l[3], m[3]) - Math.max(l[1], m[1]));
+  const cerca = ['x', 'y', 'w', 'h'].every((k) => Math.abs(p[k] - q[k]) <= (k === 'w' || k === 'h' ? 2 : 1));
+  return cerca || comun / (p.w * p.h + q.w * q.h - comun) >= 0.6 ? 'corrida' : 'no';
 }
 
 // El fondo corregido a mano, siempre dentro del dibujo con su sangrado (puede pasarse del

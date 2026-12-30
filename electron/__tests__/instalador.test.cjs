@@ -39,8 +39,9 @@ function mundo(op = {}) {
     const linea = `${path.basename(cmd)} ${args.join(' ')}`;
     m.llamadas.push(linea);
     const si = (salida = '') => ({ codigo: 0, salida, error: '' });
-    if (cmd === 'git') return si(args[0] === 'status' ? m.sucio : args[0] === 'rev-parse' ? m.commit : `${m.main}\trefs/heads/main`);
+    if (cmd === 'git') return si(args[0] === 'status' ? m.sucio : args[0] === 'rev-parse' ? m.commit : /refs\/tags\//.test(linea) ? m.etiqueta || '' : `${m.main}\trefs/heads/main`);
     if (cmd === 'gh') {
+      if (args[0] === 'api' && !linea.includes('/releases')) return op.sinRed ? { codigo: 1, salida: '', error: 'sin red' } : si(m.permiso ?? 'true');
       if (args[0] === 'api') return op.sinRed ? { codigo: 1, salida: '', error: 'sin red' } : si(m.tags);
       const archivos = args.filter((a) => a.startsWith(raiz));
       const sube = () => archivos.map((p) => { const b = fs.readFileSync(p); return { name: path.basename(p), size: b.length, digest: `sha256:${op.subeMal ? 'otro' : sha(b, 'sha256', 'hex')}` }; });
@@ -59,6 +60,7 @@ function mundo(op = {}) {
     return si();
   };
   m.armar = () => I.armar({ raiz, correr: m.correr, log() {}, adentro() {} });
+  m.apartar = (mas) => I.apartar({ raiz, correr: m.correr, log() {}, ...mas });
   m.publicar = () => I.publicar({ raiz, correr: m.correr, log() {} });
   m.viejas = () => ['PrintLayout-Setup-9.9.1.exe', 'latest.yml', 'win-unpacked/LICENSE.electron.txt'].map((f) => sha(fs.readFileSync(path.join(rel, f)))).join() + foto(path.join(rel, VIEJA));
   return m;
@@ -140,6 +142,40 @@ try {
   m = mundo({ cortaSubida: true }); m.armar(); frena(m.publicar, /No completarlo a mano/, 'subida cortada');
   m = mundo({ subeMal: true }); m.armar(); frena(m.publicar, /no es igual a lo armado/, 'subió distinto');
   ok(m.arriba.length === 2, 'no llegó a subir latest.yml');
+
+  // Apartar un armado sin publicar
+  ok(/instalador\.cjs apartar$/.test(pkg.scripts['installer:apartar']), 'el comando');
+  const nuevoNombre = (x) => path.join(x.raiz, 'release', `${V}-sin-publicar-aaaaaaa`);
+  const armado = (o) => { const x = mundo(o); x.armar(); x.commit = 'b'.repeat(40); return x; };
+  m = armado(); const v0 = m.viejas(); const f0 = foto(m.dir);
+  const ap = m.apartar();
+  ok(ap.nombre === `${V}-sin-publicar-aaaaaaa` && !fs.existsSync(m.dir) && foto(nuevoNombre(m)) === f0 && m.viejas() === v0, 'sólo cambia el nombre: no se pierde ni cambia nada');
+  ok(m.llamadas.every((l) => !/release (create|upload|delete|edit)|^git (push|tag)/.test(l)), 'no escribe en GitHub');
+  m.armar(); ok(fs.existsSync(path.join(m.dir, 'armado.json')), 'y se puede armar de nuevo');
+  frena(m.apartar, /con el código de ahora/, 'el recién armado no se aparta');
+  m.commit = 'c'.repeat(40); m.tags = 'v9.9.1';
+  fs.mkdirSync(path.join(m.raiz, 'release', `${V}-sin-publicar-bbbbbbb`));
+  const frenos = [
+    [(x) => fs.rmSync(path.join(x.dir, 'armado.json')), /no es un armado terminado/],
+    [(x) => fs.writeFileSync(path.join(x.dir, 'armado.json'), '{roto'), /No se entiende/],
+    [(x) => fs.writeFileSync(path.join(x.dir, 'armado.json'), JSON.stringify({ version: V, commit: 'x' })), /No se entiende/],
+    [(x) => fs.rmSync(path.join(x.dir, 'latest.yml')), /Falta latest\.yml/],
+    [(x) => llenar(x.dir, V, Buffer.from('otro completo')), /cambió después de armarse/],
+    [(x) => { x.commit = 'a'.repeat(40); }, /con el código de ahora/],
+    [(x) => { x.sucio = ' M a.js'; }, /cambios sin guardar/],
+    [(x) => { x.tags = `v9.9.1\nv${V}`; }, /ya hay una v9\.9\.2/],
+    [(x) => { x.etiqueta = `${'e'.repeat(40)}\trefs/tags/v${V}`; }, /ya existe la etiqueta/],
+    [(x) => { x.permiso = 'false'; }, /no muestra los borradores/],
+    [(x) => fs.mkdirSync(nuevoNombre(x)), /Ya existe release/],
+  ];
+  for (const [rompe, re] of frenos) {
+    m = armado(); rompe(m); const f = foto(path.join(m.raiz, 'release'));
+    frena(() => m.apartar({ renombrar: () => { throw new Error('no tenía que llegar'); } }), re, `apartar: ${re}`);
+    ok(foto(path.join(m.raiz, 'release')) === f, 'no tocó nada');
+  }
+  m = armado({ sinRed: true }); frena(m.apartar, /No se pudo consultar GitHub: no se tocó nada/, 'apartar sin red'); ok(fs.existsSync(m.dir), 'sigue en su lugar');
+  m = armado(); frena(() => m.apartar({ renombrar: () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); } }), /Windows no dejó.*EPERM.*avisar/, 'Windows no deja'); ok(fs.existsSync(m.dir), 'y no insiste');
+  m = mundo(); frena(m.apartar, /no hace falta apartar/, 'sin carpeta');
   console.log(`instalador: ${n} OK`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

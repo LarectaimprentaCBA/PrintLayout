@@ -20,8 +20,8 @@ import {
   CLAVES_TAMANO, TAMANOS, emparejarModelos, medirBajoCaja, cajaCaeBien,
 } from './detectarRecuadro.js';
 import { cubreDe, esObligatorio, esObligatorioSuelto, incluyeRecuadroDe, marcaDelModelo, marcasSegunBuscador } from './marcaRecuadro.js';
-import { estaPendiente } from './paraRevisar.js';
-import { cubreSugerido, mismaPlaca } from './placa.js';
+import { estaPendiente, mismaCaja } from './paraRevisar.js';
+import { compararPlaca, cubreSugerido } from './placa.js';
 
 const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' };
 
@@ -31,6 +31,7 @@ const NOMBRE_TAMANO = { grande: 'grande', intermedio: 'mediano', chico: 'chico' 
 //
 //   textBox / incluye   lo que se va a GUARDAR (recuadro y marca de este tamaño)
 //   cubre               el fondo que tapa la franja pintada (§16.6), o null
+//   cubreRehecho        la franja se corrió un poco: el fondo se rehizo ({ dudoso })
 //   sinFranja           el modelo cargado traía la franja pintada y este dibujo ya no
 //   detectado           lo que encontró el buscador en este arte
 //   anterior            lo que tenía este tamaño en el modelo ya cargado (o null)
@@ -404,7 +405,16 @@ export async function analizarCarpeta({ api, listado, modelosCargados = [], prep
           if (r?.ok) ahora = (await preparar(r.dataUrl, key, { giro: slot.giro, ext: r.ext, medirEn: viejo.textBox })).placaEn || null;
           else ahora = franjaDeAntes; // no se pudo volver a leer: queda como estaba
         } catch (_) { ahora = franjaDeAntes; }
-        if (!mismaPlaca(franjaDeAntes, ahora)) {
+        const como = compararPlaca(franjaDeAntes, ahora);
+        if (como === 'corrida' && slot.anterior.cubre) {
+          // La franja se corrió un poco: el fondo se rehace con la de ahora. Si el de antes
+          // o el lugar del nombre estaban acomodados a mano, o hay dudas, queda para mirar.
+          const deAntes = franjaDeAntes.cubre; const c = slot.anterior.cubre;
+          const eraSuyo = mismaCaja(c, deAntes, 0.2); const nombreSuyo = mismaCaja(viejo.textBox, franjaDeAntes.textBox, 0.2);
+          slot.cubreRehecho = { dudoso: !eraSuyo || !nombreSuyo || ahora.motivos.length > 0 };
+          slot.anterior = { ...slot.anterior, cubre: ahora.cubre, ...(nombreSuyo ? { textBox: ahora.textBox } : {}) };
+        }
+        if (como === 'no') {
           slot.sinFranja = true;
           slot.anterior = { ...slot.anterior, incluye: false, cubre: null };
           // El lugar del nombre sigue siendo ese: el cambio de ahí abajo es el que buscaba.
@@ -413,7 +423,7 @@ export async function analizarCarpeta({ api, listado, modelosCargados = [], prep
       }
       slot.duda = slot.cambioDeDibujo;
       slot.eleccion = slot.duda ? null : 'anterior';
-      slot.textBox = viejo.textBox;
+      slot.textBox = slot.anterior.textBox;
       slot.incluye = slot.anterior.incluye;
       slot.cubre = slot.anterior.cubre;
     }
@@ -442,6 +452,7 @@ export function deteccionDe(item, slot) {
     // Pidió "volver a detectar" y no eligió: no cambió nada, sigue como estaba.
     if (slot.duda && !slot.eleccion) return slot.anterior.deteccion || null;
     // Eligió el de antes mirándolo.
+    if (slot.cubreRehecho?.dudoso && !item.revisado && !slot.duda) return { ...(slot.anterior.deteccion || { tipo: 'mano', confianza: 'alta' }), ...(slot.anterior.deteccion?.visto ? { tipo: 'mano', confianza: 'alta' } : {}), visto: false, fondoDudoso: true };
     if (slot.duda) return { ...(slot.anterior.deteccion || { tipo: 'mano', confianza: 'alta' }), visto: true };
     return slot.anterior.deteccion || null; // se conserva con lo que ya se sabía de él
   }

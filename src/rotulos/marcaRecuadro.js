@@ -33,9 +33,10 @@ export function dibujaRecuadro(model, key, noBox = false) {
 export function esObligatorio(model, key) {
   return !!cubreDe(model, key) || esObligatorioSuelto(model, key);
 }
-// La casilla "Fondo obligatorio" sola, sin contar el fondo que tapa la franja.
+// La casilla "Fondo obligatorio" sola. En un tamaño con el fondo que tapa la franja no
+// cuenta: ahí la marca la pone ese fondo (y al sacarlo se va con él), no el operador.
 export function esObligatorioSuelto(model, key) {
-  return model?.sizes?.[key]?.recuadroObligatorio === true && !incluyeRecuadroDe(model, key);
+  return model?.sizes?.[key]?.recuadroObligatorio === true && !incluyeRecuadroDe(model, key) && !cubreDe(model, key);
 }
 
 // "Fondo que tapa la franja" POR TAMAÑO (contrato §16.6): el arte trae pintada una

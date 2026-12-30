@@ -24,7 +24,7 @@ const lanza = (f) => { try { f(); return null; } catch (e) { return e; } };
   for (const id of ['a', 'b', 'c']) store.addFont({ id, familia: id });
   ok(store.removeFont('a').ok && store.listFonts().length === 2, 'normal: sale de la lista');
   fs.renameSync(CAT, `${CAT}-x`);
-  ok(/no se pudo leer la lista/.test(lanza(() => store.removeFont('b'))?.message) && !fs.existsSync(CAT), 'red caída: lo dice y no crea una lista vacía');
+  ok(/No se pudo leer la lista de tipografías/.test(lanza(() => store.removeFont('b'))?.message) && !fs.existsSync(CAT), 'red caída: lo dice y no crea una lista vacía');
   fs.renameSync(`${CAT}-x`, CAT); ok(store.listFonts().length === 2, 'y al volver está todo');
   const ren = fs.renameSync; fs.renameSync = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
   const e1 = lanza(() => store.removeFont('b')); fs.renameSync = ren; ok(e1 && store.listFonts().length === 2, 'si no se puede escribir, falla');

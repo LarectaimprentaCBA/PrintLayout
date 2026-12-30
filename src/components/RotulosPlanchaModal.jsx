@@ -5,6 +5,7 @@ import { PLANCHA_LIST, planchaCeldas } from '../rotulos/planchas.js';
 import { RESIZE_HANDLES, RESIZE_EDGES, moveBox, resizeBox, fullLabelBox, clampCenterRotated, sanitizeBox } from '../rotulos/boxEditing.js';
 import { cubresDe, incluyeRecuadroDe, obligatoriosDe, recuadroQueVa } from '../rotulos/marcaRecuadro.js';
 import { BLEED_MM } from '../rotulos/arteEnElCorte.js';
+import { limpiarTextos, textoDe, textosParaGuardar } from '../rotulos/textoPorTamano.js';
 
 // Armador de plancha de rótulos. Preview en vivo (canvas) de los 3 rótulos:
 // fondo + recuadro dinámico (o sin fondo) + nombre (líneas por tamaño, contorno
@@ -85,7 +86,7 @@ function NumMm({ label, value, onChange }) {
   );
 }
 
-function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox: vaRecuadro, cubre = null, padMm, onPadChange, text, mode, motor = 1, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange }) {
+function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, textColor, boxColor, drawBox: vaRecuadro, cubre = null, padMm, onPadChange, text, mode, motor = 1, onModeChange, outline, onBoxChange, onResetBox, isOverridden, textScale = 1, onTextScaleChange, textoPropio, onTextoPropio }) {
   const DISP_W = 280;
   const drawBox = vaRecuadro && !cubre; // el fondo fijo (§16.6) no abraza al nombre ni le saca aire
   const cutW = cutMm?.w || 40;
@@ -247,6 +248,24 @@ function PlanchaSizePreview({ sizeKey, cutMm, textBox, arteDataUrl, family, text
           </div>
         </div>
       </div>
+      {/* Otro texto sólo para este tamaño (contrato §16.7). */}
+      {onTextoPropio && (textoPropio === undefined ? (
+        <button type="button" data-otro-texto={sizeKey} onClick={() => onTextoPropio(true)}
+          className="mb-2 block text-[11px] text-accent-300 underline decoration-dotted hover:text-accent-200">
+          Escribir otro texto sólo para el {SIZE_LABEL[sizeKey].toLowerCase()}
+        </button>
+      ) : (
+        <div className="mb-2 rounded border border-accent-600/60 bg-ink-900/60 p-2">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-ink-200">
+            <span>Texto sólo para el {SIZE_LABEL[sizeKey].toLowerCase()}</span>
+            <button type="button" data-texto-general={sizeKey} onClick={() => onTextoPropio(false)}
+              className="rounded border border-ink-700 px-2 py-0.5 text-[10px] text-ink-200 hover:bg-ink-800">Volver al texto general</button>
+          </div>
+          <textarea data-texto-propio={sizeKey} value={textoPropio} rows={2} onChange={(e) => onTextoPropio(e.target.value)}
+            className="w-full resize-y rounded border border-ink-700 bg-ink-800 px-2 py-1 text-xs text-ink-100 outline-none focus:border-accent-500" />
+          {!textoPropio.trim() && <span className="text-[10px] text-ink-400">Está vacío: en este tamaño va el texto general.</span>}
+        </div>
+      ))}
       <div ref={frameRef} className="relative mx-auto" style={{ width: `${DISP_W}px`, height: `${dispH}px` }}>
         {/* Arte + línea de CORTE roja (mismo color que la hoja principal y el editor).
             El arte va con su demasía (1 mm por lado, afuera del corte), como en el
@@ -323,7 +342,9 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   const [outline, setOutline] = useState({ enabled: false, color: '#e11d2a', widthMm: 0.3, join: 'round' });
   const [palette, setPalette] = useState(DEFAULT_PALETTE);
   const [text, setText] = useState('');
-  const [debouncedText, setDebouncedText] = useState('');
+  // Texto propio de algún tamaño: { chico: '…' }. Sin la clave, va el general.
+  const [textos, setTextos] = useState({});
+  const [paraVer, setParaVer] = useState({ text: '', textos: {} }); // lo de arriba, con demora
   const [lineModes, setLineModes] = useState(MODOS_AUTO);
   // Reglas del reparto en renglones: un trabajo nuevo usa las nuevas (hasta 4);
   // uno ya armado sigue con las que tenía, para que no cambie al reabrirlo.
@@ -396,12 +417,14 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       setBoxPadMm(init.boxPadMm != null ? normalizePads(init.boxPadMm) : DEFAULT_PADS);
       if (init.outline) setOutline(init.outline);
       setText(init.text || '');
+      setTextos(limpiarTextos(init.nombrePorTamano) || {});
       setLineModes({ ...MODOS_AUTO, ...(init.lineModes || {}) });
       setTextScales(init.textScales || {});
       setMotorTexto(motorDe(init));
     } else {
       // Trabajo nuevo: no arrastrar el nombre ni los renglones del armado anterior.
       setText('');
+      setTextos({});
       setLineModes(MODOS_AUTO);
       setTextScales({});
       setMotorTexto(MOTOR_TEXTO);
@@ -420,9 +443,15 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
   }, [open, api, init]);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedText(text), 220);
+    const t = setTimeout(() => setParaVer({ text, textos }), 220);
     return () => clearTimeout(t);
-  }, [text]);
+  }, [text, textos]);
+
+  // true = abrirlo (arranca con el general, para sacarle lo que sobra); false = volver al general.
+  const cambiarTexto = (key, v) => setTextos((prev) => {
+    const { [key]: _, ...resto } = prev;
+    return v === false ? resto : { ...resto, [key]: v === true ? text : v };
+  });
 
   useEffect(() => {
     if (!open || !api || !selectedModel) { setArteBySize({}); return undefined; }
@@ -490,6 +519,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
     const firstLine = String(text).split('\n')[0].trim();
     const planchaLabel = PLANCHA_LIST.find((p) => p.id === planchaId)?.label || 'Plancha';
     const name = `Rótulos ${selectedModel.nombre} · ${planchaLabel}${firstLine ? ` — ${firstLine}` : ''}`;
+    const propios = textosParaGuardar(text, textos, usedSizes);
     const spec = {
       planchaId,
       modeloId: modelId,
@@ -502,6 +532,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
       ...(cubres ? { recuadroCubre: cubres } : {}),
       boxPadMm,
       text,
+      ...(propios ? { nombrePorTamano: propios } : {}),
       lineModes,
       motorTexto,
       textScales,
@@ -646,7 +677,7 @@ export default function RotulosPlanchaModal({ open, init = null, onSubmit, onClo
                       arteDataUrl={arteBySize[key]} family={family} textColor={textColor} boxColor={recuadroDe(key).boxColor}
                       drawBox={drawBoxDe(key)} cubre={cubres?.[key] || null} padMm={padForSize(boxPadMm, key)}
                       onPadChange={(v) => setBoxPadMm((prev) => ({ ...normalizePads(prev), [key]: v }))}
-                      text={debouncedText} mode={lineModes[key]} motor={motorTexto} outline={outline}
+                      text={textoDe(paraVer.text, paraVer.textos, key)} textoPropio={textos[key]} onTextoPropio={(v) => cambiarTexto(key, v)} mode={lineModes[key]} motor={motorTexto} outline={outline}
                       onModeChange={(m) => setLineModes((prev) => ({ ...prev, [key]: m }))}
                       onBoxChange={(b) => setOverride(key, b)} onResetBox={() => resetOverride(key)}
                       isOverridden={!!boxOverrides[key]}

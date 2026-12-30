@@ -13,7 +13,7 @@
 // Correr: node src/lib/__tests__/rotulosAvisosModelos.test.mjs
 
 import fs from 'node:fs';
-import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, decidirApagar } from '../../rotulos/avisosModelos.js';
+import { BORRAR_LOS_DEMAS_POR_DEFECTO, avisoPedidosSinArmar, avisoSeApagan, avisoBorrarFuente, avisoListaDeCopia, cartelDePublicar, cartelListaDeCopia, decidirApagar } from '../../rotulos/avisosModelos.js';
 
 let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ok   ${m}`); } else { fail++; console.log(`  FALLA ${m}`); } };
@@ -72,7 +72,8 @@ console.log('B1. Tipografías: el cartel y el borrado');
   const todo = cartelDePublicar({ seApagan: [{ id: 'a', nombre: '9' }], activosEnLaWeb: 91, fuentesSeApagan: f(3), fuentesActivas: 5, fuentesMuchas: true });
   ok(todo.muchos && /Son 3 de las 5 tipografías que la web ofrece/.test(todo.alerta) && /1 modelo \(9\) y 3 de las 5 tipografías/.test(todo.confirmar) && /\(4\)/.test(todo.boton), 'modelos y tipografías juntos, y siendo muchas pide la confirmación aparte');
   ok([una.fuentes.detalle, todo.fuentes.detalle, avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 4 }).ofrecer].every((t) => /como (una )?letras? nuevas?/.test(t) && /siguen sin poder armarse/.test(t) && !/se prenden? de nuevo/.test(t)), 'dice la verdad: vuelve con otro identificador y los pedidos sin armar no la encuentran');
-  ok(avisoListaDeCopia({ listasDeCopia: [] }) === '' && avisoListaDeCopia(null) === '' && /lista de tipografías .*dañada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })) && /sin apagar nada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })), 'lista leída de la copia: lo explica antes de publicar');
+  ok(avisoListaDeCopia({ listasDeCopia: [] }) === '' && avisoListaDeCopia(null) === '' && /lista de tipografías .*dañada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })) && /^No se publicó nada/.test(avisoListaDeCopia({ listasDeCopia: ['tipografías'] })), 'lista leída de la copia: no se publica y dice qué hacer');
+  ok(cartelListaDeCopia([]) === '' && /Las listas de modelos y tipografías están dañadas/.test(cartelListaDeCopia(['modelos', 'tipografías'])), 'el cartel rojo las nombra');
   ok(decidirApagar(todo, () => false).publicar === false && decidirApagar(todo, si).apagarFuentes.length === 3, 'si dice que no, no publica');
 
   const p = avisoBorrarFuente('Birds', { ok: true, publicada: true, otras: 4, pedidos: [{ etiqueta: 'PR-9', nombre: 'Ana' }] });

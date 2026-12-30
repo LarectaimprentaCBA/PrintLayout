@@ -206,6 +206,9 @@ console.log('\n7) índices de rótulos (tipografías y modelos)');
   const roto = '[{"id":"f1","familia":"Uno"},{"id":"f2","fam';
   fs.writeFileSync(fontsIdx, roto, 'utf-8');
   ok(rotulosStore.listFonts().map((f) => f.id).join() === 'f1', 'índice roto → se usa el .bak (antes: lista vacía)');
+  let freno = ''; try { rotulosStore.addFont({ id: 'f3', familia: 'Tres' }); } catch (e) { freno = e.message; }
+  ok(/dañada.*no se cambió nada/.test(freno) && fs.readFileSync(fontsIdx, 'utf-8') === roto, 'leída de la copia no se escribe encima hasta que alguien la revise');
+  ok(rotulosStore.darPorBuenas().join() === 'tipografías', 'confirmada, la copia pasa a ser la lista');
   rotulosStore.addFont({ id: 'f3', familia: 'Tres' });
   ok(rotulosStore.listFonts().map((f) => f.id).join() === 'f1,f3', 'agregar otra NO borra las de antes (antes quedaba solo la nueva)');
   ok(fs.readdirSync(dir).some((f) => f.startsWith('fonts-index.json.roto-') && fs.readFileSync(path.join(dir, f), 'utf-8') === roto),
@@ -217,6 +220,7 @@ console.log('\n7) índices de rótulos (tipografías y modelos)');
   ok(fs.existsSync(`${modelsIdx}.bak`) && rotulosStore.listModels()[0].nombre === 'Uno bis', 'modelos: atómico con .bak');
   fs.writeFileSync(modelsIdx, '{', 'utf-8');
   ok(rotulosStore.listModels().length === 1, 'modelos: índice roto → .bak');
+  rotulosStore.darPorBuenas();
   rotulosStore.removeModel('nada');
   ok(rotulosStore.listModels().length === 1, 'y guardar después no lo deja vacío');
 

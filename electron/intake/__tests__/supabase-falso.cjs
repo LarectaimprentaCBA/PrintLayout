@@ -45,7 +45,8 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
   // sinTabla: nombres de tablas que "no existen" (contesta 404 PGRST205, como Supabase).
   // vacia: nombres de tablas que contestan BIEN pero sin ninguna fila (lo que
   //   devuelve Supabase cuando la clave no tiene permiso de lectura sobre la tabla).
-  const estado = { url: '', ignorarCache: false, ahora: null, maxFilas: 1000, sinTotal: false, sinTabla: [], vacia: [] };
+  // sinColumna: columnas que una tabla todavía no tiene (400 al leerlas o escribirlas).
+  const estado = { sinColumna: { modelos_rotulos: ['categoria', 'palabras'], dibujos_sellos: ['palabras'] }, url: '', ignorarCache: false, ahora: null, maxFilas: 1000, sinTotal: false, sinTabla: [], vacia: [] };
   let serie = 0;
 
   // La hora del servidor: la de mentira si se puso, si no la de verdad.
@@ -116,7 +117,8 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
     const camino = decodeURIComponent(u.pathname);
     const cuerpo = await leerCuerpo(req);
 
-    const coincide = (x) => x.veces > 0 && (!x.metodo || x.metodo === req.method) && x.ruta.test(camino) && (!x.si || x.si(u));
+    // (mirar si existe una columna no cuenta para las fallas y las trampas: van a los pedidos de datos)
+    const coincide = (x) => u.searchParams.get('limit') !== '0' && x.veces > 0 && (!x.metodo || x.metodo === req.method) && x.ruta.test(camino) && (!x.si || x.si(u));
 
     // ¿Pasa algo "en el medio" justo antes de atender este pedido? (otra PC)
     for (const t of trampas.filter(coincide)) {
@@ -238,6 +240,12 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       const t = tablas[nombre];
       const eq = /^eq\.(.*)$/.exec(u.searchParams.get('id') || '');
       const id = eq ? eq[1] : null;
+      const faltaCol = (cs) => cs.find((c) => (estado.sinColumna[nombre] || []).includes(c));
+      if (req.method === 'GET' && faltaCol((u.searchParams.get('select') || '').split(','))) {
+        registro.push({ op: 'sin-columna', tabla: nombre });
+        return responder(res, 400, { code: '42703', details: null, hint: null, message: `column ${nombre}.${faltaCol(u.searchParams.get('select').split(','))} does not exist` });
+      }
+      if (req.method === 'GET' && u.searchParams.get('limit') === '0') { registro.push({ op: 'mirar-columna', tabla: nombre }); return responder(res, 200, []); }
       if (req.method === 'GET') {
         let filas = estado.vacia.includes(nombre) ? [] : [...t.values()];
         if (id != null) filas = filas.filter((x) => String(x.id) === id);
@@ -260,6 +268,8 @@ function crearSupabaseFalso({ clave = 'clave-de-prueba' } = {}) {
       if (req.method === 'POST') {
         if (!/resolution=merge-duplicates/.test(req.headers.prefer || '')) return responder(res, 409, { message: 'duplicate key' });
         const filas = JSON.parse(cuerpo.toString('utf8'));
+        const f0 = filas.map((f) => faltaCol(Object.keys(f))).find(Boolean);
+        if (f0) return responder(res, 400, { code: 'PGRST204', message: `Could not find the '${f0}' column of '${nombre}' in the schema cache` });
         for (const fila of filas) {
           t.set(String(fila.id), { ...(t.get(String(fila.id)) || {}), ...fila });
           registro.push({ op: 'tabla', tabla: nombre, id: String(fila.id), fila: JSON.parse(JSON.stringify(fila)) });

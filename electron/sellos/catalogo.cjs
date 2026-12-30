@@ -1,7 +1,7 @@
 // CATÁLOGO DE SELLOS EN DISCO: dibujos, tipografías y sugeridos. No depende de Electron: la carpeta llega
 // por parámetro, así se prueba sin tocar el catálogo de verdad.
 //
-//   <base>/dibujos-index.json        [{ id, codigo, nombre, categoria, archivo, ancho, alto, activo, orden, ... }]
+//   <base>/dibujos-index.json        [{ id, codigo, nombre, categoria, palabras?, archivo, ancho, alto, activo, orden, ... }]
 //   <base>/dibujos/<codigo>-<huella>.svg
 //   <base>/tipografias-index.json    [{ id, familia, archivo, activo, orden, ... }]
 //   <base>/tipografias/<id>-<huella>.ttf
@@ -154,6 +154,21 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
     }
     if (res.nuevos + res.cambiados + res.apagados > 0) guardar(lista);
     return res;
+  }
+
+  /**
+   * Nombre, categoría y palabras de varios de una (contrato §16.8). `reglas` = src/lib/nombresCsv.js
+   * → { tocados, vencidos: [codigo] }  (vencidos = los cambió otra PC: no se tocaron)
+   */
+  function nombrar(cambios, reglas) {
+    const lista = listar();
+    const ahora = new Date().toISOString();
+    const r = reglas.aplicarNombres(lista, cambios, {
+      leer: (d) => ({ nombre: d.nombre === d.codigo ? '' : d.nombre, categoria: d.categoria, palabras: d.palabras }),
+      poner: (d, campo, valor) => { d[campo] = campo === 'nombre' ? valor || d.codigo : valor; d.actualizado = ahora; },
+    });
+    if (r.tocados > 0) guardar(lista);
+    return { tocados: r.tocados, vencidos: r.vencidos.map((d) => d.codigo) };
   }
 
   /** Cambia código, nombre, categoría, orden o prendido/apagado de un dibujo. Nada más. */
@@ -345,7 +360,7 @@ function crearCatalogo(base, { exigir = false, pulso = () => {} } = {}) {
 
   return {
     base, motivoNoEntra, sumarDe, listasDeCopia, darPorBuenas,
-    listar, leerCarpeta, comparar, aplicar, editar, leerSvg, rutaDe,
+    listar, leerCarpeta, comparar, aplicar, editar, nombrar, leerSvg, rutaDe,
     iniciar, tipografias, rutaDeTipografia, agregarTipografia, editarTipografia,
     sugeridos, todosLosSugeridos, guardarSugerido, borrarSugerido,
   };

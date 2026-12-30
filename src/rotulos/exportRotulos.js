@@ -12,6 +12,7 @@ import { makeCanvasMeasure, renderCubrePng, renderOverlayPng } from './drawOverl
 import { planchaCeldas, MARK_MARGIN_MM } from './planchas.js';
 import { recuadroQueVa } from './marcaRecuadro.js';
 import { BLEED_MM, centerCoverRect } from './arteEnElCorte.js';
+import { textoDe } from './textoPorTamano.js';
 import { drawCornerMarks, drawQr } from '../lib/exportPdf.js';
 
 const SIZE_KEYS = ['grande', 'intermedio', 'chico'];
@@ -44,6 +45,7 @@ export async function buildRotulosPlanchaPdf({
   recuadroObligatorio = null, // { grande?: true, ... }: ahí el recuadro va aunque sea noBox (§16.5)
   recuadroCubre = null, // { grande?: {x,y,w,h,rotation,r?}, ... }: fondo fijo que tapa la franja del arte (§16.6)
   text,
+  nombrePorTamano = null, // { grande?: '…', ... }: el texto propio de un tamaño (§16.7)
   lineModes = {},
   motorTexto = 1, // 2 = reparto nuevo, hasta 4 renglones (contrato web §16.2)
   textScales = {},
@@ -62,7 +64,6 @@ export async function buildRotulosPlanchaPdf({
   const pageWpt = pageWidthMm * MM_TO_PT;
   const pageHpt = pageHeightMm * MM_TO_PT;
   const measurePt = makeCanvasMeasure(family);
-  const hasText = String(text ?? '').trim().length > 0;
 
   const doc = await PDFDocument.create();
   doc.setTitle('Rótulos'); doc.setProducer('PrintLayout'); doc.setCreator('PrintLayout');
@@ -94,13 +95,15 @@ export async function buildRotulosPlanchaPdf({
     }
 
     let overlayImg = null;
+    const texto = textoDe(text, nombrePorTamano, key);
+    const hasText = String(texto ?? '').trim().length > 0;
     if (s.textBox && hasText && family && cutW && cutH) {
       const outlineMm = (outline && outline.enabled && outline.widthMm > 0) ? outline.widthMm : 0;
       // El recuadro = la zona dibujada; el nombre se ajusta adentro con el aire
       // (acotado en zonas chicas) + el grosor del contorno.
       const pad = effectivePad(drawBox ? padForSize(boxPadMm, key) : 0, outlineMm, s.textBox);
       const layout = resolveSizeLayout({
-        text, mode: lineModes[key] || 'auto',
+        text: texto, mode: lineModes[key] || 'auto',
         boxWmm: Math.max(1, s.textBox.w - 2 * pad), boxHmm: Math.max(1, s.textBox.h - 2 * pad),
         minPt, maxPt, lineHeightFactor, measurePt,
         motor: motorPara(lineModes[key] || 'auto', motorTexto),

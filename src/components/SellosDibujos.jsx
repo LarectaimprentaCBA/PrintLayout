@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { prepararDibujo } from '../sellos/prepararDibujo.js';
+import { coincide } from '../lib/nombresCsv.js';
 import { mm, tamanosDelDibujo } from '../sellos/vistaSello.js';
 import { BOTON, BOTON_PRINCIPAL, CAMPO, Dibujo, EnSuTamano, Interruptor, TamanosDelDibujo, TextoEditable } from './SellosPiezas.jsx';
 
@@ -94,27 +95,27 @@ function Revision({ rev, svgs, metricas, onCambiar }) {
   );
 }
 
-export default function SellosDibujos({ dibujos, svgs, metricas, rev, progreso, ocupado, onCargar, onCambiarRev, onEditar }) {
+export default function SellosDibujos({ dibujos, svgs, metricas, rev, progreso, ocupado, onCargar, onCambiarRev, onEditar, onNombrar, onImportar }) {
   const [buscar, setBuscar] = useState('');
   const [ver, setVer] = useState('todos');
   const [abierto, setAbierto] = useState(null);
   const categorias = useMemo(() => [...new Set(dibujos.map((d) => d.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [dibujos]);
   if (progreso) return <p data-progreso className="py-10 text-center text-xs text-ink-300">Leyendo los dibujos: {progreso.hecho} de {progreso.total}…</p>;
   if (rev) return <Revision rev={rev} svgs={svgs} metricas={metricas} onCambiar={onCambiarRev} />;
-  const limpio = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  const lista = dibujos.filter((d) => limpio(`${d.codigo} ${d.nombre} ${d.categoria}`).includes(limpio(buscar.trim()))
+  const lista = dibujos.filter((d) => coincide(buscar, d.codigo, d.nombre, d.categoria, d.palabras)
     && (ver === 'todos' || (ver === 'finos' && d.avisos?.length > 0) || (ver === 'apagados' && d.activo === false) || (ver === 'sin' && !d.categoria)));
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar por código, nombre o categoría" className={`${CAMPO} !w-64`} />
+        <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar por código, nombre, categoría o palabra" className={`${CAMPO} !w-64`} />
         <select value={ver} onChange={(e) => setVer(e.target.value)} className={`${CAMPO} !w-44`}>
           <option value="todos">Todos ({dibujos.length})</option>
           <option value="finos">Con avisos ({dibujos.filter((d) => d.avisos?.length).length})</option>
           <option value="sin">Sin categoría ({dibujos.filter((d) => !d.categoria).length})</option>
           <option value="apagados">Apagados ({dibujos.filter((d) => d.activo === false).length})</option>
         </select>
-        <button type="button" data-accion="cargar-carpeta" disabled={ocupado} onClick={onCargar} className={`${BOTON_PRINCIPAL} ml-auto`}>Cargar carpeta…</button>
+        <button type="button" data-accion="importar-nombres" disabled={ocupado || !dibujos.length} onClick={onImportar} className={`${BOTON} ml-auto`} title="Poner de una el nombre, la categoría y las palabras de búsqueda de muchos dibujos, desde una lista .csv. Primero se ve qué va a cambiar.">Importar nombres y categorías…</button>
+        <button type="button" data-accion="cargar-carpeta" disabled={ocupado} onClick={onCargar} className={BOTON_PRINCIPAL}>Cargar carpeta…</button>
       </div>
       {lista.length === 0 ? (
         <p className="rounded border border-dashed border-ink-700 py-8 text-center text-xs text-ink-500">{dibujos.length ? 'Ningún dibujo coincide.' : 'Todavía no hay dibujos. Traelos con “Cargar carpeta” (archivos .svg).'}</p>
@@ -131,6 +132,7 @@ export default function SellosDibujos({ dibujos, svgs, metricas, rev, progreso, 
                   </div>
                   <TextoEditable valor={d.nombre === d.codigo ? '' : d.nombre} placeholder="Nombre" onGuardar={(nombre) => onEditar(d.id, { nombre })} />
                   <TextoEditable valor={d.categoria || ''} placeholder="Categoría" opciones={categorias} onGuardar={(categoria) => onEditar(d.id, { categoria })} />
+                  <TextoEditable valor={d.palabras || ''} placeholder="Palabras de búsqueda, separadas por coma" title="Otras palabras con las que el cliente puede buscarlo, separadas por coma" onGuardar={(palabras) => onNombrar(d.id, { palabras })} />
                   <button type="button" onClick={() => setAbierto(abierto === d.id ? null : d.id)} className={`text-left text-[10px] hover:underline ${d.avisos?.length ? 'text-amber-300' : 'text-ink-400'}`}>
                     {abierto === d.id ? 'Cerrar' : `${d.avisos?.length ? 'Con aviso · ' : ''}Ver en su tamaño`}
                   </button>

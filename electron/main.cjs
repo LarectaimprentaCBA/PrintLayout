@@ -1057,6 +1057,32 @@ require('./sellos/ipc.cjs').registrar({
 
 ipcMain.handle('rotulos:fonts-list', () => rotulosStore.listFonts());
 
+// Las dos listas de Rótulos y cómo están: si no se pudieron leer, lo dice (no es lo mismo
+// que "no hay nada"); si salieron de la copia anterior, también.
+ipcMain.handle('rotulos:listas', () => {
+  try { return { ok: true, ...rotulosStore.listas() }; } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('rotulos:listas-confirmar', () => {
+  try { return { ok: true, hechas: rotulosStore.darPorBuenas() }; } catch (err) { return { ok: false, error: err.message }; }
+});
+
+// Nombre, categoría y palabras de búsqueda de los modelos (contrato §16.8).
+const nombresCsv = require('./nombres-csv.cjs');
+ipcMain.handle('rotulos:nombres-elegir', async () => {
+  try {
+    return { ok: true, ...(await nombresCsv.elegirArchivo({ ultimasCarpetas, dialog, ventana: BrowserWindow.getFocusedWindow(), clave: 'nombres-csv' })) };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('rotulos:nombres-guardar', async (_evt, { cambios, copia = false } = {}) => {
+  try {
+    const reglas = await nombresCsv.cargarReglas();
+    rotulosStore.comprobarLista('modelos');
+    const copiaEn = copia ? rotulosCarpeta.respaldarIndice(rotulosStore.rotulosDir(), new Date(), 'nombres') : null;
+    if (copia && !copiaEn) throw new Error('No se pudo guardar la copia de antes. No se cambió nada.');
+    return { ...rotulosStore.nombrarModelos(Array.isArray(cambios) ? cambios : [], reglas), copia: copiaEn };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+
 // Tipografías instaladas en Windows (texto en la etiqueta). La lista se guarda
 // en userData para no releer cientos de archivos en cada arranque.
 const systemFonts = require('./system-fonts.cjs');
@@ -1121,6 +1147,7 @@ ipcMain.handle('rotulos:font-add', async () => {
     });
     if (resp.response !== 0) return { canceled: true };
 
+    rotulosStore.comprobarLista('tipografías');
     rotulosStore.ensureDirs();
     const id = rotulosStore.generateId('font');
     const destPath = path.join(rotulosStore.fontsDir(), `${id}.${ext}`);
@@ -1207,6 +1234,7 @@ ipcMain.handle('rotulos:model-save', async (_evt, payload) => {
     if (!sizes || Object.keys(sizes).length === 0) {
       return { ok: false, error: 'Subí al menos una imagen para guardar el modelo.' };
     }
+    rotulosStore.comprobarLista('modelos'); // antes de pisar ningún dibujo
     rotulosStore.ensureDirs();
     const id = reqId || rotulosStore.generateId('rot');
     const dir = rotulosStore.modelDir(id);
@@ -1296,6 +1324,7 @@ ipcMain.handle('rotulos:carpeta-leer', (_evt, rel) => {
 // Copia de resguardo de los modelos antes de reemplazar el catálogo.
 ipcMain.handle('rotulos:models-respaldar', () => {
   try {
+    rotulosStore.comprobarLista('modelos');
     const r = rotulosCarpeta.respaldarModelos(rotulosStore.rotulosDir());
     return { ok: true, carpeta: r?.carpeta || null, modelos: r?.modelos || 0 };
   } catch (err) {
@@ -1310,6 +1339,7 @@ ipcMain.handle('rotulos:models-anotar', (_evt, { cambios, copia = false } = {}) 
   try {
     const lista = Array.isArray(cambios) ? cambios : [];
     if (lista.length === 0) return { ok: true, tocados: 0 };
+    rotulosStore.comprobarLista('modelos');
     const copiaEn = copia ? rotulosCarpeta.respaldarIndice(rotulosStore.rotulosDir()) : null;
     const r = rotulosStore.anotarModelos(lista);
     return { ok: true, tocados: r.tocados, copia: copiaEn };
@@ -1340,6 +1370,7 @@ ipcMain.handle('rotulos:respaldo-leer', (_evt, nombre) => {
 ipcMain.handle('rotulos:respaldo-mirar', (_evt, nombre) => {
   try {
     if (!rotulosCarpeta.esCopiaDeLista(nombre)) return { ok: true, vistos: [], otroArte: [] };
+    if (rotulosCarpeta.esCopiaDeNombres(nombre)) return { ok: true, ...rotulosCarpeta.restaurarNombres(rotulosStore.rotulosDir(), nombre, { simular: true }) };
     return { ok: true, ...rotulosCarpeta.restaurarCopiaDeLista(rotulosStore.rotulosDir(), nombre, { simular: true }) };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -1351,7 +1382,7 @@ ipcMain.handle('rotulos:respaldo-mirar', (_evt, nombre) => {
 ipcMain.handle('rotulos:respaldo-restaurar', (_evt, nombre) => {
   try {
     rotulosStore.ensureDirs();
-    const restaurar = rotulosCarpeta.esCopiaDeLista(nombre) ? rotulosCarpeta.restaurarCopiaDeLista : rotulosCarpeta.restaurarRespaldo;
+    const restaurar = rotulosCarpeta.esCopiaDeNombres(nombre) ? rotulosCarpeta.restaurarNombres : rotulosCarpeta.esCopiaDeLista(nombre) ? rotulosCarpeta.restaurarCopiaDeLista : rotulosCarpeta.restaurarRespaldo;
     const r = restaurar(rotulosStore.rotulosDir(), nombre, {
       escribirIndice: (lista) => rotulosStore.reemplazarModelos(lista),
     });

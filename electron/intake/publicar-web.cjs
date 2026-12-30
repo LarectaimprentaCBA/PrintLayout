@@ -353,7 +353,7 @@ const NIVELES = { [BUCKET_MODELOS]: 1, [BUCKET_FUENTES]: 0, [BUCKET_MAZOS]: 0, [
 function paresDeModelos(filas) {
   const out = [];
   for (const f of filas || []) {
-    const quien = `el modelo «${f?.nombre || f?.id}»`;
+    const quien = `el modelo «${modeloDeLaWeb(f)}»`;
     let sizes = f?.sizes;
     let roto = false;
     if (typeof sizes === 'string') { try { sizes = JSON.parse(sizes); } catch (_) { roto = true; } }
@@ -369,6 +369,11 @@ function paresDeModelos(filas) {
 }
 const paresDeFuentes = (filas) => (filas || []).map((f) => ({ quien: `la tipografía «${f?.familia || f?.id}»`, direccion: f?.archivo_url }));
 const paresDeFuentesFotos = (filas) => (filas || []).map((f) => ({ quien: `la letra de fotos «${f?.familia || f?.id}»`, direccion: f?.archivo_url }));
+// Cómo se nombra un modelo publicado: su número y, si tiene otro, su nombre.
+function modeloDeLaWeb(f) {
+  const [numero, nombre] = [String(f?.numero || '').trim(), String(f?.nombre || '').trim()];
+  return numero && nombre && numero !== nombre ? `${numero} ${nombre}` : nombre || numero || String(f?.id);
+}
 const paresDeMazos = (filas) => (filas || []).map((f) => ({ quien: `el mazo «${f?.nombre || f?.id}»`, direccion: f?.preview_path }));
 
 // Lo que esas direcciones dejan EN USO en `bucket`:
@@ -564,9 +569,7 @@ function sonMuchos(seApagan, activos) {
 async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(null), apagar = [], apagarFuentes = [], confirmaMuchos = false }) {
   const models = store.listModels();
   const fonts = store.listFonts();
-  // Con una lista leída de la copia anterior no se sabe qué falta de verdad: no se apaga.
-  const deCopia = listasDeCopia(store);
-  const aApagar = new Set(deCopia.includes('modelos') ? [] : (apagar || []).map(String));
+  const aApagar = new Set((apagar || []).map(String));
   const result = {
     total: models.length,
     publicados: 0,
@@ -599,6 +602,21 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
     // Tipografías ACTIVAS en la web que no están en el catálogo de esta PC.
     soloEnLaWeb: [], // [{ tipo: 'tipografía', nombre, id }]
   };
+
+  // Con una lista que no se pudo leer, o leída de su copia anterior, no se toca la web.
+  if (store.listas) {
+    const { problemas } = store.listas();
+    if (problemas.length) throw new Error(problemas.join(' '));
+  }
+  const deCopia = listasDeCopia(store);
+  if (deCopia.length) throw new Error(`La lista de ${deCopia.join(' y la de ')} está dañada y se está viendo la copia anterior: no se publicó nada. Primero revisala y confirmala (cartel rojo), o volvé a un respaldo.`);
+
+  // Categoría y palabras de búsqueda (contrato §16.8): hasta que la tabla tenga esas
+  // columnas se publica sin ellas.
+  const columnas = await supabase.columnasQueHay(cfg, 'modelos_rotulos', ['categoria', 'palabras']);
+  const sinColumna = [['categoria', 'las categorías'], ['palabras', 'las palabras de búsqueda']]
+    .filter(([c]) => !columnas.includes(c) && models.some((m) => m[c])).map(([, que]) => que);
+  if (sinColumna.length) result.avisos.push(`La web todavía no tiene lugar para ${sinColumna.join(' ni para ')} de los modelos: se publicó todo lo demás. Cuando esté, publicá de nuevo.`);
 
   // Lo que la web tiene publicado ahora. Si no se puede leer, no se publica
   // nada: sin eso no se sabe qué ya está arriba.
@@ -683,11 +701,12 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       const sizes = {};
       for (const key of SIZE_KEYS) if (nuevos[key]) sizes[key] = nuevos[key];
 
-      // numero = con el que el cliente busca en "Nuevo trabajo" (hoy = nombre).
+      // numero = el del modelo; nombre = el que lee el cliente (el número, si no se cargó).
       const row = {
         id: m.id,
         numero: m.numero || m.nombre || '',
-        nombre: m.nombre || '',
+        nombre: m.titulo || m.nombre || '',
+        ...Object.fromEntries(columnas.map((c) => [c, m[c] || ''])),
         sizes,
         arte_incluye_recuadro: !!m.arteIncluyeRecuadro,
         activo: true,
@@ -769,11 +788,11 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   let frenados = 0;
   for (const [id, filaVieja] of modelosWeb) {
     if (idsModelos.has(id)) continue;
-    let nombre = filaVieja.nombre || id;
+    let nombre = modeloDeLaWeb(filaVieja);
     try {
       const filaWeb = await supabase.getModeloRotulo(cfg, id); // como está ahora
       if (!filaWeb) continue; // ya lo quitaron de la web
-      nombre = filaWeb.nombre || id;
+      nombre = modeloDeLaWeb(filaWeb);
       if (filaWeb.activo !== false) {
         let apagado = false;
         if (aApagar.has(id) && models.length > 0 && (!publicacionEntera || faltaConfirmar)) frenados += 1;
@@ -825,8 +844,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
   // así la web siempre queda con alguna.
   const idsFuentes = new Set(fonts.map((f) => String(f.id)));
   try { for (const f of store.listFonts()) idsFuentes.add(String(f.id)); } catch (_) { /* queda la lista del principio */ }
-  const fuentesDeCopia = deCopia.includes('tipografías');
-  const pedidasFuentes = new Set(fuentesDeCopia ? [] : (apagarFuentes || []).map(String));
+  const pedidasFuentes = new Set((apagarFuentes || []).map(String));
   const fuentesActivas = [...fuentesWeb.values()].filter((f) => f.activo !== false);
   const nFuentes = fuentesActivas.filter((f) => pedidasFuentes.has(String(f.id)) && !idsFuentes.has(String(f.id))).length;
   const noApagarFuentes = nFuentes === 0 ? null
@@ -834,8 +852,7 @@ async function publicarRotulos({ supabase, cfg, store, anotador = crearAnotador(
       : result.faltanArchivos.some((f) => f.tipo === 'tipografía') ? 'faltan'
         : result.fuentesPublicadas === 0 ? 'nada'
           : (sonMuchos(nFuentes, fuentesActivas.length) && confirmaMuchos !== true) ? 'muchos' : null;
-  result.fuentesSinApagarPorque = fuentesDeCopia ? 'copia' : noApagarFuentes;
-  if (deCopia.includes('modelos')) result.sinApagarPorque = 'copia';
+  result.fuentesSinApagarPorque = noApagarFuentes;
   for (const [id, filaVieja] of fuentesWeb) {
     if (idsFuentes.has(id)) continue;
     const item = { tipo: 'tipografía', nombre: filaVieja.familia || id, id };
@@ -910,7 +927,7 @@ async function compararConLaWeb({ supabase, cfg, store }) {
   // dejar la web sin modelos): la lista va vacía, igual que al publicar.
   const seApagan = models.length === 0 || deCopia.includes('modelos') ? [] : activos
     .filter((f) => !ids.has(String(f.id)))
-    .map((f) => ({ id: String(f.id), nombre: String(f.nombre || f.id) }))
+    .map((f) => ({ id: String(f.id), nombre: modeloDeLaWeb(f) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
   const fonts = store.listFonts();
   const idsF = new Set(fonts.map((f) => String(f.id)));

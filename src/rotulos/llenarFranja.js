@@ -40,7 +40,9 @@ export function candidatos(models) {
 }
 
 // Decide un tamaño con lo que midió prepararArte (`p`: placaEn, cajaBuscador, tipo).
-// → { estado: 'cambia' | 'queda', porque?, aMano, antes, despues, motivos }
+// → { estado: 'cambia' | 'queda', porque?, aMano, antes, despues, motivos, dudoso?, sinTildar? }
+//   dudoso    al guardarlo queda en "Para revisar" (tapa dibujo, deja blanco a la vista...)
+//   sinTildar viene destildado: el fondo tapa dibujo, o sus puntas no se pudieron medir
 export function decidirTamano(m, key, p) {
   const s = m.sizes[key];
   const incluye = incluyeRecuadroDe(m, key);
@@ -56,9 +58,11 @@ export function decidirTamano(m, key, p) {
   const textBox = aMano || yaLlena ? s.textBox : placa.textBox;
   if (!cubre && textBox === s.textBox) return queda(aMano ? 'La franja es de color (no se tapa) y el lugar del nombre lo acomodaste vos.' : 'La franja es de color (no se tapa) y el nombre ya la llena.');
   const motivos = cubre ? [...placa.motivos] : [];
-  if (cubre && seSale(textBox, cubre)) motivos.push('El lugar del nombre, que acomodaste a mano, se sale del fondo.');
+  const afuera = !!cubre && seSale(textBox, cubre);
+  if (afuera) motivos.push('El lugar del nombre, que acomodaste a mano, se sale del fondo.');
+  const dudas = cubre ? placa.dudas || [] : [];
   if (cubre && !incluye) motivos.push('En este tamaño habías destildado «el arte ya trae el recuadro»: el fondo pasa a ser fijo.');
-  return { estado: 'cambia', aMano, antes, despues: { textBox, incluye, cubre }, motivos, ...(cubre ? {} : { deColor: true }) };
+  return { estado: 'cambia', aMano, antes, despues: { textBox, incluye, cubre }, motivos, dudoso: afuera || dudas.length > 0, sinTildar: dudas.includes('tapa') || dudas.includes('puntas'), ...(cubre ? {} : { deColor: true }) };
 }
 
 // Calcula todo. sigue(): false = cortar.
@@ -85,6 +89,16 @@ export async function calcularLlenado({ api, models, preparar, onProgreso, sigue
   return { filas: filas.sort(orden), sinLeer };
 }
 
+// Lo que se anota de un tamaño que se guarda con dudas: queda en "Para revisar" por el
+// fondo, sin que vuelva lo que el operador ya había dado por bueno.
+function conDuda(d) {
+  const yaVisto = !d || d.visto;
+  return { tipo: yaVisto && d?.tipo !== 'recuadro' ? 'mano' : d.tipo, confianza: yaVisto ? 'alta' : d.confianza, ...(!yaVisto && d.marcaCambiada ? { marcaCambiada: true } : {}), visto: false, fondoDudoso: true };
+}
+
+// Las que vienen tildadas al abrir.
+export const vieneTildada = (f) => f.estado === 'cambia' && !f.sinTildar;
+
 // Lo que se manda a anotar de las filas aceptadas, contra el catálogo como está AHORA:
 // un modelo que cambió desde que se calculó (otra PC) no se toca.
 // → { cambios, vencidos: [nombre, ...] }
@@ -100,6 +114,7 @@ export function cambiosDeLlenado(filas, modelosDeAhora) {
     porId.get(f.id).sizes[f.key] = {
       ...(textBox === f.antes.textBox ? {} : { textBox }),
       ...(cubre ? { recuadroCubre: cubre, recuadroObligatorio: true } : {}),
+      ...(cubre && f.dudoso ? { deteccion: conDuda(s.deteccion) } : {}),
     };
   }
   return { cambios: [...porId.values()], vencidos: [...vencidos] };

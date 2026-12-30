@@ -3,6 +3,10 @@
 //   npm run installer   → ARMA en release/<versión>, sin subir nada
 //   npm run release     → SUBE a GitHub, como borrador, ese mismo archivo ya armado
 //
+// Y uno para cuando la versión ya armada no se publicó y hay que armarla de nuevo:
+//
+//   npm run installer:apartar → le cambia el nombre a release/<versión>
+//
 // Reglas:
 //   · Cada versión sale en su carpeta nueva. Nunca se vacía ni se borra otra. Si
 //     la carpeta de esta versión ya existe (armado anterior o cortado), se frena.
@@ -17,7 +21,7 @@ const { spawnSync } = require('node:child_process');
 const { parsearLatestYml } = require('../electron/revistamaker.cjs');
 
 const RAIZ = path.join(__dirname, '..');
-const ADENTRO = ['package.json', 'electron/main.cjs', 'src/sellos/armadoSello.js', 'src/sellos/comprobarSugerido.js'];
+const ADENTRO = ['package.json', 'electron/main.cjs', 'src/sellos/armadoSello.js', 'src/sellos/comprobarSugerido.js', 'src/lib/nombresCsv.js'];
 
 function leerPaquete(raiz) {
   const pkg = JSON.parse(fs.readFileSync(path.join(raiz, 'package.json'), 'utf8'));
@@ -177,12 +181,50 @@ function publicar({ raiz = RAIZ, correr = correrDeVerdad, log = console.log } = 
   return { ...ok, commit, tag };
 }
 
-module.exports = { armar, publicar, comprobarCarpeta, comprobarAdentro, rutas };
+// Aparta un armado que no se publicó, para poder armar la misma versión con otro código:
+// release/<versión> pasa a llamarse release/<versión>-sin-publicar-<commit>. Sólo cambia
+// el nombre. Ante cualquier duda frena y no toca nada.
+function apartar({ raiz = RAIZ, correr = correrDeVerdad, log = console.log, renombrar = fs.renameSync } = {}) {
+  const pkg = leerPaquete(raiz);
+  const { version } = pkg;
+  const r = rutas(raiz, version);
+  const tag = `v${version}`;
+  const repo = `${pkg.build.publish.owner}/${pkg.build.publish.repo}`;
+  if (!fs.existsSync(r.dir)) throw new Error(`No hay ninguna carpeta release/${version}: no hace falta apartar nada.`);
+  // 1) Tiene que ser un armado terminado y comprobado.
+  const constancia = path.join(r.dir, r.constancia);
+  if (!fs.existsSync(constancia)) throw new Error(`release/${version} no es un armado terminado (falta ${r.constancia}): no se toca. Avisar antes de seguir.`);
+  let hecho = null;
+  try { hecho = JSON.parse(fs.readFileSync(constancia, 'utf8')); } catch (_) { /* frena abajo */ }
+  if (!hecho || !/^[0-9a-f]{40}$/.test(hecho.commit || '')) throw new Error(`No se entiende ${r.constancia} de release/${version}: no se toca. Avisar antes de seguir.`);
+  const ok = comprobarCarpeta(raiz, version);
+  if (hecho.version !== version || hecho.sha512 !== ok.sha512 || hecho.size !== ok.size) throw new Error(`El instalador de release/${version} cambió después de armarse: no se toca. Avisar antes de seguir.`);
+  // 2) De otro código que el de ahora.
+  const commit = commitLimpio(correr);
+  if (hecho.commit === commit) throw new Error(`release/${version} ya está armada con el código de ahora (${commit.slice(0, 7)}): no hay nada que apartar.`);
+  // 3) Que no haya salido a GitHub. Los borradores sólo se ven con permiso para escribir.
+  const queEra = 'No se pudo consultar GitHub: no se tocó nada';
+  if (pedir(correr, 'gh', ['api', `repos/${repo}`, '--jq', '.permissions.push'], queEra) !== 'true') throw new Error('Con este permiso GitHub no muestra los borradores: no se puede saber si esta versión ya se subió. No se tocó nada.');
+  const ya = pedir(correr, 'gh', ['api', '--paginate', `repos/${repo}/releases`, '--jq', '.[].tag_name'], queEra);
+  if (ya.split(/\r?\n/).includes(tag)) throw new Error(`En GitHub ya hay una ${tag} (publicada o en borrador): esa carpeta no se aparta. Avisar antes de seguir.`);
+  if (pedir(correr, 'git', ['ls-remote', 'origin', `refs/tags/${tag}`], queEra)) throw new Error(`En GitHub ya existe la etiqueta ${tag}: esa carpeta no se aparta. Avisar antes de seguir.`);
+  // 4) Que el nombre nuevo esté libre.
+  const nombre = `${version}-sin-publicar-${hecho.commit.slice(0, 7)}`;
+  const destino = path.join(raiz, 'release', nombre);
+  if (fs.existsSync(destino)) throw new Error(`Ya existe release/${nombre}: no se pisa. No se tocó nada.`);
+  try { renombrar(r.dir, destino); } catch (e) {
+    throw new Error(`Windows no dejó cambiarle el nombre a release/${version} (${e.code || e.message}). No insistir ni buscarle la vuelta: avisar.`);
+  }
+  log(`LISTO: release/${version} ahora es release/${nombre}. No se borró nada. Ya se puede armar de nuevo.`);
+  return { version, commit: hecho.commit, nombre };
+}
+
+module.exports = { armar, publicar, apartar, comprobarCarpeta, comprobarAdentro, rutas };
 
 if (require.main === module) {
-  const paso = { armar, publicar }[process.argv[2]];
+  const paso = { armar, publicar, apartar }[process.argv[2]];
   try {
-    if (!paso) throw new Error('Uso: node scripts/instalador.cjs armar | publicar');
+    if (!paso) throw new Error('Uso: node scripts/instalador.cjs armar | publicar | apartar');
     paso();
   } catch (err) {
     console.error(`\nFRENADO: ${err.message}`);

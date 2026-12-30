@@ -7,9 +7,9 @@ import path from 'node:path';
 import rotulosModelo from '../../../electron/rotulos-modelo.cjs';
 import rotulosCarpeta from '../../../electron/rotulos-carpeta.cjs';
 import { PPM, SANGRADO_MM, TAMANOS, detectarRecuadro, medidaDeTrabajo } from '../../rotulos/detectarRecuadro.js';
-import { cubreEnElArte, cubreSugerido, medirPlaca, mismaPlaca } from '../../rotulos/placa.js';
+import { compararPlaca, cubreEnElArte, cubreSugerido, medirPlaca } from '../../rotulos/placa.js';
 import { cubreDe, cubresDe, esObligatorio, esObligatorioSuelto, limpiarCubre, limpiarCubres, obligatoriosDe, recuadroQueVa } from '../../rotulos/marcaRecuadro.js';
-import { calcularLlenado, cambiosDeLlenado, candidatos } from '../../rotulos/llenarFranja.js';
+import { calcularLlenado, cambiosDeLlenado, candidatos, decidirTamano, vieneTildada } from '../../rotulos/llenarFranja.js';
 import { createRotuloIntakeHandler } from '../../rotulos/intakeOrder.js';
 import { loadRotulosInputs } from '../../rotulos/rotulosInputs.js';
 import { analizarCarpeta, elegirRecuadro, guardarLote } from '../../rotulos/cargaCarpeta.js';
@@ -106,6 +106,7 @@ console.log('D. Qué fondo va, y la receta manda');
 {
   const m = modelo('3', { grande: { recuadroCubre: cubre, recuadroObligatorio: true }, chico: { recuadroObligatorio: true } });
   igual([cubreDe(m, 'grande'), cubreDe(m, 'chico'), cubresDe(m), cubresDe(modelo('9'))], [cubre, null, { grande: cubre }, null], 'se lee por tamaño');
+  igual(esObligatorioSuelto(modelo('2', { grande: { recuadroCubre: cubre, recuadroObligatorio: true, arteIncluyeRecuadro: false } }), 'grande'), false, 'con el fondo que tapa, la casilla suelta no cuenta: al sacarlo no aparece tildada');
   igual([esObligatorio(m, 'grande'), esObligatorioSuelto(m, 'grande'), esObligatorio(m, 'chico'), obligatoriosDe(m)], [true, false, false, { grande: true }], 'con fondo que tapa es obligatorio aunque el arte traiga el recuadro; sin él, no');
   igual(esObligatorio(modelo('2', { grande: { recuadroCubre: cubre, arteIncluyeRecuadro: false } }), 'grande'), true, 'y también con la marca destildada (modelo 2)');
   igual(recuadroQueVa(m, 'grande', { noBox: true, boxColor: '#00f', cubres: { grande: cubre } }), { drawBox: true, boxColor: '#00f', cubre }, 'va siempre, con el color elegido');
@@ -196,6 +197,16 @@ console.log('F. "Llenar la franja": calcula sin guardar, respeta lo hecho a mano
   igual([cambios.map((c) => c.id), vencidos], [['a'], ['c']], 'guarda sólo lo aceptado que no haya cambiado desde otra PC');
   const nueva = rotulosModelo.anotarEnLista(models, cambiosDeLlenado(r.filas, models).cambios).lista;
   igual([nueva[0].sizes.grande.textBox, nueva[0].sizes.grande.recuadroCubre, nueva[0].sizes.grande.recuadroObligatorio, nueva[1].sizes.grande.textBox, nueva[2].sizes.grande.arteIncluyeRecuadro], [por.a.despues.textBox, por.a.despues.cubre, true, corrida, false], 'al guardar queda lo que se vio');
+  {
+    const base = por.a; const conD = (dudas, d = models[0].sizes.grande.deteccion) => {
+      const mm = uno('a', { deteccion: d }); const f = { ...base, ...decidirTamano(mm, 'grande', { ...buscar(buena), placaEn: { ...buscar(buena).placa, dudas, motivos: dudas.map(String) } }) };
+      return [vieneTildada(f), rotulosModelo.anotarEnLista([mm], cambiosDeLlenado([f], [mm]).cambios).lista[0].sizes.grande.deteccion];
+    };
+    igual([conD([])[0], conD(['sigue'])[0], conD(['tapa'])[0], conD(['puntas'])[0], conD(['sigue', 'tapa'])[0]], [true, true, false, false, false], 'los que tapan dibujo o con puntas sin medir vienen destildados');
+    igual([conD([])[1].fondoDudoso, conD(['sigue'])[1], conD(['tapa'])[1]], [undefined, ...[0, 1].map(() => ({ tipo: 'recuadro', confianza: 'alta', visto: false, fondoDudoso: true }))], 'y si se guardan, la duda queda anotada');
+    ok(estaPendiente(conD(['tapa'])[1]) && !estaPendiente(conD([])[1]), 'así siguen en «Para revisar»');
+    igual(conD(['tapa'], { tipo: 'nada', confianza: 'baja', visto: true })[1], { tipo: 'mano', confianza: 'alta', visto: false, fondoDudoso: true }, 'sin que vuelva lo que ya se había dado por bueno');
+  }
   igual(candidatos(nueva).map((x) => x.m.id), ['d', 'r'], 'y una segunda pasada ya no los ofrece');
   igual(await calcularLlenado({ api, models, preparar, sigue: () => false }), null, 'se puede cortar');
   const sinDet = { ...models[0], sizes: { grande: { ...models[0].sizes.grande, deteccion: undefined } } };
@@ -208,9 +219,9 @@ console.log('G. Volver a cargar la carpeta sin el blanco pintado');
   const franja = { x: 5, y: 28, w: 50, h: 6.6, r: 0.7 }; const con = conFranja('grande', franja);
   const sin = lienzo('grande'); pintar(sin, () => true, ruido); const azul = conFranja('grande', franja, [30, 60, 200]);
   const deAntes = buscar(con).textBox; const suCubre = buscar(con).placa.cubre;
-  const cargar = async (nueva, s = {}) => {
+  const cargar = async (nueva, s = {}, otroDibujo = true) => { // otroDibujo: también cambió lo que hay debajo del nombre
     const ims = { viejo: con, nuevo: nueva };
-    const preparar = async (d, k, o = {}) => { const im = ims[d]; const r = k === 'grande' ? buscar(im) : { textBox: caja, tipo: 'libre' }; return { dataUrl: d, ext: 'png', wPx: 100, hPx: 100, giro: 0, confianza: 'alta', notas: {}, thumb: 't', firma, mapa: o.conMapa ? { ...mapa, color: mapa.color.map((v) => (im === con ? v : 200)) } : null, ...r, placaEn: o.medirEn ? medirPlaca(im.d, im.W, im.H, k, o.medirEn) : null }; };
+    const preparar = async (d, k, o = {}) => { const im = ims[d]; const r = k === 'grande' ? buscar(im) : { textBox: caja, tipo: 'libre' }; return { dataUrl: d, ext: 'png', wPx: 100, hPx: 100, giro: 0, confianza: 'alta', notas: {}, thumb: 't', firma, mapa: o.conMapa ? { ...mapa, color: mapa.color.map((v) => (im === con || !otroDibujo ? v : 200)) } : null, ...r, placaEn: o.medirEn ? medirPlaca(im.d, im.W, im.H, k, o.medirEn) : null }; };
     const cat = [{ id: 'rot_a', nombre: '50', updatedAt: 'f', arteIncluyeRecuadro: true, sizes: { grande: { arteFile: 'g.png', textBox: deAntes, arteIncluyeRecuadro: true, recuadroCubre: suCubre, recuadroObligatorio: true, deteccion: { tipo: 'recuadro', confianza: 'alta' }, ...s } } }];
     const guardados = [];
     const api = { carpetaLeer: async () => ({ ok: true, dataUrl: 'nuevo', ext: 'png' }), readImage: async () => ({ ok: true, dataUrl: 'viejo' }), modelsRespaldar: async () => ({ ok: true }), modelsOrdenar: async () => {}, modelSave: async (p) => { guardados.push(p); return { ok: true, model: { id: p.id || 'n' } }; } };
@@ -230,7 +241,22 @@ console.log('G. Volver a cargar la carpeta sin el blanco pintado');
   igual([elegido.incluye, elegido.cubre], [false, null], 'y elegir "el de antes" no se los devuelve');
   const nuevo = await analizarCarpeta({ api: { carpetaLeer: async () => ({ ok: true, dataUrl: 'n', ext: 'png' }) }, listado: { modelos: [{ numero: '99', archivos: { grande: { rel: 'g', nombre: 'g.png' } } }] }, modelosCargados: [], preparar: async (d, k) => ({ dataUrl: d, giro: 0, confianza: 'alta', notas: {}, firma, ...buscar(con) }) });
   igual([nuevo.items[0].slots.grande.cubre, nuevo.items[0].slots.grande.textBox], [suCubre, deAntes], 'un modelo nuevo con la franja pintada ya entra con el nombre llenándola y su fondo');
-  ok(mismaPlaca(buscar(con).placa, buscar(con).placa) && !mismaPlaca(buscar(con).placa, null), 'comparar franjas');
+  const placaDe = (f) => buscar(conFranja('grande', f)).placa; const P = buscar(con).placa;
+  igual([compararPlaca(P, P), compararPlaca(P, placaDe({ ...franja, y: 28.4 })), compararPlaca(P, placaDe({ ...franja, w: 47 })), compararPlaca(P, placaDe({ ...franja, y: 12 })), compararPlaca(P, buscar(azul).placa), compararPlaca(P, null)], ['igual', 'corrida', 'corrida', 'no', 'no', 'no'], 'comparar franjas: igual, corrida o no está');
+  for (const [n, f] of [['corrida 0,4 mm', { ...franja, y: 28.4 }], ['corrida 1,5 mm', { ...franja, y: 29.5 }], ['un poco más grande', { ...franja, x: 4.4, w: 51.2, h: 7 }]]) {
+    const im = conFranja('grande', f); const r = await cargar(im, {}, false); const p = buscar(im).placa;
+    igual([r.g.recuadroCubre, r.g.textBox, r.g.arteIncluyeRecuadro, !!r.g.deteccion?.fondoDudoso, r.slot.duda], [p.cubre, p.textBox, true, false, false], `franja ${n}: el fondo y el nombre se rehacen con la de ahora`);
+    const c = r.g.recuadroCubre;
+    ok(c.x <= p.placa.x && c.y <= p.placa.y && c.x + c.w >= p.placa.x + p.placa.w && c.y + c.h >= p.placa.y + p.placa.h, '  y la tapa entera: no asoma blanco');
+  }
+  const aMano = { ...suCubre, w: suCubre.w + 3 };
+  const mano = await cargar(conFranja('grande', { ...franja, y: 28.4 }), { recuadroCubre: aMano }, false);
+  igual([mano.g.deteccion.fondoDudoso, mano.g.deteccion.visto], [true, false], 'si el fondo estaba acomodado a mano, se rehace y queda en «Para revisar»');
+  igual((await cargar(con, { recuadroCubre: aMano })).g.recuadroCubre, aMano, 'con la franja igual, el acomodado a mano no se toca');
+  const distinto = await cargar(conFranja('grande', { ...franja, y: 28.4 }));
+  igual([distinto.slot.duda, estaPendiente(distinto.g.deteccion)], [true, true], 'franja corrida y además otro dibujo: se pregunta, y mientras tanto queda en «Para revisar»');
+  const dos = await cargar(sin, { arteIncluyeRecuadro: false });
+  igual(['recuadroCubre' in dos.g, 'recuadroObligatorio' in dos.g], [false, false], 'el del modelo 2 (sin la marca): al irse el blanco no queda «Fondo obligatorio» puesto');
 }
 
 console.log('H. El editor: cambiar la imagen de un tamaño y mover el fondo');
